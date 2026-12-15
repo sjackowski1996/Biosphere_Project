@@ -1,0 +1,334 @@
+using System;
+using System.Collections.Generic;
+using Biosphere.Sim;
+using Godot;
+
+namespace Biosphere.View;
+
+/// <summary>The ground: one texture, one sprite, one shader. Ore depletion patches single pixels.</summary>
+public partial class TerrainView : Sprite2D
+{
+    private WorldMap _map;
+    private Image _image;
+    private ImageTexture _texture;
+    private ShaderMaterial _material;
+
+    public void Init(WorldMap map)
+    {
+        _map = map;
+        _image = MapImage.Build(map, markers: false);
+        _texture = ImageTexture.CreateFromImage(_image);
+        Texture = _texture;
+        Centered = false;
+        Scale = new Vector2(Palette.TileSize, Palette.TileSize);
+        TextureFilter = TextureFilterEnum.Nearest;
+        _material = new ShaderMaterial { Shader = GD.Load<Shader>("res://shaders/terrain.gdshader") };
+        Material = _material;
+    }
+
+    public void SetZoom(float zoom)
+    {
+        _material.SetShaderParameter("grid_alpha", Mathf.Clamp((zoom - 1.2f) / 1.5f, 0f, 1f));
+    }
+
+    /// <summary>Uploads changed tiles (ore depleted). Call a few times a second at most.</summary>
+    public void FlushDirtyTiles()
+    {
+        if (_map.DirtyTiles.Count == 0) return;
+        foreach (int i in _map.DirtyTiles)
+            _image.SetPixel(i % _map.W, i / _map.W, MapImage.TileColor(_map, i, false));
+        _map.DirtyTiles.Clear();
+        _texture.Update(_image);
+    }
+}
+
+/// <summary>
+/// Buildings, wires and status icons, drawn as placeholder blocks in one
+/// canvas item. Only redrawn when the simulation says something changed.
+/// </summary>
+public partial class BuildingLayer : Node2D
+{
+    private GameScreen _game;
+    private int _seenVersion = -1, _seenVisual = -1;
+    private float _throttle;
+
+    public void Init(GameScreen game) => _game = game;
+
+    public void Refresh(float delta)
+    {
+        var sim = _game.Sim;
+        _throttle -= delta;
+        if (sim.BuildingsVersion != _seenVersion || (sim.BuildingsVisualVersion != _seenVisual && _throttle <= 0))
+        {
+            _seenVersion = sim.BuildingsVersion;
+            _seenVisual = sim.BuildingsVisualVersion;
+            _throttle = 0.15f;
+            QueueRedraw();
+        }
+    }
+
+    public override void _Draw()
+    {
+        var sim = _game.Sim;
+        const float T = Palette.TileSize;
+        var font = ThemeDB.FallbackFont;
+
+        // Wires first, under the poles.
+        foreach (var (a, b) in sim.Power.Wires)
+            DrawLine(new Vector2(a.CenterX * T, a.CenterY * T), new Vector2(b.CenterX * T, b.CenterY * T),
+                new Color(0.15f, 0.12f, 0.08f, 0.9f), 1.5f);
+
+        foreach (var b in sim.Buildings)
+        {
+            if (b == null || !b.Alive) continue;
+            var def = b.Def;
+            var rect = new Rect2(b.X * T + 1, b.Y * T + 1, def.W * T - 2, def.H * T - 2);
+            var baseColor = Palette.BuildingColor(def);
+
+            if (def.Type == BType.PowerPole)
+            {
+                var c = b.UnderConstruction ? new Color(0.5f, 0.45f, 0.3f, 0.5f) : new Color(0.55f, 0.42f, 0.25f);
+                DrawRect(new Rect2(b.X * T + 5, b.Y * T + 5, 6, 6), c);
+                DrawRect(new Rect2(b.X * T + 4, b.Y * T + 3, 8, 2), c);
+                continue;
+            }
+
+            if (b.UnderConstruction)
+            {
+                DrawRect(rect, new Color(baseColor, 0.25f));
+                DrawRect(rect, new Color(baseColor, 0.8f), false, 1.5f);
+                float p = Mathf.Clamp(b.BuildProgress / def.BuildWork, 0, 1);
+                DrawRect(new Rect2(rect.Position.X, rect.End.Y - 3, rect.Size.X * p, 3), Palette.Accent);
+                continue;
+            }
+
+            DrawRect(rect, baseColor.Darkened(0.35f));
+            DrawRect(rect.Grow(-2), baseColor.Darkened(0.1f));
+            DrawRect(rect, baseColor.Lightened(0.25f), false, 1f);
+
+            if (def.Type == BType.GunTurret)
+            {
+                var center = new Vector2(b.CenterX * T, b.CenterY * T);
+                DrawCircle(center, 7, baseColor.Darkened(0.5f));
+                DrawCircle(center, 4, baseColor.Lightened(0.3f));
+            }
+            else if (def.Type == BType.Battery)
+            {
+                float fill = def.BatteryCapacity > 0 ? b.Stored / def.BatteryCapacity : 0;
+                DrawRect(new Rect2(rect.Position.X + 3, rect.End.Y - 3 - (rect.Size.Y - 6) * fill, rect.Size.X - 6, (rect.Size.Y - 6) * fill), Palette.Good);
+            }
+
+            if (!string.IsNullOrEmpty(def.Short) && def.W >= 2)
+            {
+                int size = def.W >= 3 ? 11 : 9;
+                DrawString(font, new Vector2(rect.Position.X, rect.Position.Y + rect.Size.Y / 2 + size / 2f - 1),
+                    def.Short, HorizontalAlignment.Center, rect.Size.X, size, new Color(0.05f, 0.05f, 0.05f, 0.9f));
+            }
+            if (b.Level > 1)
+                DrawString(font, new Vector2(rect.Position.X + 2, rect.Position.Y + 9), $"L{b.Level}",
+                    HorizontalAlignment.Left, -1, 8, Colors.Black);
+
+            // Status pip in the corner: red = power, orange = workers, grey = input, purple = depleted.
+            Color? pip = b.Status switch
+            {
+                BuildingStatus.NoPower => Palette.Bad,
+                BuildingStatus.LowPower => Palette.Warn,
+                BuildingStatus.NoWorkers => new Color(1f, 0.55f, 0.1f),
+                BuildingStatus.MissingInput => new Color(0.75f, 0.75f, 0.75f),
+                BuildingStatus.Depleted => Palette.Resin,
+                BuildingStatus.NoFuel => Palette.Bad,
+                _ => null,
+            };
+            if (pip.HasValue && def.Type != BType.Wall)
+            {
+                var pos = new Vector2(rect.End.X - 4, rect.Position.Y + 4);
+                DrawCircle(pos, 3.5f, Colors.Black);
+                DrawCircle(pos, 2.5f, pip.Value);
+            }
+
+            if (b.Hp < def.MaxHp - 0.5f)
+            {
+                float f = Mathf.Clamp(b.Hp / def.MaxHp, 0, 1);
+                var bar = new Rect2(rect.Position.X, rect.Position.Y - 4, rect.Size.X, 3);
+                DrawRect(bar, new Color(0, 0, 0, 0.7f));
+                DrawRect(new Rect2(bar.Position, new Vector2(bar.Size.X * f, 3)), f > 0.5f ? Palette.Good : f > 0.25f ? Palette.Warn : Palette.Bad);
+            }
+        }
+    }
+}
+
+/// <summary>Darkens the world at night. Units, shots and the shield are drawn above it so they stay readable.</summary>
+public partial class NightLayer : Node2D
+{
+    private GameScreen _game;
+    private float _darkness = -1;
+
+    public void Init(GameScreen game) => _game = game;
+
+    public void Refresh()
+    {
+        float d = (1f - _game.Sim.Day.Daylight) * 0.62f;
+        if (Mathf.Abs(d - _darkness) < 0.004f) return;
+        _darkness = d;
+        QueueRedraw();
+    }
+
+    public override void _Draw()
+    {
+        if (_darkness <= 0.001f) return;
+        var map = _game.Sim.Map;
+        DrawRect(new Rect2(0, 0, map.W * Palette.TileSize, map.H * Palette.TileSize), new Color(0.02f, 0.03f, 0.09f, _darkness));
+    }
+}
+
+/// <summary>The shield ring, its weak spots and the alien hives.</summary>
+public partial class DomeLayer : Node2D
+{
+    private GameScreen _game;
+    private bool _open;
+    private float _pulse;
+
+    public void Init(GameScreen game) => _game = game;
+
+    public void Refresh(float delta)
+    {
+        bool open = _game.Sim.ShieldOpen;
+        _pulse += delta;
+        if (open != _open || open) QueueRedraw();
+        _open = open;
+    }
+
+    public override void _Draw()
+    {
+        var sim = _game.Sim;
+        var map = sim.Map;
+        const float T = Palette.TileSize;
+        var center = new Vector2(map.CenterX * T, map.CenterY * T);
+        float r = map.DomeRadius * T;
+        DrawArc(center, r, 0, Mathf.Tau, 256, new Color(Palette.Shield, 0.55f), 3f, true);
+        DrawArc(center, r + 5, 0, Mathf.Tau, 256, new Color(Palette.Shield, 0.15f), 6f, true);
+
+        float glow = _open ? 0.6f + 0.4f * Mathf.Sin(_pulse * 5f) : 0.55f;
+        var font = ThemeDB.FallbackFont;
+        foreach (var spot in map.WeakSpots)
+        {
+            float half = 2.4f / map.DomeRadius;
+            var color = _open ? new Color(1f, 0.25f, 0.15f, glow) : new Color(Palette.WeakSpot, 0.7f);
+            DrawArc(center, r, spot.Angle - half, spot.Angle + half, 12, color, _open ? 7f : 4f, true);
+            var labelPos = center + new Vector2(Mathf.Cos(spot.Angle), Mathf.Sin(spot.Angle)) * (r + 22);
+            DrawString(font, labelPos - new Vector2(40, -4), _open ? "BREACH" : "weak spot", HorizontalAlignment.Center, 80, 11, color);
+        }
+
+        foreach (var h in map.Hives)
+        {
+            var p = new Vector2((h.X + 0.5f) * T, (h.Y + 0.5f) * T);
+            DrawCircle(p, 18, new Color(Palette.Hive, 0.25f));
+            DrawCircle(p, 10, new Color(Palette.Hive, 0.8f));
+            DrawCircle(p, 4, new Color(0.15f, 0f, 0.1f));
+        }
+    }
+}
+
+/// <summary>
+/// Colonists and aliens drawn with one MultiMesh each, filled straight from
+/// the simulation arrays every frame (one draw call per group, no node per unit).
+/// Positions are interpolated between ticks so movement is smooth at any speed.
+/// </summary>
+public partial class UnitRenderer : Node2D
+{
+    private const int Stride = 12; // 8 floats Transform2D + 4 floats colour
+    private GameScreen _game;
+    private MultiMeshInstance2D _colonists, _aliens;
+    private float[] _colonistBuf = Array.Empty<float>(), _alienBuf = Array.Empty<float>();
+
+    public void Init(GameScreen game)
+    {
+        _game = game;
+        var tex = MakeDotTexture();
+        _colonists = MakeInstance(tex);
+        _aliens = MakeInstance(tex);
+        AddChild(_aliens);
+        AddChild(_colonists);
+    }
+
+    private static MultiMeshInstance2D MakeInstance(Texture2D tex)
+    {
+        var mm = new MultiMesh
+        {
+            TransformFormat = MultiMesh.TransformFormatEnum.Transform2D,
+            UseColors = true,
+            Mesh = new QuadMesh { Size = Vector2.One },
+        };
+        return new MultiMeshInstance2D { Multimesh = mm, Texture = tex, TextureFilter = TextureFilterEnum.Linear };
+    }
+
+    private static ImageTexture MakeDotTexture()
+    {
+        const int s = 32;
+        var img = Image.CreateEmpty(s, s, false, Image.Format.Rgba8);
+        for (int y = 0; y < s; y++)
+        for (int x = 0; x < s; x++)
+        {
+            float d = new Vector2(x + 0.5f - s / 2f, y + 0.5f - s / 2f).Length() / (s / 2f);
+            Color c = d > 1f ? new Color(0, 0, 0, 0)
+                : d > 0.78f ? new Color(0.05f, 0.05f, 0.05f, Mathf.Clamp((1f - d) * 8f, 0, 1))
+                : new Color(1, 1, 1, 1);
+            img.SetPixel(x, y, c);
+        }
+        return ImageTexture.CreateFromImage(img);
+    }
+
+    public void Refresh(float alpha)
+    {
+        var sim = _game.Sim;
+        const float T = Palette.TileSize;
+
+        int n = sim.Colonists.Count;
+        EnsureCapacity(_colonists.Multimesh, ref _colonistBuf, n);
+        for (int i = 0; i < n; i++)
+        {
+            var c = sim.Colonists[i];
+            float x = Mathf.Lerp(c.PrevX, c.X, alpha) * T, y = Mathf.Lerp(c.PrevY, c.Y, alpha) * T;
+            var color = c.Drafted ? Palette.Soldier : c.State == ColonistState.Sleeping ? Palette.ColonistSleeping : Palette.Colonist;
+            float size = c.Drafted ? 12f : 10f;
+            Write(_colonistBuf, i, x, y, size, color);
+        }
+        Upload(_colonists.Multimesh, _colonistBuf, n);
+
+        int m = sim.Aliens.Count;
+        EnsureCapacity(_aliens.Multimesh, ref _alienBuf, m);
+        for (int i = 0; i < m; i++)
+        {
+            var a = sim.Aliens[i];
+            float x = Mathf.Lerp(a.PrevX, a.X, alpha) * T, y = Mathf.Lerp(a.PrevY, a.Y, alpha) * T;
+            bool brute = a.Kind == AlienKind.Brute;
+            var color = brute ? Palette.Brute : Palette.Skitter;
+            if (a.Hp < a.MaxHp) color = color.Lerp(Colors.White, 0.35f * (1f - a.Hp / a.MaxHp));
+            Write(_alienBuf, i, x, y, brute ? 20f : 9f, color);
+        }
+        Upload(_aliens.Multimesh, _alienBuf, m);
+    }
+
+    private static void EnsureCapacity(MultiMesh mm, ref float[] buf, int needed)
+    {
+        if (mm.InstanceCount >= needed && buf.Length >= needed * Stride) return;
+        int cap = Math.Max(64, (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)needed));
+        mm.InstanceCount = cap;
+        buf = new float[cap * Stride];
+    }
+
+    private static void Write(float[] buf, int i, float x, float y, float size, Color c)
+    {
+        int o = i * Stride;
+        // Transform2D layout: x.x, y.x, pad, origin.x, x.y, y.y, pad, origin.y
+        buf[o + 0] = size; buf[o + 1] = 0; buf[o + 2] = 0; buf[o + 3] = x;
+        buf[o + 4] = 0; buf[o + 5] = size; buf[o + 6] = 0; buf[o + 7] = y;
+        buf[o + 8] = c.R; buf[o + 9] = c.G; buf[o + 10] = c.B; buf[o + 11] = c.A;
+    }
+
+    private static void Upload(MultiMesh mm, float[] buf, int count)
+    {
+        RenderingServer.MultimeshSetBuffer(mm.GetRid(), buf);
+        mm.VisibleInstanceCount = count;
+    }
+}

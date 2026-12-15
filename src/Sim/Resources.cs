@@ -1,0 +1,89 @@
+using System;
+
+namespace Biosphere.Sim;
+
+/// <summary>Every item the colony can hold. Add new ones at the end, before Count.</summary>
+public enum Res
+{
+    Food,
+    Water,
+    Stone,
+    Iron,
+    Copper,
+    Xeno,
+    Resin,
+    RefStone,
+    RefIron,
+    RefCopper,
+    RefXeno,
+    AlienRemains,
+    Count,
+}
+
+public static class ResInfo
+{
+    public static readonly string[] Names =
+    {
+        "Food", "Water", "Stone", "Iron ore", "Copper ore", "Xeno-crystal", "Bio-resin",
+        "Refined stone", "Refined iron", "Refined copper", "Refined xeno-crystal", "Alien remains",
+    };
+
+    /// <summary>Short labels for the top bar.</summary>
+    public static readonly string[] Short =
+    {
+        "Food", "Water", "Stone", "Iron", "Copper", "Xeno", "Resin",
+        "R.Stone", "R.Iron", "R.Copper", "R.Xeno", "Remains",
+    };
+
+    public static string Name(Res r) => Names[(int)r];
+}
+
+/// <summary>
+/// The colony stockpile. The prototype uses one shared pool (no hauling yet);
+/// conveyors and storage buildings come later.
+/// </summary>
+public sealed class Inventory
+{
+    private readonly double[] _amounts = new double[(int)Res.Count];
+
+    public double this[Res r]
+    {
+        get => _amounts[(int)r];
+        set => _amounts[(int)r] = Math.Max(0, value);
+    }
+
+    public int Whole(Res r) => (int)Math.Floor(_amounts[(int)r] + 1e-6);
+
+    public bool Has(Cost[] costs, float multiplier = 1f)
+    {
+        foreach (var c in costs)
+            if (_amounts[(int)c.Res] + 1e-6 < c.Amount * multiplier) return false;
+        return true;
+    }
+
+    public bool TrySpend(Cost[] costs)
+    {
+        if (!Has(costs)) return false;
+        foreach (var c in costs) _amounts[(int)c.Res] -= c.Amount;
+        return true;
+    }
+
+    public void Refund(Cost[] costs, float fraction)
+    {
+        foreach (var c in costs) _amounts[(int)c.Res] += Math.Floor(c.Amount * fraction);
+    }
+
+    public bool TryTake(Res r, double amount)
+    {
+        if (_amounts[(int)r] + 1e-6 < amount) return false;
+        _amounts[(int)r] -= amount;
+        return true;
+    }
+
+    public void Add(Res r, double amount) => _amounts[(int)r] += amount;
+}
+
+public readonly record struct Cost(Res Res, int Amount)
+{
+    public override string ToString() => $"{Amount} {ResInfo.Name(Res)}";
+}

@@ -1,0 +1,15 @@
+# Godot
+.godot/
+.import/
+export.cfg
+export_presets.cfg
+*.translation
+# .NET
+.mono/
+bin/
+obj/
+tools/SimCheck/bin/
+tools/SimCheck/obj/
+*.user
+.vs/
+.idea/

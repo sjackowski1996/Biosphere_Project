@@ -1,0 +1,14 @@
+<Project Sdk="Godot.NET.Sdk/4.8.0">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <RootNamespace>Biosphere</RootNamespace>
+    <Nullable>disable</Nullable>
+    <!-- Lets the game run on a newer .NET runtime (for example .NET 11) when .NET 10 isn't installed. -->
+    <RollForward>LatestMajor</RollForward>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The headless simulation checker is its own console project. -->
+    <Compile Remove="tools/**" />
+  </ItemGroup>
+</Project>

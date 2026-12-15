@@ -1,0 +1,31 @@
+; Engine configuration file.
+; Edited by hand for the prototype; Godot will reformat it on first save.
+
+config_version=5
+
+[application]
+
+config/name="The Biosphere Project"
+config/description="Colony sim prototype: the first Biosphere."
+run/main_scene="res://scenes/Main.tscn"
+config/features=PackedStringArray("4.8", "C#", "Forward Plus")
+config/icon="res://icon.svg"
+
+[display]
+
+window/size/viewport_width=1600
+window/size/viewport_height=900
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[dotnet]
+
+project/assembly_name="Biosphere"
+
+[physics]
+
+common/physics_ticks_per_second=20
+
+[rendering]
+
+textures/canvas_textures/default_texture_filter=0
