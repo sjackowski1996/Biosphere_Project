@@ -89,7 +89,7 @@ public static class Ui
     public static Button Button(string text, System.Action onPressed, string tooltip = null)
     {
         var b = new Button { Text = text, TooltipText = tooltip ?? "", FocusMode = Control.FocusModeEnum.None };
-        b.Pressed += onPressed;
+        if (onPressed != null) b.Pressed += onPressed;
         return b;
     }
 

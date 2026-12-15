@@ -128,7 +128,7 @@ public partial class GameScreen : Node2D
         _buildings.Refresh(dt);
         _night.Refresh();
         _dome.Refresh(dt);
-        _units.Refresh(Mathf.Clamp(alpha, 0, 1));
+        _units.Refresh(Mathf.Clamp(alpha, 0, 1), _camera.Zoom.X);
         _fx.Refresh(dt);
         if (_power.Visible) _power.Refresh(dt);
         _terrain.SetZoom(_camera.Zoom.X);

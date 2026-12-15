@@ -9,8 +9,12 @@ namespace Biosphere;
 /// Optional command-line switches for testing, passed after "--":
 ///   --autostart            skip the menu with default settings
 ///   --seed=TEXT            seed for --autostart
+///   --overlay              turn on the power overlay
+///   --select=TYPE          select the first building of a type (e.g. Smelter)
+///   --zoom=F               camera zoom (1 = 16 px per tile)
 ///   --speed=N              start at speed N (0-3)
-///   --skip-to=FRACTION     jump the clock to a time of day (0.75 = night)
+///   --skip-to=FRACTION     jump the clock to a time of day (0.69 = just before night)
+///   --day=N                set the day counter (raids start on day 2 on Standard)
 ///   --screenshot=PATH      save a PNG after --shot-delay seconds, then quit
 ///   --shot-delay=SECONDS   default 3
 ///   --menu-shot            take the screenshot on the menu instead
@@ -34,8 +38,19 @@ public static class DevFlags
             var settings = MapSettings.FromPreset(Difficulty.Standard, args.TryGetValue("seed", out var seed) ? seed : "suits");
             var game = main.StartGameNow(settings);
             if (args.TryGetValue("skip-to", out var t)) game.Sim.Day.TimeOfDay = float.Parse(t, System.Globalization.CultureInfo.InvariantCulture);
+            if (args.TryGetValue("day", out var day)) game.Sim.Day.Day = int.Parse(day);
             if (args.TryGetValue("speed", out var sp)) game.SetSpeed(int.Parse(sp));
             if (args.ContainsKey("demo")) DemoBase(game.Sim);
+            if (args.ContainsKey("overlay")) game.CallDeferred(View.GameScreen.MethodName.TogglePowerOverlay);
+            if (args.TryGetValue("select", out var sel) && Enum.TryParse<BType>(sel, true, out var selType))
+                foreach (var b in game.Sim.Buildings)
+                    if (b != null && b.Type == selType) { game.SelectBuilding(b); break; }
+            if (args.TryGetValue("zoom", out var z))
+            {
+                var cam = game.GetNode<Godot.Camera2D>("Camera");
+                float zf = float.Parse(z, System.Globalization.CultureInfo.InvariantCulture);
+                cam.Zoom = new Vector2(zf, zf);
+            }
         }
 
         if (args.TryGetValue("screenshot", out var path))
@@ -46,6 +61,8 @@ public static class DevFlags
             {
                 var img = main.GetViewport().GetTexture().GetImage();
                 img.SavePng(path);
+                if (main.GetNodeOrNull<View.GameScreen>("Game") is { } g)
+                    foreach (var a in g.Sim.Aliens) GD.Print($"alien {a.Kind} at {a.X:0.0},{a.Y:0.0} hp {a.Hp:0}");
                 GD.Print($"Saved screenshot to {path}");
                 main.GetTree().Quit();
             };

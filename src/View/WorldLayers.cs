@@ -167,7 +167,7 @@ public partial class NightLayer : Node2D
 
     public void Refresh()
     {
-        float d = (1f - _game.Sim.Day.Daylight) * 0.62f;
+        float d = (1f - _game.Sim.Day.Daylight) * 0.5f;
         if (Mathf.Abs(d - _darkness) < 0.004f) return;
         _darkness = d;
         QueueRedraw();
@@ -245,16 +245,21 @@ public partial class UnitRenderer : Node2D
     {
         _game = game;
         var tex = MakeDotTexture();
-        _colonists = MakeInstance(tex);
-        _aliens = MakeInstance(tex);
+        // A fixed bounding box over the whole map: the buffer is written directly,
+        // so without this Godot culls the group using a stale (empty) box.
+        var map = game.Sim.Map;
+        var bounds = new Aabb(new Vector3(-512, -512, -1), new Vector3(map.W * Palette.TileSize + 1024, map.H * Palette.TileSize + 1024, 2));
+        _colonists = MakeInstance(tex, bounds);
+        _aliens = MakeInstance(tex, bounds);
         AddChild(_aliens);
         AddChild(_colonists);
     }
 
-    private static MultiMeshInstance2D MakeInstance(Texture2D tex)
+    private static MultiMeshInstance2D MakeInstance(Texture2D tex, Aabb bounds)
     {
         var mm = new MultiMesh
         {
+            CustomAabb = bounds,
             TransformFormat = MultiMesh.TransformFormatEnum.Transform2D,
             UseColors = true,
             Mesh = new QuadMesh { Size = Vector2.One },
@@ -278,9 +283,11 @@ public partial class UnitRenderer : Node2D
         return ImageTexture.CreateFromImage(img);
     }
 
-    public void Refresh(float alpha)
+    public void Refresh(float alpha, float zoom)
     {
         var sim = _game.Sim;
+        // Keep units readable when zoomed far out: never smaller than a few screen pixels.
+        float minWorld = 6f / Mathf.Max(zoom, 0.05f);
         const float T = Palette.TileSize;
 
         int n = sim.Colonists.Count;
@@ -290,7 +297,7 @@ public partial class UnitRenderer : Node2D
             var c = sim.Colonists[i];
             float x = Mathf.Lerp(c.PrevX, c.X, alpha) * T, y = Mathf.Lerp(c.PrevY, c.Y, alpha) * T;
             var color = c.Drafted ? Palette.Soldier : c.State == ColonistState.Sleeping ? Palette.ColonistSleeping : Palette.Colonist;
-            float size = c.Drafted ? 12f : 10f;
+            float size = Mathf.Max(c.Drafted ? 12f : 10f, minWorld);
             Write(_colonistBuf, i, x, y, size, color);
         }
         Upload(_colonists.Multimesh, _colonistBuf, n);
@@ -304,7 +311,7 @@ public partial class UnitRenderer : Node2D
             bool brute = a.Kind == AlienKind.Brute;
             var color = brute ? Palette.Brute : Palette.Skitter;
             if (a.Hp < a.MaxHp) color = color.Lerp(Colors.White, 0.35f * (1f - a.Hp / a.MaxHp));
-            Write(_alienBuf, i, x, y, brute ? 20f : 9f, color);
+            Write(_alienBuf, i, x, y, Mathf.Max(brute ? 20f : 9f, minWorld * (brute ? 1.6f : 1.1f)), color);
         }
         Upload(_aliens.Multimesh, _alienBuf, m);
     }

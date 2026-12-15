@@ -340,7 +340,9 @@ public partial class Hud : CanvasLayer
 
     private void RefreshInfoPanel()
     {
-        object target = _game.SelectedBuilding != null ? _game.SelectedBuilding
+        // The key includes construction state and level so the panel rebuilds when those change.
+        var sb = _game.SelectedBuilding;
+        object target = sb != null ? (sb.Id, sb.UnderConstruction, sb.Level)
             : _game.SelectedColonists.Count == 1 ? _game.SelectedColonists[0]
             : _game.SelectedColonists.Count > 1 ? (object)_game.SelectedColonists
             : null;
