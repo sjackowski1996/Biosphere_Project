@@ -143,6 +143,37 @@ public partial class FxLayer : Node2D
             DrawRect(r, new Color(1, 1, 1, 0.6f), false, 1f);
         }
 
+        // Gather / priority tool: the dragged box, or the hovered tile, plus a label.
+        if (_game.CurrentTool is Tool.Gather or Tool.Ungather or Tool.Priority)
+        {
+            var color = _game.CurrentTool switch
+            {
+                Tool.Gather => new Color(0.45f, 1f, 0.5f),
+                Tool.Ungather => new Color(1f, 0.55f, 0.45f),
+                _ => MarksLayer.PriorityColor(_game.PriorityBrush),
+            };
+            Rect2 r;
+            if (_game.Marqueeing)
+            {
+                var t = _game.MarqueeTiles;
+                r = new Rect2(t.Position.X * T, t.Position.Y * T, t.Size.X * T, t.Size.Y * T);
+            }
+            else
+            {
+                var m = GetGlobalMousePosition() / T;
+                r = new Rect2(Mathf.Floor(m.X) * T, Mathf.Floor(m.Y) * T, T, T);
+            }
+            DrawRect(r, new Color(color, 0.15f));
+            DrawRect(r, new Color(color, 0.9f), false, 1.5f);
+            string label = _game.CurrentTool switch
+            {
+                Tool.Gather => "Gather",
+                Tool.Ungather => "Clear gather",
+                _ => $"Priority {_game.PriorityBrush}",
+            };
+            DrawString(font, new Vector2(r.Position.X, r.End.Y + 13), label, HorizontalAlignment.Left, -1, 12, color);
+        }
+
         // Build cursor.
         if (_game.BuildType is BType bt)
         {
@@ -178,5 +209,83 @@ public partial class FxLayer : Node2D
         var rect = new Rect2((cx - r) * T, (cy - r) * T, r * 2 * T, r * 2 * T);
         DrawRect(rect, new Color(Palette.Power, 0.12f));
         DrawRect(rect, new Color(Palette.Power, 0.6f), false, 1f);
+    }
+}
+
+/// <summary>
+/// Gather marks (always shown) and the priority overlay (shown while the
+/// priority brush is active). Redrawn only when marks or the tool change.
+/// </summary>
+public partial class MarksLayer : Node2D
+{
+    private GameScreen _game;
+    private int _seenMarks = -1, _seenBuildings = -1;
+    private Tool _seenTool;
+
+    public void Init(GameScreen game) => _game = game;
+
+    public void Refresh()
+    {
+        var sim = _game.Sim;
+        if (sim.MarksVersion == _seenMarks && sim.BuildingsVersion == _seenBuildings && _game.CurrentTool == _seenTool) return;
+        _seenMarks = sim.MarksVersion;
+        _seenBuildings = sim.BuildingsVersion;
+        _seenTool = _game.CurrentTool;
+        QueueRedraw();
+    }
+
+    public static Color PriorityColor(int p)
+    {
+        // 1 = cool blue, 5 = neutral, 10 = hot red.
+        float t = (p - 1) / 9f;
+        return t < 0.45f ? new Color(0.35f, 0.6f, 1f).Lerp(new Color(0.85f, 0.85f, 0.85f), t / 0.45f)
+            : new Color(0.85f, 0.85f, 0.85f).Lerp(new Color(1f, 0.3f, 0.2f), (t - 0.45f) / 0.55f);
+    }
+
+    public override void _Draw()
+    {
+        var sim = _game.Sim;
+        var map = sim.Map;
+        const float T = Palette.TileSize;
+        var font = ThemeDB.FallbackFont;
+        bool showPriority = _game.CurrentTool == Tool.Priority;
+
+        if (showPriority)
+        {
+            for (int i = 0; i < sim.Priority.Length; i++)
+            {
+                int p = sim.Priority[i];
+                if (p == Simulation.DefaultPriority) continue;
+                DrawRect(new Rect2(i % map.W * T, i / map.W * T, T, T), new Color(PriorityColor(p), 0.28f));
+            }
+            foreach (var b in sim.Buildings)
+            {
+                if (b == null || !b.Alive || b.Def.Type is BType.Wall or BType.Road or BType.Pipe or BType.PowerPole) continue;
+                int p = sim.PriorityOf(b);
+                var c = new Vector2(b.CenterX * T, b.CenterY * T);
+                DrawCircle(c, 8, new Color(0, 0, 0, 0.75f));
+                DrawString(font, c + new Vector2(-10, 4), p.ToString(), HorizontalAlignment.Center, 20, 11, PriorityColor(p));
+            }
+        }
+
+        // Gather marks: a green corner tick per tile, plus a box around marked buildings.
+        var mark = new Color(0.45f, 1f, 0.5f, 0.85f);
+        for (int i = 0; i < sim.GatherMark.Length; i++)
+        {
+            if (!sim.GatherMark[i]) continue;
+            float x = i % map.W * T, y = i / map.W * T;
+            DrawRect(new Rect2(x, y, T, T), new Color(0.3f, 0.9f, 0.4f, 0.10f));
+            if (sim.BuildingAt[i] >= 0) continue;
+            DrawLine(new Vector2(x + 3, y + 8), new Vector2(x + 6, y + 11), mark, 1.5f);
+            DrawLine(new Vector2(x + 6, y + 11), new Vector2(x + 12, y + 4), mark, 1.5f);
+        }
+        foreach (var b in sim.Buildings)
+        {
+            if (b == null || !b.Alive || !b.Def.HasOutputBin || !sim.IsGatherMarked(b)) continue;
+            var p = new Vector2(b.X * T + 7, (b.Y + b.Def.H) * T - 7);
+            DrawCircle(p, 6, new Color(0.05f, 0.2f, 0.08f, 0.9f));
+            DrawLine(p + new Vector2(-3, 0), p + new Vector2(-1, 3), mark, 1.5f);
+            DrawLine(p + new Vector2(-1, 3), p + new Vector2(3, -3), mark, 1.5f);
+        }
     }
 }

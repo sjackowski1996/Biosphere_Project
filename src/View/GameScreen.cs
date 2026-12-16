@@ -6,6 +6,16 @@ using Godot;
 
 namespace Biosphere.View;
 
+/// <summary>What a left click does on the map.</summary>
+public enum Tool
+{
+    Select,
+    Build,
+    Gather,     // mark tiles or a building: haul its items to storage
+    Ungather,   // clear gather marks
+    Priority,   // paint job priority 1-10
+}
+
 /// <summary>
 /// One running Biosphere. Owns the <see cref="Simulation"/>, steps it on a
 /// fixed tick, and routes input. Rendering nodes only read the simulation.
@@ -38,6 +48,12 @@ public partial class GameScreen : Node2D
     public Building SelectedBuilding { get; private set; }
     public readonly List<Colonist> SelectedColonists = new();
     public BType? BuildType { get; private set; }
+    public Tool CurrentTool { get; private set; } = Tool.Select;
+    public int PriorityBrush { get; private set; } = 7;
+    /// <summary>Tile rectangle being dragged by a gather or priority tool.</summary>
+    public bool Marqueeing { get; private set; }
+    public Rect2I MarqueeTiles { get; private set; }
+    private MarksLayer _marks;
     public bool PowerOverlayOn { get; private set; }
     public bool BoxSelecting { get; private set; }
     public Rect2 BoxRect { get; private set; }
@@ -64,6 +80,10 @@ public partial class GameScreen : Node2D
         _buildings = new BuildingLayer { Name = "Buildings", ZIndex = 1 };
         _buildings.Init(this);
         AddChild(_buildings);
+
+        _marks = new MarksLayer { Name = "Marks", ZIndex = 2 };
+        _marks.Init(this);
+        AddChild(_marks);
 
         _power = new PowerOverlay { Name = "PowerOverlay", ZIndex = 2, Visible = false };
         _power.Init(this);
@@ -130,6 +150,7 @@ public partial class GameScreen : Node2D
         _dome.Refresh(dt);
         _units.Refresh(Mathf.Clamp(alpha, 0, 1), _camera.Zoom.X);
         _fx.Refresh(dt);
+        _marks.Refresh();
         if (_power.Visible) _power.Refresh(dt);
         _terrain.SetZoom(_camera.Zoom.X);
 
@@ -171,6 +192,7 @@ public partial class GameScreen : Node2D
 
     public void BeginBuild(BType type)
     {
+        CurrentTool = Tool.Build;
         BuildType = type;
         SelectedBuilding = null;
         SelectedColonists.Clear();
@@ -179,10 +201,22 @@ public partial class GameScreen : Node2D
 
     public void CancelBuild()
     {
+        if (CurrentTool == Tool.Build) CurrentTool = Tool.Select;
         BuildType = null;
         _ghost.Clear();
         SetPowerOverlay(PowerOverlayOn);
     }
+
+    /// <summary>Picks a map tool (gather, ungather, priority). Picking the active one again returns to select.</summary>
+    public void SetTool(Tool tool)
+    {
+        if (BuildType != null) CancelBuild();
+        CurrentTool = CurrentTool == tool ? Tool.Select : tool;
+        Marqueeing = false;
+        if (CurrentTool != Tool.Select) { SelectedColonists.Clear(); }
+    }
+
+    public void SetPriorityBrush(int value) => PriorityBrush = Math.Clamp(value, 1, 10);
 
     public void SelectBuilding(Building b)
     {
@@ -247,6 +281,11 @@ public partial class GameScreen : Node2D
             else if (mb.ButtonIndex == MouseButton.Right && mb.Pressed) OnRight();
             GetViewport().SetInputAsHandled();
         }
+        else if (e is InputEventMouseMotion && _leftDown && IsMarkTool)
+        {
+            Marqueeing = true;
+            MarqueeTiles = TileRect(TileOf(_pressWorld), MouseTile());
+        }
         else if (e is InputEventMouseMotion && _leftDown && BuildType == null)
         {
             var now = GetGlobalMousePosition();
@@ -258,10 +297,28 @@ public partial class GameScreen : Node2D
         }
     }
 
+    private bool IsMarkTool => CurrentTool is Tool.Gather or Tool.Ungather or Tool.Priority;
+
     private bool HandleKey(InputEventKey key)
     {
+        // With the priority brush active, number keys pick the brush value (0 = 10), like Oxygen Not Included.
+        if (CurrentTool == Tool.Priority && key.Keycode >= Key.Key0 && key.Keycode <= Key.Key9)
+        {
+            int v = (int)(key.Keycode - Key.Key0);
+            SetPriorityBrush(v == 0 ? 10 : v);
+            return true;
+        }
         switch (key.Keycode)
         {
+            case Key.G: SetTool(Tool.Gather); return true;
+            case Key.C: SetTool(Tool.Ungather); return true;
+            case Key.Q: SetTool(Tool.Priority); return true;
+            case Key.Equal:
+            case Key.KpAdd:
+                SetPriorityBrush(PriorityBrush + 1); return true;
+            case Key.Minus:
+            case Key.KpSubtract:
+                SetPriorityBrush(PriorityBrush - 1); return true;
             case Key.Space: TogglePause(); return true;
             case Key.Key1: SetSpeed(1); return true;
             case Key.Key2: SetSpeed(2); return true;
@@ -276,6 +333,7 @@ public partial class GameScreen : Node2D
                 return true;
             case Key.Escape:
                 if (BuildType != null) CancelBuild();
+                else if (CurrentTool != Tool.Select) CurrentTool = Tool.Select;
                 else if (SelectedBuilding != null || SelectedColonists.Count > 0) ClearSelection();
                 else _hud.TogglePauseMenu();
                 return true;
@@ -287,10 +345,42 @@ public partial class GameScreen : Node2D
         return false;
     }
 
-    private (int x, int y) MouseTile()
+    private (int x, int y) MouseTile() => TileOf(GetGlobalMousePosition());
+
+    private static (int x, int y) TileOf(Vector2 world)
     {
-        var p = GetGlobalMousePosition() / Palette.TileSize;
+        var p = world / Palette.TileSize;
         return ((int)MathF.Floor(p.X), (int)MathF.Floor(p.Y));
+    }
+
+    private static Rect2I TileRect((int x, int y) a, (int x, int y) b)
+    {
+        int x0 = Math.Min(a.x, b.x), y0 = Math.Min(a.y, b.y);
+        return new Rect2I(x0, y0, Math.Abs(a.x - b.x) + 1, Math.Abs(a.y - b.y) + 1);
+    }
+
+    /// <summary>
+    /// Applies a gather or priority tool. A drag paints every tile in the box;
+    /// a click on a building covers its whole footprint (and its pipe, if any).
+    /// </summary>
+    private void ApplyMarkTool()
+    {
+        var start = TileOf(_pressWorld);
+        var end = MouseTile();
+        var rect = TileRect(start, end);
+        Building clicked = null;
+        if (!Marqueeing || rect.Size == Vector2I.One)
+            clicked = Sim.BuildingAtTile(end.x, end.y) ?? Sim.PipeAtTile(end.x, end.y);
+        Marqueeing = false;
+        if (clicked != null)
+            rect = new Rect2I(clicked.X, clicked.Y, clicked.Def.W, clicked.Def.H);
+        int x1 = rect.Position.X + rect.Size.X - 1, y1 = rect.Position.Y + rect.Size.Y - 1;
+        switch (CurrentTool)
+        {
+            case Tool.Gather: Sim.SetGatherMark(rect.Position.X, rect.Position.Y, x1, y1, true); break;
+            case Tool.Ungather: Sim.SetGatherMark(rect.Position.X, rect.Position.Y, x1, y1, false); break;
+            case Tool.Priority: Sim.PaintPriority(rect.Position.X, rect.Position.Y, x1, y1, PriorityBrush); break;
+        }
     }
 
     private void OnLeft(bool pressed)
@@ -310,6 +400,7 @@ public partial class GameScreen : Node2D
         // Release
         if (!_leftDown) return;
         _leftDown = false;
+        if (IsMarkTool) { ApplyMarkTool(); return; }
         if (BuildType is BType bt)
         {
             foreach (var (x, y) in _ghost) Sim.Place(bt, x, y);
@@ -329,6 +420,7 @@ public partial class GameScreen : Node2D
     private void OnRight()
     {
         if (BuildType != null) { CancelBuild(); return; }
+        if (IsMarkTool) { CurrentTool = Tool.Select; Marqueeing = false; return; }
         if (SelectedColonists.Count > 0)
         {
             // Right-click drafts the selected colonists and sends them there.
@@ -361,7 +453,7 @@ public partial class GameScreen : Node2D
             return;
         }
         var (tx, ty) = MouseTile();
-        SelectedBuilding = Sim.BuildingAtTile(tx, ty);
+        SelectedBuilding = Sim.BuildingAtTile(tx, ty) ?? Sim.PipeAtTile(tx, ty);
     }
 
     private void SelectInBox(Rect2 worldRect)
@@ -381,14 +473,14 @@ public partial class GameScreen : Node2D
         return (tile.x - (def.W - 1) / 2, tile.y - (def.H - 1) / 2);
     }
 
-    /// <summary>Walls drag out a straight line; power poles drag out a line spaced to stay connected.</summary>
+    /// <summary>Walls, roads and pipes drag out a straight line; power poles drag out a line spaced to stay connected.</summary>
     private void UpdateGhost()
     {
         _ghost.Clear();
         if (BuildType is not BType bt) return;
         var def = BuildingDefs.Get(bt);
         var end = GhostOrigin(MouseTile());
-        bool draggable = bt == BType.Wall || bt == BType.PowerPole;
+        bool draggable = bt is BType.Wall or BType.PowerPole or BType.Road or BType.Pipe;
         if (!_leftDown || !draggable)
         {
             _ghost.Add(end);

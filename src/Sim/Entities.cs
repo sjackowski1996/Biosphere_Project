@@ -13,6 +13,8 @@ public enum BuildingStatus
     Depleted,
     NoFuel,
     Idle,
+    OutputFull,
+    WaitingForMaterials,
 }
 
 public sealed class Building
@@ -42,6 +44,36 @@ public sealed class Building
     public float TurretCooldown;
     public float LastDamagedTime = -999f;
 
+    // ---- Items. Everything physical lives in a building or in a colonist's hands.
+    /// <summary>Output bin, warehouse contents, or water (wells, tanks, drink stations).</summary>
+    public readonly Inventory Store = new();
+    /// <summary>Part of Store promised to a hauler or an eater.</summary>
+    public readonly Inventory Reserved = new();
+    /// <summary>Items on their way into Store (gathering into a warehouse).</summary>
+    public readonly Inventory StoreIncoming = new();
+    /// <summary>Delivered materials for construction, an upgrade or a repair step.</summary>
+    public readonly Inventory Materials = new();
+    public readonly Inventory MaterialsIncoming = new();
+    /// <summary>Recipe inputs or fuel waiting to be used.</summary>
+    public readonly Inventory Input = new();
+    public readonly Inventory InputIncoming = new();
+    /// <summary>Warehouse filter: which items it accepts.</summary>
+    public readonly bool[] Accepts = NewAccepts();
+
+    public bool UpgradePending;
+    public float UpgradeProgress;
+    public bool Repairing;
+    public float RepairProgress;
+    public int FluidNetwork = -1;
+    public float PumpedLastTick;
+
+    private static bool[] NewAccepts()
+    {
+        var a = new bool[(int)Res.Count];
+        for (int i = 0; i < a.Length; i++) a[i] = i != (int)Res.Water;
+        return a;
+    }
+
     public float CenterX => X + Def.W * 0.5f;
     public float CenterY => Y + Def.H * 0.5f;
 
@@ -61,6 +93,45 @@ public enum ColonistState
     Building,
     Sleeping,
     Drafted,
+    Hauling,
+    Eating,
+}
+
+public enum JobKind
+{
+    Haul,         // pick up at Source, drop at Target's slot
+    Build,        // construction work at Target
+    Upgrade,      // upgrade work at Target
+    Repair,       // repair work at Target
+    Eat,
+    Drink,
+}
+
+public enum Slot
+{
+    Materials,
+    Input,
+    Store,
+}
+
+/// <summary>
+/// One errand a colonist is doing. The same structure covers construction,
+/// hauling and repair, and new job kinds can be added without touching the
+/// rest of the colonist logic.
+/// </summary>
+public sealed class Job
+{
+    public JobKind Kind;
+    public int Target = -1;
+    public int Source = -1;
+    public Res Res;
+    public int Amount;
+    public Slot Slot;
+    public int Stage;     // haul: 0 = to source, 1 = to target
+    public int Priority;
+    public bool Gather;   // true when this haul empties an output bin
+
+    public override string ToString() => Kind.ToString();
 }
 
 public sealed class Colonist
@@ -78,7 +149,10 @@ public sealed class Colonist
     public string Activity = "Idle";
     public int Workplace = -1;   // building id
     public int Bed = -1;         // building id
-    public int BuildTarget = -1; // building id
+    public Job Job;
+    public Res CarryRes;
+    public int CarryAmount;
+    public float JobSearchTimer;
     public bool Drafted;
     public bool HasOrder;
     public float OrderX, OrderY;

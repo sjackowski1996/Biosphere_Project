@@ -1,0 +1,460 @@
+using System;
+using System.Collections.Generic;
+
+namespace Biosphere.Sim;
+
+/// <summary>
+/// Items, storage and the job board. Every item lives in a building (bin,
+/// warehouse, site, input slot) or in a colonist's hands. Jobs are offered on
+/// a shared board that is rebuilt twice a second; idle colonists take the best
+/// one by painted priority first, then distance.
+/// </summary>
+public sealed partial class Simulation
+{
+    public const int CarryCapacity = 15;
+    public const float WarehouseWorkerRange = 40f;
+
+    private struct Offer
+    {
+        public JobKind Kind;
+        public int Target;   // the building to deliver to, work at, or (gather) empty
+        public Res Res;
+        public int Amount;   // remaining items, or remaining worker slots for work jobs
+        public Slot Slot;
+        public int Priority;
+        public bool Gather;
+        public bool Marked;  // gather order painted by the player
+        public float X, Y;
+    }
+
+    private readonly List<Offer> _offers = new();
+    private readonly List<Building> _warehouses = new();
+    private readonly List<Building> _drinkSources = new();
+
+    /// <summary>How many jobs of each kind are waiting, for the HUD.</summary>
+    public int OpenDeliveries { get; private set; }
+    public int OpenGathers { get; private set; }
+
+    // ------------------------------------------------------------------ storage
+
+    private void UpdateStock()
+    {
+        Stock.Clear();
+        InBins.Clear();
+        foreach (var b in Buildings)
+        {
+            if (b == null || !b.Operational) continue;
+            if (b.Def.IsWarehouse) Stock.AddAll(b.Store);
+            else if (b.Def.IsWaterTank) Stock.Add(Res.Water, b.Store[Res.Water]);
+            else if (b.Def.HasOutputBin) InBins.AddAll(b.Store);
+        }
+    }
+
+    public double Available(Building b, Res r) => b.Store[r] - b.Reserved[r];
+
+    public int FreeSpace(Building b) =>
+        (int)Math.Floor(b.Def.StorageCapacity - b.Store.Total() - b.StoreIncoming.Total());
+
+    private bool WarehouseTakes(Building w, Res r) => w.Operational && w.Def.IsWarehouse && w.Accepts[(int)r] && FreeSpace(w) > 0;
+
+    /// <summary>Puts items into the nearest warehouses with room (refunds, dropped loads). Anything that doesn't fit is lost.</summary>
+    private void StoreNear(Inventory items, float x, float y)
+    {
+        CollectWarehouses();
+        _warehouses.Sort((a, b) => Dist2(a.CenterX, a.CenterY, x, y).CompareTo(Dist2(b.CenterX, b.CenterY, x, y)));
+        for (int r = 0; r < (int)Res.Count; r++)
+        {
+            double left = Math.Floor(items[(Res)r] + 1e-6);
+            if (left <= 0 || r == (int)Res.Water) continue;
+            for (int pass = 0; pass < 2 && left > 0; pass++)
+                foreach (var w in _warehouses)
+                {
+                    if (pass == 0 && !w.Accepts[r]) continue;
+                    int space = FreeSpace(w);
+                    if (space <= 0) continue;
+                    double put = Math.Min(space, left);
+                    w.Store.Add((Res)r, put);
+                    left -= put;
+                    if (left <= 0) break;
+                }
+        }
+    }
+
+    private void CollectWarehouses()
+    {
+        _warehouses.Clear();
+        foreach (var b in Buildings)
+            if (b != null && b.Operational && b.Def.IsWarehouse) _warehouses.Add(b);
+    }
+
+    /// <summary>Materials a site, upgrade or repair still needs, or null if none.</summary>
+    public Cost[] MaterialsTarget(Building b)
+    {
+        if (b.UnderConstruction) return b.Def.Cost;
+        if (b.UpgradePending) return NextUpgradeCost(b);
+        if (b.Repairing) return BuildingDefs.RepairStepCost(b.Def);
+        return null;
+    }
+
+    /// <summary>Inputs a working building wants kept on hand (three cycles' worth, or 10 fuel).</summary>
+    private IEnumerable<Cost> InputTargets(Building b)
+    {
+        if (!b.Operational || b.Paused) yield break;
+        if (b.Def.BurnsFuel) { yield return new Cost(b.Def.FuelRes, 10); yield break; }
+        var r = b.CurrentRecipe;
+        if (r == null) yield break;
+        foreach (var c in r.In) yield return new Cost(c.Res, c.Amount * 3);
+    }
+
+    // ------------------------------------------------------------------ job board
+
+    private void RebuildJobBoard()
+    {
+        _offers.Clear();
+        CollectWarehouses();
+        int deliveries = 0, gathers = 0;
+
+        foreach (var b in Buildings)
+        {
+            if (b == null || !b.Alive) continue;
+            int prio = PriorityOf(b);
+
+            // Deliveries: materials for sites, upgrades and repairs.
+            var mats = MaterialsTarget(b);
+            if (mats != null)
+            {
+                bool complete = true;
+                foreach (var c in mats)
+                {
+                    int need = (int)Math.Ceiling(c.Amount - b.Materials[c.Res] - b.MaterialsIncoming[c.Res] - 1e-6);
+                    if (b.Materials[c.Res] + 1e-6 < c.Amount) complete = false;
+                    if (need <= 0) continue;
+                    _offers.Add(new Offer { Kind = JobKind.Haul, Target = b.Id, Res = c.Res, Amount = need, Slot = Slot.Materials, Priority = prio, X = b.CenterX, Y = b.CenterY });
+                    deliveries++;
+                }
+                // Work, once everything is on site.
+                if (complete)
+                {
+                    var kind = b.UnderConstruction ? JobKind.Build : b.UpgradePending ? JobKind.Upgrade : JobKind.Repair;
+                    int slots = MaxWorkersPerSite - WorkersOnSite(b);
+                    if (slots > 0)
+                        _offers.Add(new Offer { Kind = kind, Target = b.Id, Amount = slots, Priority = prio, X = b.CenterX, Y = b.CenterY });
+                }
+            }
+
+            // Deliveries: recipe inputs and fuel.
+            foreach (var c in InputTargets(b))
+            {
+                int need = (int)Math.Ceiling(c.Amount - b.Input[c.Res] - b.InputIncoming[c.Res] - 1e-6);
+                if (need <= 0) continue;
+                // Only top up once at most two-thirds full, so haulers make worthwhile trips.
+                if (b.Input[c.Res] + b.InputIncoming[c.Res] > c.Amount * 0.67) continue;
+                _offers.Add(new Offer { Kind = JobKind.Haul, Target = b.Id, Res = c.Res, Amount = need, Slot = Slot.Input, Priority = prio, X = b.CenterX, Y = b.CenterY });
+                deliveries++;
+            }
+
+            // Gather: output bins with something in them.
+            if (b.Operational && b.Def.HasOutputBin)
+            {
+                bool marked = IsGatherMarked(b);
+                for (int r = 0; r < (int)Res.Count; r++)
+                {
+                    int avail = (int)Math.Floor(Available(b, (Res)r) + 1e-6);
+                    if (avail <= 0) continue;
+                    _offers.Add(new Offer { Kind = JobKind.Haul, Target = b.Id, Res = (Res)r, Amount = avail, Slot = Slot.Store, Priority = prio, Gather = true, Marked = marked, X = b.CenterX, Y = b.CenterY });
+                    if (marked) gathers++;
+                }
+            }
+        }
+        OpenDeliveries = deliveries;
+        OpenGathers = gathers;
+    }
+
+    /// <summary>Finds and claims the best job for a colonist. Warehouse workers only gather into their own warehouse.</summary>
+    private bool TryClaimJob(Colonist c, Building ownWarehouse)
+    {
+        int bestIdx = -1;
+        float bestScore = float.MinValue;
+        Building bestSource = null, bestDest = null;
+
+        for (int k = 0; k < _offers.Count; k++)
+        {
+            var o = _offers[k];
+            if (o.Amount <= 0) continue;
+            if (ownWarehouse != null && !o.Gather) continue;
+            float score = o.Priority * 1000f - MathF.Sqrt(Dist2(c.X, c.Y, o.X, o.Y));
+            if (score <= bestScore) continue;
+            var target = GetBuilding(o.Target);
+            if (target == null || !target.Alive) continue;
+
+            Building src = null, dst = null;
+            if (o.Kind == JobKind.Haul && o.Gather)
+            {
+                if (ownWarehouse != null)
+                {
+                    if (Dist2(target.CenterX, target.CenterY, ownWarehouse.CenterX, ownWarehouse.CenterY) > WarehouseWorkerRange * WarehouseWorkerRange) continue;
+                    if (!WarehouseTakes(ownWarehouse, o.Res)) continue;
+                    dst = ownWarehouse;
+                }
+                else
+                {
+                    if (!o.Marked) continue;
+                    dst = NearestWarehouse(target.CenterX, target.CenterY, w => WarehouseTakes(w, o.Res));
+                    if (dst == null) continue;
+                }
+                src = target;
+            }
+            else if (o.Kind == JobKind.Haul)
+            {
+                src = NearestWarehouse(target.CenterX, target.CenterY, w => Available(w, o.Res) >= 1);
+                if (src == null) continue;
+                dst = target;
+            }
+            bestIdx = k;
+            bestScore = score;
+            bestSource = src;
+            bestDest = dst;
+        }
+        if (bestIdx < 0) return false;
+
+        var offer = _offers[bestIdx];
+        var job = new Job { Kind = offer.Kind, Target = offer.Target, Res = offer.Res, Slot = offer.Slot, Priority = offer.Priority, Gather = offer.Gather };
+        if (offer.Kind == JobKind.Haul)
+        {
+            int amount = Math.Min(CarryCapacity, offer.Amount);
+            amount = Math.Min(amount, (int)Math.Floor(Available(bestSource, offer.Res) + 1e-6));
+            if (offer.Gather) amount = Math.Min(amount, FreeSpace(bestDest));
+            if (amount <= 0) return false;
+            job.Source = bestSource.Id;
+            job.Target = bestDest.Id;
+            job.Slot = offer.Gather ? Slot.Store : offer.Slot;
+            job.Amount = amount;
+            bestSource.Reserved.Add(offer.Res, amount);
+            IncomingFor(bestDest, job.Slot).Add(offer.Res, amount);
+            offer.Amount -= amount;
+        }
+        else
+        {
+            offer.Amount -= 1;
+        }
+        _offers[bestIdx] = offer;
+        c.Job = job;
+        return true;
+    }
+
+    private Building NearestWarehouse(float x, float y, Func<Building, bool> ok)
+    {
+        Building best = null;
+        float bestD = float.MaxValue;
+        foreach (var w in _warehouses)
+        {
+            if (!w.Alive || !ok(w)) continue;
+            float d = Dist2(w.CenterX, w.CenterY, x, y);
+            if (d < bestD) { bestD = d; best = w; }
+        }
+        return best;
+    }
+
+    private static Inventory IncomingFor(Building b, Slot s) => s switch
+    {
+        Slot.Materials => b.MaterialsIncoming,
+        Slot.Input => b.InputIncoming,
+        _ => b.StoreIncoming,
+    };
+
+    private static Inventory SlotOf(Building b, Slot s) => s switch
+    {
+        Slot.Materials => b.Materials,
+        Slot.Input => b.Input,
+        _ => b.Store,
+    };
+
+    /// <summary>Cancels a colonist's job and releases everything it reserved. A carried load goes to the nearest warehouse.</summary>
+    /// <summary>Work-seconds for one repair step (each step restores 25% health).</summary>
+    public static float RepairStepWork(BuildingDef d) => Math.Max(2f, d.MaxHp * 0.25f / 100f);
+
+    public void AbortJob(Colonist c)
+    {
+        var j = c.Job;
+        c.Job = null;
+        if (j == null) return;
+        var target = GetBuilding(j.Target);
+        var source = GetBuilding(j.Source);
+        switch (j.Kind)
+        {
+            case JobKind.Haul:
+                if (target != null) IncomingFor(target, j.Slot).Add(j.Res, -j.Amount);
+                if (j.Stage == 0 && source != null) source.Reserved.Add(j.Res, -j.Amount);
+                break;
+            case JobKind.Eat:
+            case JobKind.Drink:
+                if (j.Stage == 0 && source != null) source.Reserved.Add(j.Res, -j.Amount);
+                break;
+        }
+        if (c.CarryAmount > 0)
+        {
+            var load = new Inventory();
+            load.Add(c.CarryRes, c.CarryAmount);
+            c.CarryAmount = 0;
+            StoreNear(load, c.X, c.Y);
+        }
+        c.Path.Clear();
+        c.PathIndex = 0;
+        c.PathGoal = -1;
+    }
+
+    // ------------------------------------------------------------------ doing jobs
+
+    /// <summary>Advances a colonist's job by one tick. Returns false when the job is over.</summary>
+    private bool RunJob(Colonist c)
+    {
+        var j = c.Job;
+        var target = GetBuilding(j.Target);
+        if (target == null || !target.Alive) { AbortJob(c); return false; }
+
+        switch (j.Kind)
+        {
+            case JobKind.Haul:
+                if (j.Stage == 0)
+                {
+                    var src = GetBuilding(j.Source);
+                    if (src == null) { AbortJob(c); return false; }
+                    c.State = ColonistState.Hauling;
+                    c.Activity = $"Fetching {ResInfo.Name(j.Res).ToLowerInvariant()} from {src.Def.Name}";
+                    if (!MoveTowardBuilding(c, src, 1, JobKey(c, 0))) return true;
+                    int take = (int)Math.Min(j.Amount, Math.Floor(src.Store[j.Res] + 1e-6));
+                    src.Reserved.Add(j.Res, -j.Amount);
+                    src.Store.Add(j.Res, -take);
+                    IncomingFor(target, j.Slot).Add(j.Res, take - j.Amount);
+                    j.Amount = take;
+                    if (take <= 0) { c.Job = null; return false; }
+                    c.CarryRes = j.Res;
+                    c.CarryAmount = take;
+                    j.Stage = 1;
+                    BuildingsVisualVersion++;
+                    return true;
+                }
+                c.State = ColonistState.Hauling;
+                c.Activity = $"Carrying {j.Amount} {ResInfo.Name(j.Res).ToLowerInvariant()} to {target.Def.Name}";
+                if (!MoveTowardBuilding(c, target, 1, JobKey(c, 1))) return true;
+                IncomingFor(target, j.Slot).Add(j.Res, -j.Amount);
+                SlotOf(target, j.Slot).Add(j.Res, c.CarryAmount);
+                c.CarryAmount = 0;
+                c.Job = null;
+                BuildingsVisualVersion++;
+                return false;
+
+            case JobKind.Build:
+            case JobKind.Upgrade:
+            case JobKind.Repair:
+                return RunWorkJob(c, target);
+
+            case JobKind.Eat:
+            case JobKind.Drink:
+            {
+                bool eat = j.Kind == JobKind.Eat;
+                c.State = ColonistState.Eating;
+                c.Activity = eat ? $"Going to eat at {target.Def.Name}" : $"Going to drink at {target.Def.Name}";
+                if (!MoveTowardBuilding(c, target, 1, JobKey(c, 0))) return true;
+                target.Reserved.Add(j.Res, -j.Amount);
+                int got = (int)Math.Min(j.Amount, Math.Floor(target.Store[j.Res] + 1e-6));
+                target.Store.Add(j.Res, -got);
+                if (eat) c.Food = Math.Min(1f, c.Food + 0.5f * got);
+                else c.Water = Math.Min(1f, c.Water + 0.5f * got);
+                c.Job = null;
+                return false;
+            }
+        }
+        c.Job = null;
+        return false;
+    }
+
+    private bool RunWorkJob(Colonist c, Building b)
+    {
+        var j = c.Job;
+        bool stillWanted = j.Kind switch
+        {
+            JobKind.Build => b.UnderConstruction,
+            JobKind.Upgrade => b.UpgradePending,
+            _ => b.Repairing,
+        };
+        var mats = MaterialsTarget(b);
+        if (!stillWanted || mats == null || !HasAll(b.Materials, mats)) { c.Job = null; return false; }
+
+        string what = j.Kind switch { JobKind.Build => "Building", JobKind.Upgrade => "Upgrading", _ => "Repairing" };
+        if (!MoveTowardBuilding(c, b, 1, JobKey(c, 2)))
+        {
+            c.State = ColonistState.Idle;
+            c.Activity = $"Walking to {what.ToLowerInvariant()} {b.Def.Name}";
+            return true;
+        }
+        c.State = ColonistState.Building;
+        c.Activity = $"{what} {b.Def.Name}";
+        float speed = c.Rest < 0.2f ? 0.6f : 1f;
+
+        switch (j.Kind)
+        {
+            case JobKind.Build:
+                b.BuildProgress += Dt * speed;
+                b.Hp = b.Def.MaxHp * (0.25f + 0.75f * Math.Min(1f, b.BuildProgress / b.Def.BuildWork));
+                if (b.BuildProgress < b.Def.BuildWork) return true;
+                b.UnderConstruction = false;
+                b.Materials.Clear();
+                b.Hp = b.Def.MaxHp;
+                b.Status = BuildingStatus.Ok;
+                OnBuildingCompleted(b, announce: true);
+                BuildingsVersion++;
+                _powerDirty = _flowDirty = _fluidDirty = true;
+                _assignTimer = 0;
+                break;
+            case JobKind.Upgrade:
+                b.UpgradeProgress += Dt * speed;
+                if (b.UpgradeProgress < b.Def.UpgradeWork) return true;
+                b.UpgradePending = false;
+                b.UpgradeProgress = 0;
+                b.Materials.Clear();
+                b.Level++;
+                AddEvent(EventLevel.Good, $"{b.Def.Name} upgraded to level {b.Level}.", b.CenterX, b.CenterY);
+                break;
+            default:
+                float stepWork = RepairStepWork(b.Def);
+                b.RepairProgress += Dt * speed;
+                if (b.RepairProgress < stepWork) return true;
+                b.RepairProgress = 0;
+                b.Materials.Clear();
+                b.Hp = Math.Min(b.Def.MaxHp, b.Hp + b.Def.MaxHp * 0.25f);
+                if (b.Hp >= b.Def.MaxHp * 0.999f) b.Repairing = false;
+                break;
+        }
+        BuildingsVisualVersion++;
+        _boardTimer = 0;
+        c.Job = null;
+        return false;
+    }
+
+    private static int JobKey(Colonist c, int stage) => 100000 + (c.Job.Target * 8 + stage) * 4 + (int)c.Job.Kind % 4 + (c.Job.Source + 1) * 7919;
+
+    /// <summary>Reserves food or water at the nearest place that has it.</summary>
+    private bool TryClaimConsume(Colonist c, bool food)
+    {
+        Building best = null;
+        float bestD = float.MaxValue;
+        var res = food ? Res.Food : Res.Water;
+        foreach (var b in Buildings)
+        {
+            if (b == null || !b.Operational) continue;
+            if (food ? !b.Def.IsWarehouse : !b.Def.DrinkSource) continue;
+            if (Available(b, res) < 1) continue;
+            float d = Dist2(c.X, c.Y, b.CenterX, b.CenterY);
+            if (d < bestD) { bestD = d; best = b; }
+        }
+        if (best == null) return false;
+        float level = food ? c.Food : c.Water;
+        int amount = Math.Clamp((int)Math.Ceiling((0.95f - level) / 0.5f), 1, 2);
+        amount = Math.Min(amount, (int)Math.Floor(Available(best, res) + 1e-6));
+        if (amount <= 0) return false;
+        best.Reserved.Add(res, amount);
+        c.Job = new Job { Kind = food ? JobKind.Eat : JobKind.Drink, Target = best.Id, Source = best.Id, Res = res, Amount = amount };
+        return true;
+    }
+}

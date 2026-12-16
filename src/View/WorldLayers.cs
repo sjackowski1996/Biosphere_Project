@@ -58,22 +58,64 @@ public partial class BuildingLayer : Node2D
     {
         var sim = _game.Sim;
         _throttle -= delta;
-        if (sim.BuildingsVersion != _seenVersion || (sim.BuildingsVisualVersion != _seenVisual && _throttle <= 0))
+        // Bins and sites fill without a version bump, so also redraw a few times a second.
+        if (sim.BuildingsVersion != _seenVersion || _throttle <= 0)
         {
             _seenVersion = sim.BuildingsVersion;
             _seenVisual = sim.BuildingsVisualVersion;
-            _throttle = 0.15f;
+            _throttle = 0.3f;
             QueueRedraw();
         }
+    }
+
+    private static readonly Color PipeColor = new(0.30f, 0.62f, 0.95f);
+    private static readonly Color RoadColor = new(0.42f, 0.42f, 0.40f);
+    private static readonly Color PlankColor = new(0.45f, 0.33f, 0.20f);
+
+    private bool FluidAt(int tx, int ty)
+    {
+        var sim = _game.Sim;
+        if (tx < 0 || ty < 0 || tx >= sim.Map.W || ty >= sim.Map.H) return false;
+        if (sim.PipeAtTile(tx, ty) != null) return true;
+        var b = sim.BuildingAtTile(tx, ty);
+        return b != null && b.Def.IsFluid;
     }
 
     public override void _Draw()
     {
         var sim = _game.Sim;
+        var map = sim.Map;
         const float T = Palette.TileSize;
         var font = ThemeDB.FallbackFont;
 
-        // Wires first, under the poles.
+        // Roads first: they are the floor.
+        foreach (var b in sim.Buildings)
+        {
+            if (b == null || !b.Alive || b.Def.Type != BType.Road) continue;
+            var rect = new Rect2(b.X * T, b.Y * T, T, T);
+            bool water = map.IsWater(map.Idx(b.X, b.Y));
+            var c = water ? PlankColor : RoadColor;
+            if (b.UnderConstruction) { DrawRect(rect.Grow(-1), new Color(c, 0.35f)); DrawRect(rect.Grow(-1), new Color(c, 0.8f), false, 1f); continue; }
+            DrawRect(rect, c);
+            if (water)
+                for (int k = 1; k < 4; k++) DrawLine(new Vector2(rect.Position.X, rect.Position.Y + k * 4), new Vector2(rect.End.X, rect.Position.Y + k * 4), c.Darkened(0.4f), 1f);
+            else DrawRect(rect, c.Darkened(0.2f), false, 1f);
+        }
+
+        // Pipes: a segment toward each connected neighbour.
+        foreach (var b in sim.Buildings)
+        {
+            if (b == null || !b.Alive || b.Def.Type != BType.Pipe) continue;
+            var center = new Vector2((b.X + 0.5f) * T, (b.Y + 0.5f) * T);
+            var c = b.UnderConstruction ? new Color(PipeColor, 0.4f) : PipeColor;
+            DrawCircle(center, 2.5f, c);
+            if (FluidAt(b.X + 1, b.Y)) DrawLine(center, center + new Vector2(T / 2, 0), c, 3f);
+            if (FluidAt(b.X - 1, b.Y)) DrawLine(center, center - new Vector2(T / 2, 0), c, 3f);
+            if (FluidAt(b.X, b.Y + 1)) DrawLine(center, center + new Vector2(0, T / 2), c, 3f);
+            if (FluidAt(b.X, b.Y - 1)) DrawLine(center, center - new Vector2(0, T / 2), c, 3f);
+        }
+
+        // Wires, under the poles.
         foreach (var (a, b) in sim.Power.Wires)
             DrawLine(new Vector2(a.CenterX * T, a.CenterY * T), new Vector2(b.CenterX * T, b.CenterY * T),
                 new Color(0.15f, 0.12f, 0.08f, 0.9f), 1.5f);
@@ -82,6 +124,7 @@ public partial class BuildingLayer : Node2D
         {
             if (b == null || !b.Alive) continue;
             var def = b.Def;
+            if (def.Type is BType.Road or BType.Pipe) continue;
             var rect = new Rect2(b.X * T + 1, b.Y * T + 1, def.W * T - 2, def.H * T - 2);
             var baseColor = Palette.BuildingColor(def);
 
@@ -90,15 +133,18 @@ public partial class BuildingLayer : Node2D
                 var c = b.UnderConstruction ? new Color(0.5f, 0.45f, 0.3f, 0.5f) : new Color(0.55f, 0.42f, 0.25f);
                 DrawRect(new Rect2(b.X * T + 5, b.Y * T + 5, 6, 6), c);
                 DrawRect(new Rect2(b.X * T + 4, b.Y * T + 3, 8, 2), c);
+                if (b.UnderConstruction) DrawSiteBars(sim, b, rect);
                 continue;
             }
 
             if (b.UnderConstruction)
             {
-                DrawRect(rect, new Color(baseColor, 0.25f));
+                DrawRect(rect, new Color(baseColor, 0.18f));
                 DrawRect(rect, new Color(baseColor, 0.8f), false, 1.5f);
-                float p = Mathf.Clamp(b.BuildProgress / def.BuildWork, 0, 1);
-                DrawRect(new Rect2(rect.Position.X, rect.End.Y - 3, rect.Size.X * p, 3), Palette.Accent);
+                // Scaffolding cross so a site reads differently from a finished building.
+                DrawLine(rect.Position, rect.End, new Color(baseColor, 0.35f), 1f);
+                DrawLine(new Vector2(rect.End.X, rect.Position.Y), new Vector2(rect.Position.X, rect.End.Y), new Color(baseColor, 0.35f), 1f);
+                DrawSiteBars(sim, b, rect);
                 continue;
             }
 
@@ -117,6 +163,19 @@ public partial class BuildingLayer : Node2D
                 float fill = def.BatteryCapacity > 0 ? b.Stored / def.BatteryCapacity : 0;
                 DrawRect(new Rect2(rect.Position.X + 3, rect.End.Y - 3 - (rect.Size.Y - 6) * fill, rect.Size.X - 6, (rect.Size.Y - 6) * fill), Palette.Good);
             }
+            else if (def.Type == BType.WaterPump)
+            {
+                var center = new Vector2(b.CenterX * T, b.CenterY * T);
+                DrawCircle(center, 5, PipeColor.Darkened(0.3f));
+                DrawCircle(center, 2.5f, b.Status == BuildingStatus.Ok ? PipeColor.Lightened(0.4f) : Colors.Black);
+            }
+            else if (def.Type == BType.DrinkStation)
+            {
+                var center = new Vector2(b.CenterX * T, b.CenterY * T);
+                float f = def.StorageCapacity > 0 ? (float)(b.Store[Res.Water] / def.StorageCapacity) : 0;
+                DrawCircle(center, 5, new Color(0.1f, 0.15f, 0.2f));
+                if (f > 0.02f) DrawCircle(center, 1.5f + 3.5f * f, PipeColor);
+            }
 
             if (!string.IsNullOrEmpty(def.Short) && def.W >= 2)
             {
@@ -128,7 +187,26 @@ public partial class BuildingLayer : Node2D
                 DrawString(font, new Vector2(rect.Position.X + 2, rect.Position.Y + 9), $"L{b.Level}",
                     HorizontalAlignment.Left, -1, 8, Colors.Black);
 
-            // Status pip in the corner: red = power, orange = workers, grey = input, purple = depleted.
+            // Storage fill along the bottom edge: bins (amber), warehouses (white), water (blue).
+            if (def.StorageCapacity > 0 && def.W >= 2)
+            {
+                float f = Mathf.Clamp((float)(b.Store.Total() / def.StorageCapacity), 0, 1);
+                var col = def.IsWaterTank || def.DrinkSource && !def.IsWarehouse ? PipeColor : def.IsWarehouse ? new Color(0.9f, 0.9f, 0.85f) : Palette.Accent;
+                var bar = new Rect2(rect.Position.X + 2, rect.End.Y - 4, rect.Size.X - 4, 3);
+                DrawRect(bar, new Color(0, 0, 0, 0.6f));
+                DrawRect(new Rect2(bar.Position, new Vector2(bar.Size.X * f, 3)), f > 0.95f && def.HasOutputBin ? Palette.Bad : col);
+            }
+
+            // Upgrade / repair in progress: a badge plus the material and work bars.
+            if (b.UpgradePending || b.Repairing)
+            {
+                var pos = new Vector2(rect.Position.X + 5, rect.Position.Y + 5);
+                DrawCircle(pos, 5, Colors.Black);
+                DrawString(font, pos + new Vector2(-5, 4), b.UpgradePending ? "^" : "+", HorizontalAlignment.Center, 10, 10, b.UpgradePending ? Palette.Accent : Palette.Good);
+                DrawSiteBars(sim, b, rect);
+            }
+
+            // Status pip: red = power, orange = workers, grey = input, purple = depleted, white = bin full, cyan = waiting for materials.
             Color? pip = b.Status switch
             {
                 BuildingStatus.NoPower => Palette.Bad,
@@ -137,6 +215,8 @@ public partial class BuildingLayer : Node2D
                 BuildingStatus.MissingInput => new Color(0.75f, 0.75f, 0.75f),
                 BuildingStatus.Depleted => Palette.Resin,
                 BuildingStatus.NoFuel => Palette.Bad,
+                BuildingStatus.OutputFull => Colors.White,
+                BuildingStatus.WaitingForMaterials => new Color(0.4f, 0.85f, 1f),
                 _ => null,
             };
             if (pip.HasValue && def.Type != BType.Wall)
@@ -154,6 +234,27 @@ public partial class BuildingLayer : Node2D
                 DrawRect(new Rect2(bar.Position, new Vector2(bar.Size.X * f, 3)), f > 0.5f ? Palette.Good : f > 0.25f ? Palette.Warn : Palette.Bad);
             }
         }
+    }
+
+    /// <summary>Two thin bars under a site: materials delivered (blue), then work done (amber).</summary>
+    private void DrawSiteBars(Simulation sim, Building b, Rect2 rect)
+    {
+        var need = sim.MaterialsTarget(b);
+        double have = 0, total = 0;
+        if (need != null)
+            foreach (var c in need) { total += c.Amount; have += Math.Min(c.Amount, b.Materials[c.Res]); }
+        float mats = total > 0 ? (float)(have / total) : 1f;
+        float work = b.UnderConstruction ? b.BuildProgress / Math.Max(0.01f, b.Def.BuildWork)
+            : b.UpgradePending ? b.UpgradeProgress / Math.Max(0.01f, b.Def.UpgradeWork)
+            : b.RepairProgress / Simulation.RepairStepWork(b.Def);
+        float w = Math.Max(rect.Size.X, 12);
+        float x = rect.Position.X + (rect.Size.X - w) / 2;
+        var bar1 = new Rect2(x, rect.End.Y + 1, w, 2);
+        var bar2 = new Rect2(x, rect.End.Y + 3.5f, w, 2);
+        DrawRect(bar1, new Color(0, 0, 0, 0.7f));
+        DrawRect(new Rect2(bar1.Position, new Vector2(w * Mathf.Clamp(mats, 0, 1), 2)), new Color(0.4f, 0.85f, 1f));
+        DrawRect(bar2, new Color(0, 0, 0, 0.7f));
+        DrawRect(new Rect2(bar2.Position, new Vector2(w * Mathf.Clamp(work, 0, 1), 2)), Palette.Accent);
     }
 }
 
@@ -297,6 +398,8 @@ public partial class UnitRenderer : Node2D
             var c = sim.Colonists[i];
             float x = Mathf.Lerp(c.PrevX, c.X, alpha) * T, y = Mathf.Lerp(c.PrevY, c.Y, alpha) * T;
             var color = c.Drafted ? Palette.Soldier : c.State == ColonistState.Sleeping ? Palette.ColonistSleeping : Palette.Colonist;
+            // Carriers take on the colour of their load so hauling routes read at a glance.
+            if (c.CarryAmount > 0 && !c.Drafted) color = color.Lerp(Palette.ResColor(c.CarryRes), 0.6f);
             float size = Mathf.Max(c.Drafted ? 12f : 10f, minWorld);
             Write(_colonistBuf, i, x, y, size, color);
         }

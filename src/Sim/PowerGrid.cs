@@ -24,6 +24,7 @@ public sealed class PowerGrid
 {
     public readonly List<PowerNetwork> Networks = new();
     public readonly List<(Building a, Building b)> Wires = new();
+    private readonly List<Building> _burners = new();
 
     public void Rebuild(IReadOnlyList<Building> buildings)
     {
@@ -102,14 +103,16 @@ public sealed class PowerGrid
     /// <summary>
     /// Runs one tick of every network. <paramref name="wants"/> says how many kW
     /// a building wants right now (0 if idle). Fuel burners are only lit when
-    /// other sources can't cover demand plus battery charging.
+    /// other sources can't cover demand plus battery charging, and burn fuel
+    /// that haulers delivered into their input.
     /// </summary>
-    public void Tick(float dt, float daylight, Func<Building, float> wants, Inventory inv)
+    public void Tick(float dt, float daylight, Func<Building, float> wants)
     {
         foreach (var net in Networks)
         {
             float demand = 0, freeGen = 0, storage = 0, stored = 0;
-            var burners = new List<Building>();
+            _burners.Clear();
+            var burners = _burners;
             foreach (var b in net.Members)
             {
                 if (!b.Operational) continue;
@@ -128,14 +131,14 @@ public sealed class PowerGrid
             float burnGen = 0, burnCapacity = 0;
             foreach (var bn in burners)
             {
-                bool hasFuel = bn.FuelSeconds > 0 || inv[Res.Resin] >= 1;
+                bool hasFuel = bn.FuelSeconds > 0 || bn.Input[bn.Def.FuelRes] >= 1;
                 if (hasFuel) burnCapacity += bn.Def.PowerGen;
                 if (need <= 0 || !hasFuel)
                 {
                     bn.Status = hasFuel ? BuildingStatus.Idle : BuildingStatus.NoFuel;
                     continue;
                 }
-                if (bn.FuelSeconds <= 0 && inv.TryTake(Res.Resin, 1)) bn.FuelSeconds += 15f;
+                if (bn.FuelSeconds <= 0 && bn.Input.TryTake(bn.Def.FuelRes, 1)) bn.FuelSeconds += 15f;
                 bn.FuelSeconds -= dt;
                 bn.Status = BuildingStatus.Ok;
                 float give = Math.Min(bn.Def.PowerGen, need);

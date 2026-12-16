@@ -13,16 +13,24 @@ public sealed partial class Simulation
     public const int TickRate = 20;
     public const float Dt = 1f / TickRate;
     public const float ReferenceDaySeconds = 720f; // needs are tuned to a 12-minute day
+    public const int DefaultPriority = 5;
 
     public readonly MapSettings Settings;
     public readonly WorldMap Map;
     public readonly DifficultyRules Rules;
-    public readonly Inventory Inv = new();
     public readonly DayCycle Day;
     public readonly PowerGrid Power = new();
     public readonly FlowField Flow;
     public readonly Pathfinder Paths;
     private readonly Rng _rng;
+
+    /// <summary>
+    /// What's in storage: warehouses for items, tanks (and the lander's supply) for water.
+    /// This is what the top bar shows. Recomputed every tick.
+    /// </summary>
+    public readonly Inventory Stock = new();
+    /// <summary>Items still sitting in production bins, waiting to be gathered.</summary>
+    public readonly Inventory InBins = new();
 
     public readonly List<Building> Buildings = new();   // index = id; null when removed
     public readonly List<Colonist> Colonists = new();
@@ -30,14 +38,20 @@ public sealed partial class Simulation
     public readonly List<GameEvent> Events = new();
     public readonly List<Shot> PendingShots = new();
 
-    /// <summary>Building id + 1 at each tile, 0 for empty.</summary>
+    /// <summary>Building id + 1 at each tile on the main layer, 0 for empty.</summary>
     public readonly int[] BuildingAt;
+    /// <summary>Pipe id + 1 at each tile on the pipe layer.</summary>
+    public readonly int[] PipeAt;
+    /// <summary>Player-painted priority per tile, 1 (lowest) to 10 (highest).</summary>
+    public readonly byte[] Priority;
+    /// <summary>Tiles painted with the Gather tool: bins on them get emptied into warehouses.</summary>
+    public readonly bool[] GatherMark;
 
     public long TickCount;
     public float Time;
     public float Pollution;
     public int AliensKilled;
-    public int BuildCrew = 3;
+    public int Crew = 4;
     public string GameOverReason;
     public bool IsGameOver => GameOverReason != null;
     public bool ShieldOpen { get; private set; }
@@ -45,14 +59,16 @@ public sealed partial class Simulation
 
     /// <summary>Bumped whenever buildings are added, removed or finished. The renderer watches it.</summary>
     public int BuildingsVersion;
-    /// <summary>Bumped whenever a building's health or status changes enough to redraw.</summary>
+    /// <summary>Bumped whenever a building's health, status or contents change enough to redraw.</summary>
     public int BuildingsVisualVersion;
+    /// <summary>Bumped when priorities or gather marks are painted.</summary>
+    public int MarksVersion;
 
     public Building ShieldGenerator { get; private set; }
     public Building Lander { get; private set; }
 
-    private bool _powerDirty = true, _flowDirty = true;
-    private float _flowTimer, _assignTimer;
+    private bool _powerDirty = true, _flowDirty = true, _fluidDirty = true;
+    private float _flowTimer, _assignTimer, _boardTimer;
     private DayPhase _lastPhase;
     private int _nextColonistId, _nextAlienId;
     private readonly List<int> _flowTargets = new();
@@ -64,6 +80,10 @@ public sealed partial class Simulation
         Map = MapGenerator.Generate(Settings);
         _rng = new Rng(Rng.Mix(Map.Seed, 999));
         BuildingAt = new int[Map.Count];
+        PipeAt = new int[Map.Count];
+        Priority = new byte[Map.Count];
+        Array.Fill(Priority, (byte)DefaultPriority);
+        GatherMark = new bool[Map.Count];
         Day = new DayCycle(Settings.DayLengthMinutes * 60f, 0.12f);
         _lastPhase = Day.Phase;
         Flow = new FlowField(Map);
@@ -71,8 +91,11 @@ public sealed partial class Simulation
 
         SetupStart();
         RebuildPower();
+        RebuildFluids();
         RecomputeFlow();
+        UpdateStock();
         AddEvent(EventLevel.Info, $"Landfall. Day 1 of the contract. Night falls in {Math.Round(Day.SecondsUntilNight / 60f)} min.");
+        AddEvent(EventLevel.Info, "Supplies are in the lander. Build a well by the pond, then mark production buildings for Gather (G).");
     }
 
     // ------------------------------------------------------------------ setup
@@ -85,15 +108,20 @@ public sealed partial class Simulation
         // Starter weapon kit: one turret covering the generator, powered by the lander.
         AddBuilding(BType.GunTurret, cx - 1, cy + 3, built: true);
 
+        // The generator's tiles start at priority 9 so its repairs come first.
+        PaintPriority(ShieldGenerator.X, ShieldGenerator.Y, ShieldGenerator.X + 2, ShieldGenerator.Y + 2, 9);
+
+        // Landing supplies sit in the lander, which is the first warehouse.
         float rich = Settings.StartingRichness;
-        Inv[Res.Food] = 120;
-        Inv[Res.Water] = 120;
-        Inv[Res.Stone] = (int)(250 * rich);
-        Inv[Res.Iron] = (int)(150 * rich);
-        Inv[Res.Copper] = (int)(100 * rich);
-        Inv[Res.Resin] = (int)(60 * rich);
-        Inv[Res.RefIron] = 40;
-        Inv[Res.RefCopper] = 24;
+        var s = Lander.Store;
+        s[Res.Food] = 120;
+        s[Res.Water] = 150;
+        s[Res.Stone] = (int)(250 * rich);
+        s[Res.Iron] = (int)(150 * rich);
+        s[Res.Copper] = (int)(100 * rich);
+        s[Res.Resin] = (int)(60 * rich);
+        s[Res.RefIron] = 40;
+        s[Res.RefCopper] = 24;
 
         for (int i = 0; i < Settings.StartingCrew; i++)
         {
@@ -117,6 +145,7 @@ public sealed partial class Simulation
             Food = _rng.Range(0.7f, 1f),
             Water = _rng.Range(0.7f, 1f),
             Rest = _rng.Range(0.75f, 1f),
+            JobSearchTimer = _rng.Range(0f, 0.5f),
         };
         Colonists.Add(c);
         return c;
@@ -129,7 +158,7 @@ public sealed partial class Simulation
         if (IsGameOver) return;
         TickCount++;
         Time += Dt;
-        PendingShotsTrim();
+        if (PendingShots.Count > 4000) PendingShots.RemoveRange(0, PendingShots.Count - 2000);
 
         Day.Advance(Dt);
         var phase = Day.Phase;
@@ -140,6 +169,7 @@ public sealed partial class Simulation
         }
 
         if (_powerDirty) RebuildPower();
+        if (_fluidDirty) RebuildFluids();
         _flowTimer -= Dt;
         if (_flowDirty && _flowTimer <= 0) RecomputeFlow();
 
@@ -148,24 +178,26 @@ public sealed partial class Simulation
         {
             _assignTimer = 1f;
             AssignBeds();
-            AssignJobs();
+            AssignWorkplaces();
+        }
+        _boardTimer -= Dt;
+        if (_boardTimer <= 0)
+        {
+            _boardTimer = 0.5f;
+            RebuildJobBoard();
         }
 
-        Power.Tick(Dt, Day.Daylight, PowerWanted, Inv);
+        Power.Tick(Dt, Day.Daylight, PowerWanted);
+        TickFluids();
         UpdateBuildings();
         UpdateColonists();
         UpdateTurrets();
         UpdateAliens();
         Cleanup();
+        UpdateStock();
 
         Pollution = Math.Max(0, Pollution - Pollution * 0.0015f * Dt);
         CheckGameOver();
-    }
-
-    private void PendingShotsTrim()
-    {
-        // The renderer drains shots every frame; this is a safety cap for headless runs.
-        if (PendingShots.Count > 4000) PendingShots.RemoveRange(0, PendingShots.Count - 2000);
     }
 
     private void OnPhaseChanged(DayPhase phase)
@@ -217,6 +249,7 @@ public sealed partial class Simulation
         {
             var c = Colonists[i];
             if (c.Alive) continue;
+            AbortJob(c);
             Colonists.RemoveAt(i);
         }
     }
@@ -236,8 +269,19 @@ public sealed partial class Simulation
         return id >= 0 ? Buildings[id] : null;
     }
 
+    public Building PipeAtTile(int tx, int ty)
+    {
+        if (!Map.InBounds(tx, ty)) return null;
+        int id = PipeAt[Map.Idx(tx, ty)] - 1;
+        return id >= 0 ? Buildings[id] : null;
+    }
+
     public Building GetBuilding(int id) => id >= 0 && id < Buildings.Count ? Buildings[id] : null;
 
+    /// <summary>
+    /// Colonists stay inside the shield, off water (unless a road bridges it) and out of solid buildings.
+    /// Mechs will be allowed to cross the shield once they exist; colonists never are.
+    /// </summary>
     public bool ColonistPassable(int i)
     {
         if (!Map.Walkable(i) || !Map.InDome[i]) return false;

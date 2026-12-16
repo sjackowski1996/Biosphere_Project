@@ -24,14 +24,23 @@ You can also build from a terminal with `dotnet build`.
 
 - **New Biosphere screen:** seed (any text or number), difficulty preset, and Factorio-style sliders for map size, dome size, terrain roughness, water, frequency, patch size and richness of each resource (stone, iron, copper, xeno-crystal, bio-resin), starting area richness, hive density and distance, starting crew and day length. A live preview redraws as you move sliders. The **map string** packs the seed and every slider into one line you can share.
 - **The Biosphere:** a circular dome with the shield generator in the middle, 2 to 5 weak spots in the shield (by difficulty), alien hives outside, richer deposits outside the dome.
-- **Building:** habitat, farm, well, mine, resin harvester, smelter (recipes, upgrades to level 3, xeno-crystal at level 3), biomass burner, solar panel, battery, power pole, stone wall, gun turret. Colonists build everything. Walls and poles drag out in lines.
+- **Building:** habitat, warehouse, road, farm, mine, resin harvester, smelter (recipes, upgrades to level 3, xeno-crystal at level 3), well, water pump, pipe, water tank, drink station, biomass burner, solar panel, battery, power pole, stone wall, gun turret. Walls, poles, roads and pipes drag out in lines.
+- **Logistics:** every item is somewhere physical. Production buildings fill a small output bin; the top bar counts only what is in warehouses (and water in tanks). The **Gather** tool (G) marks tiles or a building so the crew hauls its bin to the nearest warehouse with space (a standing order, like Song of Syx). Warehouses can be staffed: their workers gather from bins within 40 tiles, limited to what the warehouse accepts. Haulers also deliver recipe inputs and burner fuel from warehouses.
+- **Construction:** placing a building makes a site. Haulers bring the materials from warehouses, then the crew works on a timer. Cancel refunds everything delivered; deconstruct refunds half. Upgrades and repairs work the same way (materials, then a timer). Nothing heals on its own, the shield generator included.
+- **Priorities:** paint 1 to 10 on tiles with the **Priority** brush (Q, number keys pick the value), like Oxygen Not Included. One job board serves hauling, construction, upgrades and repair, and colonists take the highest priority first, then the nearest. The shield generator starts at 9.
+- **Water:** colonists can't walk on water. Wells (near water, staffed) are the early source and colonists drink from them. Pumps go on the shore or next to a road built out over the water, and pipes carry the water to tanks (counted in the top bar), drink stations (where colonists walk to drink) and buildings.
+- **The shield:** colonists can never cross it. Mechs will be able to once they exist.
 - **Power:** Factorio-style poles with coverage areas and wires, separate networks, batteries, solar that follows daylight, burners that only burn fuel when needed.
-- **Colonists:** names and one-line backstories, food, water, rest and health, beds, automatic job assignment by priority, a "builders" reserve, per-building worker counts.
+- **Colonists:** names and one-line backstories, food, water, rest and health, beds, automatic workplace assignment, a free "crew" for hauling and building, per-building worker counts. Carriers are tinted by what they carry.
 - **Day and night:** dawn, day, dusk, night (10/50/10/30%). Dusk warns how big tonight's raid is. At night the weak spots open.
 - **Night raids:** the swarm paths through the weak spots toward the shield generator, chewing through anything in its way. Raids grow each day and with pollution. Turrets fire on their own. Draft colonists (R), box-select them and right-click to position them; they shoot on their own. At dawn, aliens outside the dome retreat.
 - **Game over:** the shield generator is destroyed, or every colonist dies.
 
-![Colony with info panel and power overlay](docs/colony.png)
+![Colony with gather marks, a pump, pipes and a tank](docs/colony.png)
+
+![Warehouse panel with contents and filter](docs/warehouse.png)
+
+![Priority brush and construction sites](docs/priority.png)
 
 ## Controls
 
@@ -40,7 +49,10 @@ You can also build from a terminal with `dotnet build`.
 | WASD / arrows | Pan (hold Shift for fast) |
 | Mouse wheel / middle drag | Zoom / pan |
 | Left click | Select a building or colonist, or place a building |
-| Left drag | Box-select colonists (or drag a line of walls or poles) |
+| Left drag | Box-select colonists (or drag a line of walls, poles, roads or pipes) |
+| G | Gather tool: drag over tiles or click a building |
+| C | Clear gather marks |
+| Q | Priority brush; 1-9 and 0 (=10) pick the value, + and - nudge it |
 | Right click | Send selected colonists there (drafts them), or cancel building |
 | R | Draft or release selected colonists (everyone if none selected) |
 | B | Show or hide the build menu |
@@ -61,15 +73,18 @@ src/Sim/      Pure C# simulation. No Godot types, so it can be tested on its own
   MapGenerator.cs    Seeded terrain, dome, weak spots, deposits, hives.
   BuildingDefs.cs    Every building's cost, size, workers, power, recipes. Balance lives here.
   Simulation*.cs     Fixed 20 ticks per second. 2x and 3x run more ticks, never bigger steps.
+  Simulation.Logistics.cs  Items, storage and the job board (haul, build, upgrade, repair).
+  Simulation.Fluids.cs     Pipe networks, pumps, tanks, drink stations.
   PowerGrid.cs       Poles, wires, networks, batteries.
   FlowField.cs       One Dijkstra pass toward the shield generator steers every alien.
   Pathfinder.cs      A* for colonists.
 src/View/     Godot rendering. Reads the simulation, never changes it.
   WorldLayers.cs     Terrain (one texture + shader), buildings, night, dome, units (MultiMesh).
-  OverlayLayers.cs   Power overlay, tracers, selection, build cursor.
+  OverlayLayers.cs   Power overlay, gather marks and priority overlay, tracers, selection, build cursor.
   GameScreen.cs      Runs the tick loop and handles input.
 src/UI/       Menus and HUD, built in code from one shared theme (Ui.cs).
-tools/SimCheck/  Headless test: map determinism, a 3-day run, and a 200 colonist / 600 alien stress test.
+tools/SimCheck/  Headless test: map determinism, a base built entirely by hauling (water, repair, gather),
+                 and a 200 colonist / 600 alien stress test.
 ```
 
 Performance choices, since the game is headed for 200 colonists and big swarms:
@@ -79,7 +94,8 @@ Performance choices, since the game is headed for 200 colonists and big swarms:
 - The whole map is a single texture drawn through one shader.
 - Buildings redraw only when something changed; tracers are one batched draw call.
 - The HUD refreshes 5 times a second and only touches labels whose text changed.
-- Current numbers (headless): 200 colonists and 600 aliens at night take about 0.15 ms per tick.
+- Jobs come from one board rebuilt twice a second, not from every colonist scanning every building.
+- Current numbers (headless): 200 colonists and 600 aliens at night take about 0.3 ms per tick.
 
 Run the headless check with `dotnet run --project tools/SimCheck -c Release`.
 
@@ -90,17 +106,18 @@ These weren't decided yet, so they're best guesses:
 - **Map:** 256 x 256 tiles, dome radius about 30% of the map. Slider range 128 to 512.
 - **Day length:** 12 minutes at 1x (slider 2 to 30).
 - **Raids:** first raid on night 2 (Standard), 3 weak spots, size grows about 2 aliens a day plus pollution. Brutes join 3 days after the first raid. See `DifficultyRules.cs`.
-- **Starting kit:** the lander (40 kW reactor, power coverage, 6 bunks), one gun turret by the generator, and a small stockpile.
-- **Stockpile:** one shared colony pool for now. Hauling, conveyors and storage come later.
+- **Starting kit:** the lander (40 kW reactor, power coverage, 6 bunks, and the first warehouse holding the starting supplies), one gun turret by the generator, and a small pond near the start.
+- **Eating:** colonists walk to the nearest warehouse with food. Drinking: wells, drink stations or the lander's water.
+- **Carrying:** 15 items per trip. Default crew is 4 colonists.
 - **Needs:** a colonist eats about 3 food and drinks about 4 water per 12-minute day.
 - **Speed:** the game drops to 1x when a raid starts.
 
 ## Dev flags
 
 Pass these after `--` on the Godot command line (or in Project Settings > Run > Main Run Args) to skip straight into a game for testing:
-`--autostart --seed=TEXT --demo --speed=3 --skip-to=0.69 --day=4 --zoom=0.5 --select=Smelter --overlay --screenshot=out.png --shot-delay=5`.
+`--autostart --seed=TEXT --demo --run=120 --tool=priority --focus=Farm --speed=3 --skip-to=0.69 --day=4 --zoom=0.5 --select=Smelter --overlay --screenshot=out.png --shot-delay=5`.
 See `src/DevFlags.cs`.
 
 ## Not in this prototype yet
 
-Earth quotas and reputation, research and The A.R.C., mechs, conveyors, Line-Man depot and the train, saves, sound, and real art.
+Earth quotas and reputation, research and The A.R.C., mechs, conveyors, buildings that take piped water, Line-Man depot and the train, saves, sound, and real art.

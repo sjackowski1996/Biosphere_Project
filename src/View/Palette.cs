@@ -62,7 +62,9 @@ public static class Palette
     public static Color CategoryColor(string category) => category switch
     {
         "Colony" => new Color(0.72f, 0.70f, 0.62f),
+        "Logistics" => new Color(0.62f, 0.66f, 0.72f),
         "Production" => new Color(0.80f, 0.60f, 0.30f),
+        "Water" => new Color(0.36f, 0.58f, 0.82f),
         "Power" => new Color(0.90f, 0.80f, 0.30f),
         "Defense" => new Color(0.78f, 0.32f, 0.26f),
         _ => new Color(0.6f, 0.6f, 0.6f),
@@ -92,7 +94,8 @@ public static class Palette
     public static Color StatusColor(BuildingStatus s) => s switch
     {
         BuildingStatus.Ok => Good,
-        BuildingStatus.LowPower or BuildingStatus.Idle or BuildingStatus.UnderConstruction => Warn,
+        BuildingStatus.LowPower or BuildingStatus.Idle or BuildingStatus.UnderConstruction
+            or BuildingStatus.OutputFull or BuildingStatus.WaitingForMaterials => Warn,
         _ => Bad,
     };
 
@@ -106,7 +109,9 @@ public static class Palette
         BuildingStatus.MissingInput => "Missing input materials",
         BuildingStatus.Depleted => "Deposit depleted",
         BuildingStatus.NoFuel => "Out of bio-resin fuel",
-        BuildingStatus.Idle => b.Paused ? "Paused" : "Idle",
+        BuildingStatus.Idle => b.Paused ? "Paused" : b.Def.PumpRate > 0 ? "Idle: nowhere to send water" : "Idle",
+        BuildingStatus.OutputFull => "Output bin full: mark it for Gather (G) or add warehouse workers",
+        BuildingStatus.WaitingForMaterials => "Waiting for materials to be hauled here",
         _ => b.Status.ToString(),
     };
 }

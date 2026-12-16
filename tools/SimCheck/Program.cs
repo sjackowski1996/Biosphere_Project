@@ -33,29 +33,94 @@ foreach (int size in new[] { 128, 512 })
     Console.WriteLine($"  {size}x{size} generated in {sw.ElapsedMilliseconds} ms");
 }
 
-// ---- Run the simulation with a small scripted base.
-var sim = new Simulation(new MapSettings { Seed = "suits", DayLengthMinutes = 4 });
-bool PlaceNear(BType t, float r0 = 4)
+// ---- Run the simulation with a small scripted base, built the hauling way.
+var sim = new Simulation(new MapSettings { Seed = "suits" });
+Building PlaceNear(BType t, float r0 = 4, Func<int, int, bool> extra = null)
 {
-    var def = BuildingDefs.Get(t);
-    for (float r = r0; r < 40; r += 1)
-    for (float a = 0; a < MathF.Tau; a += 0.15f)
+    for (float r = r0; r < 45; r += 1)
+    for (float a = 0; a < MathF.Tau; a += 0.1f)
     {
         int x = (int)(sim.Map.CenterX + MathF.Cos(a) * r), y = (int)(sim.Map.CenterY + MathF.Sin(a) * r);
-        if (sim.CanPlace(t, x, y, out _)) { sim.Place(t, x, y); return true; }
+        if (extra != null && !extra(x, y)) continue;
+        if (sim.CanPlace(t, x, y, out _)) return sim.Place(t, x, y);
     }
-    return false;
+    return null;
 }
-Check(PlaceNear(BType.Farm, 6), "place farm");
-Check(PlaceNear(BType.Well, 6), "place well");
-Check(PlaceNear(BType.Habitat, 6), "place habitat");
-Check(PlaceNear(BType.Mine, 5), "place mine on ore");
-Check(PlaceNear(BType.GunTurret, 3), "place turret");
-Check(PlaceNear(BType.BiomassBurner, 3), "place burner");
-Check(PlaceNear(BType.Smelter, 3), "place smelter");
+var well = PlaceNear(BType.Well, 4);
+Check(well != null, "place well near the pond");
+var warehouse = PlaceNear(BType.Warehouse, 6);
+Check(warehouse != null, "place warehouse");
+var farm = PlaceNear(BType.Farm, 8);
+var mine = PlaceNear(BType.Mine, 5);
+var smelter = PlaceNear(BType.Smelter, 4);
+var hab = PlaceNear(BType.Habitat, 7);
+Check(farm != null && mine != null && smelter != null && hab != null, "place farm, mine, smelter, habitat");
+foreach (var b in new[] { farm, mine, smelter }) sim.SetBuildingGather(b, true);
+
+// Water: pump at the shore, a pipe on the shore tile with a drink station on top, and a tank beside it.
+Building pump = null, station = null, tank = null, road = null;
+for (int y = 2; y < sim.Map.H - 2 && pump == null; y++)
+for (int x = 2; x < sim.Map.W - 2 && pump == null; x++)
+{
+    if (!sim.CanPlace(BType.WaterPump, x, y, out _)) continue;
+    if (Math.Abs(x - sim.Map.CenterX) + Math.Abs(y - sim.Map.CenterY) > 60) continue;
+    foreach (var (dx, dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+    {
+        int lx = x + dx, ly = y + dy;
+        if (!sim.CanPlace(BType.Pipe, lx, ly, out _) || !sim.CanPlace(BType.DrinkStation, lx, ly, out _)) continue;
+        // Tank two tiles further inland, joined by one more pipe.
+        int px = lx + dx, py = ly + dy, tx = lx + 2 * dx - (dx < 0 ? 1 : 0), ty = ly + 2 * dy - (dy < 0 ? 1 : 0);
+        if (!sim.CanPlace(BType.Pipe, px, py, out _) || !sim.CanPlace(BType.WaterTank, tx, ty, out _)) continue;
+        if (!sim.CanPlace(BType.DrinkStation, lx, ly, out _)) continue;
+        pump = sim.Place(BType.WaterPump, x, y);
+        sim.Place(BType.Pipe, lx, ly);
+        station = sim.Place(BType.DrinkStation, lx, ly);
+        sim.Place(BType.Pipe, px, py);
+        tank = sim.Place(BType.WaterTank, tx, ty);
+        if (tank == null) { tank = PlaceNear(BType.WaterTank, 3); }
+        break;
+    }
+}
+Check(pump != null && station != null, "place pump, pipe and drink station at the shore");
+for (int y = 2; y < sim.Map.H - 2 && road == null; y++)
+for (int x = 2; x < sim.Map.W - 2 && road == null; x++)
+{
+    int i = sim.Map.Idx(x, y);
+    if (sim.Map.IsWater(i) && sim.Map.InDome[i] && sim.CanPlace(BType.Road, x, y, out _) && Math.Abs(x - sim.Map.CenterX) + Math.Abs(y - sim.Map.CenterY) < 60)
+        road = sim.Place(BType.Road, x, y);
+}
+Check(road != null, "place a road out over water");
+Check(!sim.CanPlace(BType.Well, (int)sim.Map.CenterX + 30, (int)sim.Map.CenterY + 30, out _) || sim.WaterNear((int)sim.Map.CenterX + 30, (int)sim.Map.CenterY + 30, 2, 2, 4), "wells only near water");
+
+// String power poles from the lander to the smelter and pump.
+void ConnectPower(Building b)
+{
+    if (b == null) return;
+    float x0 = sim.Lander.CenterX, y0 = sim.Lander.CenterY, x1 = b.CenterX, y1 = b.CenterY;
+    float len = MathF.Sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
+    int steps = (int)MathF.Ceiling(len / 5f);
+    for (int k = 1; k <= steps; k++)
+    {
+        float f = k / (float)steps;
+        int px = (int)(x0 + (x1 - x0) * f), py = (int)(y0 + (y1 - y0) * f);
+        bool placed = false;
+        for (int r = 0; r < 4 && !placed; r++)
+        for (int dy = -r; dy <= r && !placed; dy++)
+        for (int dx = -r; dx <= r && !placed; dx++)
+            placed = sim.Place(BType.PowerPole, px + dx, py + dy) != null;
+    }
+}
+ConnectPower(smelter);
+ConnectPower(pump);
+
+// Damage the shield generator: it must not heal by itself, only through repair jobs.
+sim.DamageBuilding(sim.ShieldGenerator, 3000);
+double startStone = sim.Stock[Res.Stone];
+for (int t = 0; t < 10 * Simulation.TickRate; t++) sim.Tick();
+Check(sim.ShieldGenerator.Hp <= 3000.01f, "shield generator does not self-heal");
 
 sw.Restart();
-int ticks = Simulation.TickRate * 60 * 4 * 3; // three 4-minute days
+int ticks = Simulation.TickRate * 60 * 12 * 2; // two 12-minute days
 int maxAliens = 0;
 for (int t = 0; t < ticks && !sim.IsGameOver; t++)
 {
@@ -65,15 +130,30 @@ for (int t = 0; t < ticks && !sim.IsGameOver; t++)
 }
 double ms = sw.Elapsed.TotalMilliseconds;
 Console.WriteLine($"Simulated {ticks} ticks in {ms:0} ms ({ms / ticks:0.000} ms/tick). Day {sim.Day.Day}, pop {sim.Population}, max aliens {maxAliens}, killed {sim.AliensKilled}, pollution {sim.Pollution:0.0}");
-Console.WriteLine($"Food {sim.Inv.Whole(Res.Food)}, water {sim.Inv.Whole(Res.Water)}, refined iron {sim.Inv.Whole(Res.RefIron)}");
+Console.WriteLine($"Stock: food {sim.Stock.Whole(Res.Food)}, water {sim.Stock.Whole(Res.Water)}, stone {sim.Stock.Whole(Res.Stone)}, iron {sim.Stock.Whole(Res.Iron)}, refined iron {sim.Stock.Whole(Res.RefIron)}; in bins: {sim.InBins.Total():0}");
+foreach (var b in sim.Buildings)
+    if (b != null && b.Def.Buildable && b.Type != BType.Pipe)
+        Console.WriteLine($"  {b.Def.Name,-16} {(b.UnderConstruction ? "SITE" : "done"),-5} {b.Status,-20} store {b.Store.Total():0} input {b.Input.Total():0} mats {b.Materials.Total():0}");
 int built = sim.Buildings.Count(b => b != null && !b.UnderConstruction);
-Console.WriteLine($"Buildings finished: {built}/{sim.Buildings.Count(b => b != null)}");
-foreach (var e in sim.Events.TakeLast(12)) Console.WriteLine($"  [{e.Level}] {e.Text}");
-Check(built >= 6, "colonists finished construction");
+int total = sim.Buildings.Count(b => b != null);
+Console.WriteLine($"Buildings finished: {built}/{total}. Shield generator {sim.ShieldGenerator.Hp:0}/{sim.ShieldGenerator.Def.MaxHp:0}");
+foreach (var e in sim.Events.TakeLast(10)) Console.WriteLine($"  [{e.Level}] {e.Text}");
+Check(built == total, "colonists hauled materials and finished every building");
+Check(sim.Stock[Res.Food] > 0, "food was gathered into storage");
+Check(sim.Stock[Res.RefIron] > 40 - 15, "smelter output reached a warehouse");
+Check(tank == null || tank.Store[Res.Water] > 10, "pump filled the water tank through pipes");
+Check(road == null || sim.Map.Bridged[sim.Map.Idx(road.X, road.Y)], "road over water is walkable once built");
+Check(sim.ShieldGenerator.Hp > 3000.01f, "colonists repaired the shield generator");
+Check(sim.Population == 12, "nobody died of hunger or thirst");
 Check(maxAliens > 0, "a raid spawned");
 
 // ---- Stress test: 200 colonists, 600 aliens.
 var stress = new Simulation(new MapSettings { Seed = "stress", StartingCrew = 200, Difficulty = Difficulty.Deathworld });
+for (int i = 0; i < 40; i++)
+{
+    int x = (int)stress.Map.CenterX - 30 + (i % 10) * 6, y = (int)stress.Map.CenterY + 8 + (i / 10) * 5;
+    stress.Place(BType.Wall, x, y);
+}
 stress.Day.TimeOfDay = 0.69f;
 for (int t = 0; t < 2 * Simulation.TickRate; t++) stress.Tick(); // into the night, shield open
 for (int i = 0; i < 600; i++)

@@ -38,6 +38,8 @@ public sealed class WorldMap
     public readonly int[] Amount;
     public readonly bool[] InDome;
     public readonly byte[] Ring;
+    /// <summary>Water tiles with a finished road on them: walkable.</summary>
+    public readonly bool[] Bridged;
 
     public float CenterX, CenterY, DomeRadius;
     public readonly List<Hive> Hives = new();
@@ -54,6 +56,7 @@ public sealed class WorldMap
         Amount = new int[n];
         InDome = new bool[n];
         Ring = new byte[n];
+        Bridged = new bool[n];
     }
 
     public int Count => W * H;
@@ -61,7 +64,9 @@ public sealed class WorldMap
     public bool InBounds(int x, int y) => x >= 0 && y >= 0 && x < W && y < H;
 
     public static bool TerrainWalkable(Terrain t) => t != Sim.Terrain.Rock && t != Sim.Terrain.Water;
-    public bool Walkable(int i) => TerrainWalkable(Terrain[i]);
+    public bool Walkable(int i) => TerrainWalkable(Terrain[i]) || Bridged[i];
+    public bool IsWater(int i) => Terrain[i] == Sim.Terrain.Water;
+    public bool IsLand(int i) => TerrainWalkable(Terrain[i]);
 
     /// <summary>Tiles changed since the renderer last looked (ore depleted, etc).</summary>
     public readonly HashSet<int> DirtyTiles = new();

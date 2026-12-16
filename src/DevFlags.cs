@@ -18,6 +18,9 @@ namespace Biosphere;
 ///   --screenshot=PATH      save a PNG after --shot-delay seconds, then quit
 ///   --shot-delay=SECONDS   default 3
 ///   --menu-shot            take the screenshot on the menu instead
+///   --run=SECONDS          fast-forward the simulation before showing it
+///   --tool=gather|priority select a map tool (priority also paints a demo patch)
+///   --focus=TYPE           centre the camera on the first building of a type
 /// </summary>
 public static class DevFlags
 {
@@ -37,10 +40,29 @@ public static class DevFlags
         {
             var settings = MapSettings.FromPreset(Difficulty.Standard, args.TryGetValue("seed", out var seed) ? seed : "suits");
             var game = main.StartGameNow(settings);
-            if (args.TryGetValue("skip-to", out var t)) game.Sim.Day.TimeOfDay = float.Parse(t, System.Globalization.CultureInfo.InvariantCulture);
-            if (args.TryGetValue("day", out var day)) game.Sim.Day.Day = int.Parse(day);
             if (args.TryGetValue("speed", out var sp)) game.SetSpeed(int.Parse(sp));
             if (args.ContainsKey("demo")) DemoBase(game.Sim);
+            if (args.TryGetValue("run", out var run))
+            {
+                int ticks = (int)(float.Parse(run, System.Globalization.CultureInfo.InvariantCulture) * Simulation.TickRate);
+                for (int i = 0; i < ticks && !game.Sim.IsGameOver; i++) { game.Sim.Tick(); game.Sim.PendingShots.Clear(); }
+            }
+            if (args.TryGetValue("skip-to", out var t)) game.Sim.Day.TimeOfDay = float.Parse(t, System.Globalization.CultureInfo.InvariantCulture);
+            if (args.TryGetValue("day", out var day)) game.Sim.Day.Day = int.Parse(day);
+            if (args.TryGetValue("tool", out var tool))
+            {
+                if (tool == "priority")
+                {
+                    game.SetTool(View.Tool.Priority);
+                    int cx = (int)game.Sim.Map.CenterX, cy = (int)game.Sim.Map.CenterY;
+                    game.Sim.PaintPriority(cx - 14, cy + 3, cx - 6, cy + 9, 8);
+                    game.Sim.PaintPriority(cx + 6, cy - 10, cx + 12, cy - 5, 2);
+                }
+                else if (tool == "gather") game.SetTool(View.Tool.Gather);
+            }
+            if (args.TryGetValue("focus", out var focus) && Enum.TryParse<BType>(focus, true, out var focusType))
+                foreach (var b in game.Sim.Buildings)
+                    if (b != null && b.Type == focusType) { game.JumpTo(b.CenterX, b.CenterY); break; }
             if (args.ContainsKey("overlay")) game.CallDeferred(View.GameScreen.MethodName.TogglePowerOverlay);
             if (args.TryGetValue("select", out var sel) && Enum.TryParse<BType>(sel, true, out var selType))
                 foreach (var b in game.Sim.Buildings)
@@ -81,12 +103,75 @@ public static class DevFlags
                 if (sim.Place(type, x, y) != null) return;
             }
         }
+        Building NearB(BType type, float minR)
+        {
+            for (float r = minR; r < 45; r += 1)
+            for (float a = 0; a < MathF.Tau; a += 0.1f)
+            {
+                int x = (int)(sim.Map.CenterX + MathF.Cos(a) * r), y = (int)(sim.Map.CenterY + MathF.Sin(a) * r);
+                if (sim.CanPlace(type, x, y, out _)) return sim.Place(type, x, y);
+            }
+            return null;
+        }
+        NearB(BType.Well, 4);
+        var warehouse = NearB(BType.Warehouse, 6);
         Near(BType.Habitat, 6);
-        Near(BType.Farm, 8);
-        Near(BType.Well, 5);
-        Near(BType.Mine, 5);
-        Near(BType.Smelter, 4);
-        Near(BType.ResinHarvester, 5);
+        var farm = NearB(BType.Farm, 8);
+        var mine = NearB(BType.Mine, 5);
+        var smelter = NearB(BType.Smelter, 4);
+        var resin = NearB(BType.ResinHarvester, 5);
+        foreach (var b in new[] { farm, mine, smelter, resin })
+            if (b != null) sim.SetBuildingGather(b, true);
         for (int i = 0; i < 6; i++) Near(BType.Wall, 9);
+
+        // Water: a pump on the shore, a drink station on a pipe beside it, and a tank further in.
+        Building pump = null;
+        for (int y = 2; y < sim.Map.H - 2 && pump == null; y++)
+        for (int x = 2; x < sim.Map.W - 2 && pump == null; x++)
+        {
+            if (Math.Abs(x - sim.Map.CenterX) + Math.Abs(y - sim.Map.CenterY) > 40) continue;
+            if (!sim.CanPlace(BType.WaterPump, x, y, out _)) continue;
+            foreach (var (dx, dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+            {
+                int lx = x + dx, ly = y + dy, px = lx + dx, py = ly + dy;
+                int tx = lx + 2 * dx - (dx < 0 ? 1 : 0), ty = ly + 2 * dy - (dy < 0 ? 1 : 0);
+                if (!sim.CanPlace(BType.Pipe, lx, ly, out _) || !sim.CanPlace(BType.DrinkStation, lx, ly, out _)) continue;
+                if (!sim.CanPlace(BType.Pipe, px, py, out _) || !sim.CanPlace(BType.WaterTank, tx, ty, out _)) continue;
+                pump = sim.Place(BType.WaterPump, x, y);
+                sim.Place(BType.Pipe, lx, ly);
+                sim.Place(BType.DrinkStation, lx, ly);
+                sim.Place(BType.Pipe, px, py);
+                sim.Place(BType.WaterTank, tx, ty);
+                break;
+            }
+        }
+        // A short pier out over the water next to the pump.
+        if (pump != null)
+            foreach (var (dx, dy) in new[] { (0, 1), (0, -1), (1, 0), (-1, 0) })
+            {
+                int i = sim.Map.Idx(pump.X + dx, pump.Y + dy);
+                if (sim.Map.IsWater(i) && sim.CanPlace(BType.Road, pump.X + dx, pump.Y + dy, out _)) { sim.Place(BType.Road, pump.X + dx, pump.Y + dy); break; }
+            }
+        ConnectPower(sim, smelter);
+        ConnectPower(sim, pump);
+        sim.DamageBuilding(sim.ShieldGenerator, 2500);
+    }
+
+    private static void ConnectPower(Simulation sim, Building b)
+    {
+        if (b == null) return;
+        float x0 = sim.Lander.CenterX, y0 = sim.Lander.CenterY, x1 = b.CenterX, y1 = b.CenterY;
+        float len = MathF.Sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
+        int steps = (int)MathF.Ceiling(len / 5f);
+        for (int k = 1; k <= steps; k++)
+        {
+            float f = k / (float)steps;
+            int px = (int)(x0 + (x1 - x0) * f), py = (int)(y0 + (y1 - y0) * f);
+            bool placed = false;
+            for (int r = 0; r < 4 && !placed; r++)
+            for (int dy = -r; dy <= r && !placed; dy++)
+            for (int dx = -r; dx <= r && !placed; dx++)
+                placed = sim.Place(BType.PowerPole, px + dx, py + dy) != null;
+        }
     }
 }

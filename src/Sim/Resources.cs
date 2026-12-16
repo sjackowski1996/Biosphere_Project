@@ -81,6 +81,29 @@ public sealed class Inventory
     }
 
     public void Add(Res r, double amount) => _amounts[(int)r] += amount;
+
+    public double Total()
+    {
+        double t = 0;
+        foreach (double a in _amounts) t += a;
+        return t;
+    }
+
+    public void Clear() => System.Array.Clear(_amounts);
+
+    public void AddAll(Inventory other)
+    {
+        for (int i = 0; i < _amounts.Length; i++) _amounts[i] += other._amounts[i];
+    }
+
+    public bool IsEmpty
+    {
+        get
+        {
+            foreach (double a in _amounts) if (a > 1e-6) return false;
+            return true;
+        }
+    }
 }
 
 public readonly record struct Cost(Res Res, int Amount)

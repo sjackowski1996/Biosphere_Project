@@ -43,6 +43,7 @@ public static class MapGenerator
         PlaceDeposits(map, s, seed);
         PlaceHives(map, s, new Rng(Rng.Mix(seed, 9)));
         ClearAroundCenter(map);
+        PlaceStarterPond(map, new Rng(Rng.Mix(seed, 11)));
         return map;
     }
 
@@ -228,6 +229,36 @@ public static class MapGenerator
             int y = (int)Math.Clamp(map.CenterY + MathF.Sin(a) * minDist, 6, map.H - 7);
             map.Hives.Add(new Hive(x, y));
             Clear(map, x, y, 2.5f);
+        }
+    }
+
+    /// <summary>
+    /// Colonists can only get water from lakes (wells, pumps), so every map gets
+    /// a small pond a short walk from the landing site.
+    /// </summary>
+    private static void PlaceStarterPond(WorldMap map, Rng rng)
+    {
+        // Skip if a lake is already close enough.
+        int cx = (int)map.CenterX, cy = (int)map.CenterY;
+        for (int y = cy - 22; y <= cy + 22; y++)
+        for (int x = cx - 22; x <= cx + 22; x++)
+        {
+            if (!map.InBounds(x, y)) continue;
+            int i = map.Idx(x, y);
+            if (map.IsWater(i) && map.InDome[i] && Dist(x, y, cx, cy) > ClearRadius + 2) return;
+        }
+        float a = rng.Range(0f, MathF.Tau);
+        float d = ClearRadius + 7f;
+        float px = map.CenterX + MathF.Cos(a) * d, py = map.CenterY + MathF.Sin(a) * d;
+        float r = 3.4f;
+        for (int y = (int)py - 6; y <= (int)py + 6; y++)
+        for (int x = (int)px - 6; x <= (int)px + 6; x++)
+        {
+            if (!map.InBounds(x, y)) continue;
+            int i = map.Idx(x, y);
+            float dd = Dist(x + 0.5f, y + 0.5f, px, py);
+            if (dd < r) { map.Terrain[i] = Terrain.Water; map.Deposit[i] = Deposit.None; map.Amount[i] = 0; }
+            else if (dd < r + 1.2f && map.Deposit[i] == Deposit.None) map.Terrain[i] = Terrain.Sand;
         }
     }
 

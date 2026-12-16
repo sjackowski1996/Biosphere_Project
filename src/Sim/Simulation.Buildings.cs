@@ -5,8 +5,9 @@ namespace Biosphere.Sim;
 
 public sealed partial class Simulation
 {
-    public const int MaxBuildersPerSite = 3;
-    public const float ShieldRegenPerSecond = 4f;
+    public const int MaxWorkersPerSite = 3;
+    public const int WellWaterRange = 4;
+    private const float RepairThreshold = 0.85f;
 
     // ------------------------------------------------------------------ placing
 
@@ -23,36 +24,59 @@ public sealed partial class Simulation
             UnderConstruction = !built,
             Hp = built ? def.MaxHp : def.MaxHp * 0.25f,
             DesiredWorkers = def.Workers,
-            Status = built ? BuildingStatus.Ok : BuildingStatus.UnderConstruction,
+            Status = built ? BuildingStatus.Ok : BuildingStatus.WaitingForMaterials,
         };
         Buildings.Add(b);
+        var grid = def.Layer == BuildLayer.Pipe ? PipeAt : BuildingAt;
         for (int ty = y; ty < y + def.H; ty++)
         for (int tx = x; tx < x + def.W; tx++)
-        {
-            int i = Map.Idx(tx, ty);
-            BuildingAt[i] = b.Id + 1;
-        }
+            grid[Map.Idx(tx, ty)] = b.Id + 1;
+        if (built) OnBuildingCompleted(b, announce: false);
         BuildingsVersion++;
         _powerDirty = true;
         _flowDirty = true;
+        _fluidDirty = true;
         return b;
     }
 
-    /// <summary>Checks whether a building fits. The reason is shown on the build cursor.</summary>
+    /// <summary>
+    /// Checks whether a building fits. Materials are not needed up front: the
+    /// site waits for haulers to bring them. The reason is shown on the build cursor.
+    /// </summary>
     public bool CanPlace(BType type, int x, int y, out string reason)
     {
         var def = BuildingDefs.Get(type);
         reason = null;
         if (!def.Buildable) { reason = "Can't be built"; return false; }
         bool hasDeposit = def.NeedsDeposit == null;
+        var grid = def.Layer == BuildLayer.Pipe ? PipeAt : BuildingAt;
+
         for (int ty = y; ty < y + def.H; ty++)
         for (int tx = x; tx < x + def.W; tx++)
         {
             if (!Map.InBounds(tx, ty)) { reason = "Off the map"; return false; }
             int i = Map.Idx(tx, ty);
             if (!Map.InDome[i]) { reason = "Outside the shield"; return false; }
-            if (!Map.Walkable(i)) { reason = Map.Terrain[i] == Terrain.Water ? "On water" : "On rock"; return false; }
-            if (BuildingAt[i] != 0) { reason = "Space is taken"; return false; }
+            if (grid[i] != 0) { reason = "Space is taken"; return false; }
+            if (Map.Terrain[i] == Terrain.Rock) { reason = "On rock"; return false; }
+
+            switch (def.Placement)
+            {
+                case Placement.Land:
+                case Placement.NearWater:
+                    if (Map.IsWater(i)) { reason = "On water"; return false; }
+                    break;
+                case Placement.RoadRule:
+                    if (Map.IsWater(i) && !TouchesLandOrRoad(tx, ty)) { reason = "Build out from the shore or another road"; return false; }
+                    break;
+                case Placement.PumpRule:
+                    if (!Map.IsWater(i)) { reason = "Pumps go on water"; return false; }
+                    if (!TouchesLandOrRoad(tx, ty)) { reason = "Must touch the shore or a road"; return false; }
+                    break;
+                case Placement.PipeRule:
+                    if (Map.IsWater(i) && !HasRoad(i)) { reason = "Pipes need land or a road"; return false; }
+                    break;
+            }
             if (def.NeedsDeposit != null && Array.IndexOf(def.NeedsDeposit, Map.Deposit[i]) >= 0) hasDeposit = true;
         }
         if (!hasDeposit)
@@ -60,24 +84,71 @@ public sealed partial class Simulation
             reason = type == BType.ResinHarvester ? "Needs bio-resin flora underneath" : "Needs an ore deposit underneath";
             return false;
         }
-        if (!Inv.Has(def.Cost)) { reason = "Not enough resources"; return false; }
+        if (def.Placement == Placement.NearWater && !WaterNear(x, y, def.W, def.H, WellWaterRange))
+        {
+            reason = $"Must be within {WellWaterRange} tiles of water";
+            return false;
+        }
         return true;
     }
 
+    private bool HasRoad(int i)
+    {
+        int id = BuildingAt[i] - 1;
+        return id >= 0 && Buildings[id].Type == BType.Road;
+    }
+
+    private bool TouchesLandOrRoad(int x, int y)
+    {
+        int[] dx = { 1, -1, 0, 0 }, dy = { 0, 0, 1, -1 };
+        for (int k = 0; k < 4; k++)
+        {
+            int nx = x + dx[k], ny = y + dy[k];
+            if (!Map.InBounds(nx, ny)) continue;
+            int n = Map.Idx(nx, ny);
+            if (Map.IsLand(n) || HasRoad(n)) return true;
+        }
+        return false;
+    }
+
+    public bool WaterNear(int x, int y, int w, int h, int range)
+    {
+        for (int ty = y - range; ty < y + h + range; ty++)
+        for (int tx = x - range; tx < x + w + range; tx++)
+            if (Map.InBounds(tx, ty) && Map.IsWater(Map.Idx(tx, ty))) return true;
+        return false;
+    }
+
+    /// <summary>Places a construction site. Haulers bring the materials, then builders work.</summary>
     public Building Place(BType type, int x, int y)
     {
         if (!CanPlace(type, x, y, out _)) return null;
-        var def = BuildingDefs.Get(type);
-        Inv.TrySpend(def.Cost);
-        return AddBuilding(type, x, y, built: false);
+        var b = AddBuilding(type, x, y, built: false);
+        _boardTimer = 0;
+        return b;
     }
 
-    /// <summary>Removes a building. Full refund if never finished, half otherwise.</summary>
+    /// <summary>
+    /// Removes a building. Cancelling a site refunds everything delivered;
+    /// deconstructing refunds half the cost. Refunds and anything stored inside
+    /// go to the nearest warehouses with room.
+    /// </summary>
     public void Deconstruct(Building b)
     {
         if (b == null || !b.Alive || !b.Def.Buildable) return;
-        Inv.Refund(b.Def.Cost, b.UnderConstruction ? 1f : 0.5f);
+        var refund = new Inventory();
+        if (b.UnderConstruction) refund.AddAll(b.Materials);
+        else
+        {
+            foreach (var c in b.Def.Cost) refund.Add(c.Res, Math.Floor(c.Amount * 0.5));
+            refund.AddAll(b.Materials);
+        }
+        refund.AddAll(b.Input);
+        if (!b.Def.IsWarehouse) refund.AddAll(b.Store);
+        refund[Res.Water] = 0;
+        float cx = b.CenterX, cy = b.CenterY;
         RemoveBuilding(b);
+        StoreNear(refund, cx, cy);
     }
 
     private void DestroyBuilding(Building b)
@@ -90,19 +161,32 @@ public sealed partial class Simulation
     private void RemoveBuilding(Building b)
     {
         b.Alive = false;
+        var grid = b.Def.Layer == BuildLayer.Pipe ? PipeAt : BuildingAt;
         for (int ty = b.Y; ty < b.Y + b.Def.H; ty++)
         for (int tx = b.X; tx < b.X + b.Def.W; tx++)
-            BuildingAt[Map.Idx(tx, ty)] = 0;
+        {
+            int i = Map.Idx(tx, ty);
+            grid[i] = 0;
+            if (b.Type == BType.Road && Map.Bridged[i])
+            {
+                Map.Bridged[i] = false;
+                Map.DirtyTiles.Add(i);
+                // A pipe on a removed bridge falls into the lake.
+                if (PipeAt[i] > 0 && GetBuilding(PipeAt[i] - 1) is { } pipe) RemoveBuilding(pipe);
+            }
+        }
         Buildings[b.Id] = null;
         foreach (var c in Colonists)
         {
             if (c.Workplace == b.Id) c.Workplace = -1;
             if (c.Bed == b.Id) c.Bed = -1;
-            if (c.BuildTarget == b.Id) c.BuildTarget = -1;
+            if (c.Job != null && (c.Job.Target == b.Id || c.Job.Source == b.Id)) AbortJob(c);
         }
         BuildingsVersion++;
         _powerDirty = true;
         _flowDirty = true;
+        _fluidDirty = true;
+        _boardTimer = 0;
     }
 
     public void DamageBuilding(Building b, float dmg)
@@ -116,21 +200,61 @@ public sealed partial class Simulation
         if (b.Hp <= 0) DestroyBuilding(b);
     }
 
-    public bool CanUpgrade(Building b, out Cost[] cost)
+    private void OnBuildingCompleted(Building b, bool announce)
     {
-        cost = null;
-        if (b == null || !b.Operational || b.Def.UpgradeCost == null || b.Level >= b.Def.MaxLevel) return false;
-        cost = b.Def.UpgradeCost[b.Level - 1];
-        return Inv.Has(cost);
+        if (b.Type == BType.Road)
+        {
+            int i = Map.Idx(b.X, b.Y);
+            if (Map.IsWater(i))
+            {
+                Map.Bridged[i] = true;
+                Map.DirtyTiles.Add(i);
+            }
+        }
+        if (announce && b.Def.W * b.Def.H > 1)
+            AddEvent(EventLevel.Good, $"{b.Def.Name} finished.", b.CenterX, b.CenterY);
     }
 
-    public void Upgrade(Building b)
+    // ------------------------------------------------------------------ upgrades, settings
+
+    public Cost[] NextUpgradeCost(Building b) =>
+        b?.Def.UpgradeCost == null || b.Level >= b.Def.MaxLevel ? null : b.Def.UpgradeCost[b.Level - 1];
+
+    public bool CanUpgrade(Building b) => b != null && b.Operational && !b.UpgradePending && NextUpgradeCost(b) != null;
+
+    /// <summary>Orders an upgrade: haulers bring materials, then a colonist works on it.</summary>
+    public void RequestUpgrade(Building b)
     {
-        if (!CanUpgrade(b, out var cost)) return;
-        Inv.TrySpend(cost);
-        b.Level++;
+        if (!CanUpgrade(b)) return;
+        ReturnMaterials(b);
+        b.Repairing = false;
+        b.UpgradePending = true;
+        b.UpgradeProgress = 0;
         BuildingsVisualVersion++;
-        AddEvent(EventLevel.Good, $"{b.Def.Name} upgraded to level {b.Level}.", b.CenterX, b.CenterY);
+        _boardTimer = 0;
+    }
+
+    public void CancelUpgrade(Building b)
+    {
+        if (b == null || !b.UpgradePending) return;
+        b.UpgradePending = false;
+        b.UpgradeProgress = 0;
+        ReturnMaterials(b);
+        BuildingsVisualVersion++;
+    }
+
+    /// <summary>Sends delivered materials back to storage and cancels deliveries on the way.</summary>
+    private void ReturnMaterials(Building b)
+    {
+        foreach (var c in Colonists)
+            if (c.Job != null && c.Job.Target == b.Id && (c.Job.Slot == Slot.Materials || c.Job.Kind != JobKind.Haul)) AbortJob(c);
+        if (!b.Materials.IsEmpty)
+        {
+            var back = new Inventory();
+            back.AddAll(b.Materials);
+            b.Materials.Clear();
+            StoreNear(back, b.CenterX, b.CenterY);
+        }
     }
 
     public void SetRecipe(Building b, int index)
@@ -140,6 +264,16 @@ public sealed partial class Simulation
         if (b.RecipeIndex == index) return;
         b.RecipeIndex = index;
         b.Progress = 0;
+        // Inputs for the old recipe go back to storage.
+        foreach (var c in Colonists)
+            if (c.Job != null && c.Job.Target == b.Id && c.Job.Slot == Slot.Input) AbortJob(c);
+        if (!b.Input.IsEmpty)
+        {
+            var back = new Inventory();
+            back.AddAll(b.Input);
+            b.Input.Clear();
+            StoreNear(back, b.CenterX, b.CenterY);
+        }
     }
 
     public void SetDesiredWorkers(Building b, int n)
@@ -154,6 +288,60 @@ public sealed partial class Simulation
         if (b == null) return;
         b.Paused = paused;
         _assignTimer = 0;
+    }
+
+    public void SetAccepts(Building b, Res r, bool accepts)
+    {
+        if (b == null || !b.Def.IsWarehouse || r == Res.Water) return;
+        b.Accepts[(int)r] = accepts;
+        _boardTimer = 0;
+    }
+
+    // ------------------------------------------------------------------ priorities & gather marks
+
+    public void PaintPriority(int x0, int y0, int x1, int y1, int value)
+    {
+        value = Math.Clamp(value, 1, 10);
+        ForRect(x0, y0, x1, y1, i => Priority[i] = (byte)value);
+        MarksVersion++;
+        _boardTimer = 0;
+    }
+
+    public void SetGatherMark(int x0, int y0, int x1, int y1, bool on)
+    {
+        ForRect(x0, y0, x1, y1, i => GatherMark[i] = on);
+        MarksVersion++;
+        _boardTimer = 0;
+    }
+
+    public void SetBuildingGather(Building b, bool on) => SetGatherMark(b.X, b.Y, b.X + b.Def.W - 1, b.Y + b.Def.H - 1, on);
+    public void SetBuildingPriority(Building b, int value) => PaintPriority(b.X, b.Y, b.X + b.Def.W - 1, b.Y + b.Def.H - 1, value);
+
+    private void ForRect(int x0, int y0, int x1, int y1, Action<int> f)
+    {
+        if (x1 < x0) (x0, x1) = (x1, x0);
+        if (y1 < y0) (y0, y1) = (y1, y0);
+        for (int y = Math.Max(0, y0); y <= Math.Min(Map.H - 1, y1); y++)
+        for (int x = Math.Max(0, x0); x <= Math.Min(Map.W - 1, x1); x++)
+            f(Map.Idx(x, y));
+    }
+
+    /// <summary>A building's priority: the highest painted value under it.</summary>
+    public int PriorityOf(Building b)
+    {
+        int p = 1;
+        for (int ty = b.Y; ty < b.Y + b.Def.H; ty++)
+        for (int tx = b.X; tx < b.X + b.Def.W; tx++)
+            p = Math.Max(p, Priority[Map.Idx(tx, ty)]);
+        return p;
+    }
+
+    public bool IsGatherMarked(Building b)
+    {
+        for (int ty = b.Y; ty < b.Y + b.Def.H; ty++)
+        for (int tx = b.X; tx < b.X + b.Def.W; tx++)
+            if (GatherMark[Map.Idx(tx, ty)]) return true;
+        return false;
     }
 
     // ------------------------------------------------------------------ power & pathing
@@ -182,8 +370,9 @@ public sealed partial class Simulation
     {
         if (b.Def.PowerUse <= 0 || !b.Operational || b.Paused) return 0;
         if (b.Def.IsTurret || b.Def.Beds > 0) return b.Def.PowerUse;
+        if (b.Def.PumpRate > 0) return b.Status == BuildingStatus.Idle ? 0 : b.Def.PowerUse;
         // Production buildings draw only while they can work.
-        return b.WorkersPresent > 0 && b.Status != BuildingStatus.MissingInput && b.Status != BuildingStatus.Depleted
+        return b.WorkersPresent > 0 && b.Status is not (BuildingStatus.MissingInput or BuildingStatus.Depleted or BuildingStatus.OutputFull)
             ? b.Def.PowerUse
             : 0;
     }
@@ -195,23 +384,42 @@ public sealed partial class Simulation
         foreach (var b in Buildings)
         {
             if (b == null || !b.Alive) continue;
-            if (b.UnderConstruction) { b.Status = BuildingStatus.UnderConstruction; continue; }
-            if (b == ShieldGenerator && Time - b.LastDamagedTime > 10f && b.Hp < b.Def.MaxHp)
+            if (b.UnderConstruction)
             {
-                b.Hp = Math.Min(b.Def.MaxHp, b.Hp + ShieldRegenPerSecond * Dt);
-                BuildingsVisualVersion++;
+                var st = HasAll(b.Materials, b.Def.Cost) ? BuildingStatus.UnderConstruction : BuildingStatus.WaitingForMaterials;
+                if (b.Status != st) { b.Status = st; BuildingsVisualVersion++; }
+                continue;
             }
+
+            // Damaged buildings ask for repairs (the shield generator never heals by itself).
+            if (!b.Repairing && !b.UpgradePending && b.Hp < b.Def.MaxHp * RepairThreshold && Time - b.LastDamagedTime > 3f)
+            {
+                b.Repairing = true;
+                b.RepairProgress = 0;
+                _boardTimer = 0;
+            }
+
             bool onGrid = b.Def.PowerUse > 0 || b.Def.IsGenerator || b.Def.IsBattery;
             if (onGrid && b.Network < 0 && b.Def.Recipes == null && !b.Def.IsTurret)
             {
-                if (b.Status != BuildingStatus.NoPower) BuildingsVisualVersion++;
-                b.Status = BuildingStatus.NoPower;
+                SetStatus(b, BuildingStatus.NoPower);
                 continue;
             }
-            if (b.Def.BurnsFuel) { if (b.Status == BuildingStatus.Ok) Pollution += b.Def.Pollution * Dt; continue; }
+            if (b.Def.BurnsFuel)
+            {
+                if (b.Status == BuildingStatus.Ok) Pollution += b.Def.Pollution * Dt;
+                continue;
+            }
             if (b.Def.Recipes == null) continue;
             ProduceTick(b);
         }
+    }
+
+    private void SetStatus(Building b, BuildingStatus s)
+    {
+        if (b.Status == s) return;
+        b.Status = s;
+        BuildingsVisualVersion++;
     }
 
     private void ProduceTick(Building b)
@@ -224,24 +432,31 @@ public sealed partial class Simulation
         float power = 1f;
         if (def.PowerUse > 0) power = b.Network >= 0 ? b.PowerSatisfaction : 0f;
 
+        int outAmount = 0;
+        foreach (var o in recipe.Out) outAmount += o.Amount;
+        if (def.NeedsDeposit != null) outAmount = 1;
+
         if (b.Paused) status = BuildingStatus.Idle;
+        else if (b.Store.Total() + b.StoreIncoming.Total() + outAmount > def.StorageCapacity) status = BuildingStatus.OutputFull;
         else if (staffing <= 0) status = BuildingStatus.NoWorkers;
         else if (def.PowerUse > 0 && b.Network < 0) status = BuildingStatus.NoPower;
         else if (power <= 0.01f) status = BuildingStatus.NoPower;
 
-        // Extraction buildings need a deposit left under them.
         if (def.NeedsDeposit != null && FindDepositTile(b) < 0) status = BuildingStatus.Depleted;
 
-        // Recipes with inputs load them at the start of each cycle.
+        // Recipes with inputs load them from the input slot at the start of each cycle.
         if (status == BuildingStatus.Ok && b.Progress <= 0f && recipe.In.Length > 0)
         {
-            if (!Inv.TrySpend(recipe.In)) status = BuildingStatus.MissingInput;
-            else b.Progress = 0.0001f;
+            if (!HasAll(b.Input, recipe.In)) status = BuildingStatus.MissingInput;
+            else
+            {
+                foreach (var c in recipe.In) b.Input[c.Res] -= c.Amount;
+                b.Progress = 0.0001f;
+            }
         }
 
         if (status == BuildingStatus.Ok && power < 0.99f) status = BuildingStatus.LowPower;
-        if (b.Status != status) BuildingsVisualVersion++;
-        b.Status = status;
+        SetStatus(b, status);
         if (status != BuildingStatus.Ok && status != BuildingStatus.LowPower) return;
 
         float rate = staffing * power * b.SpeedMultiplier;
@@ -257,10 +472,21 @@ public sealed partial class Simulation
             {
                 var kind = Map.Deposit[tile];
                 int got = Map.TakeFromDeposit(tile, 1);
-                Inv.Add(DepositToRes(kind), got);
+                b.Store.Add(DepositToRes(kind), got);
             }
         }
-        foreach (var o in recipe.Out) Inv.Add(o.Res, o.Amount);
+        foreach (var o in recipe.Out) b.Store.Add(o.Res, o.Amount);
+        if (def.StorageCapacity > 0 && b.Store.Total() > def.StorageCapacity)
+            b.Store[recipe.Out.Length > 0 ? recipe.Out[0].Res : Res.Stone] -= b.Store.Total() - def.StorageCapacity;
+        BuildingsVisualVersion++;
+    }
+
+    public static bool HasAll(Inventory inv, Cost[] costs)
+    {
+        if (costs == null) return true;
+        foreach (var c in costs)
+            if (inv[c.Res] + 1e-6 < c.Amount) return false;
+        return true;
     }
 
     private int FindDepositTile(Building b)
@@ -300,7 +526,7 @@ public sealed partial class Simulation
         return (kind, total);
     }
 
-    // ------------------------------------------------------------------ job assignment
+    // ------------------------------------------------------------------ beds & workplaces
 
     private void AssignBeds()
     {
@@ -327,38 +553,42 @@ public sealed partial class Simulation
     {
         BType.Well => 0,
         BType.Farm => 1,
-        BType.ResinHarvester => 2,
-        BType.Mine => 3,
-        BType.Smelter => 4,
-        _ => 5,
+        BType.Lander => 2,
+        BType.Warehouse => 2,
+        BType.ResinHarvester => 3,
+        BType.Mine => 4,
+        BType.Smelter => 5,
+        _ => 6,
     };
 
-    private void AssignJobs()
+    /// <summary>
+    /// Fills workplaces (production, wells, warehouse workers). The crew
+    /// reserve stays free for construction, deliveries, gathering and repairs.
+    /// </summary>
+    private void AssignWorkplaces()
     {
-        // Construction sites.
-        var sites = new List<Building>();
-        foreach (var b in Buildings)
-            if (b != null && b.Alive && b.UnderConstruction) sites.Add(b);
-
         var available = new List<Colonist>();
         foreach (var c in Colonists)
             if (c.Alive && !c.Drafted) available.Add(c);
 
-        int reserve = sites.Count > 0 ? Math.Min(BuildCrew, available.Count) : 0;
-        int workerBudget = available.Count - reserve;
+        int reserve = Math.Min(Crew, available.Count);
+        int budget = available.Count - reserve;
 
-        // Workplaces in priority order.
         var workplaces = new List<Building>();
         foreach (var b in Buildings)
             if (b != null && b.Operational && b.Def.Workers > 0) workplaces.Add(b);
-        workplaces.Sort((a, b) => WorkPriority(a.Type) != WorkPriority(b.Type)
-            ? WorkPriority(a.Type).CompareTo(WorkPriority(b.Type))
-            : a.Id.CompareTo(b.Id));
+        workplaces.Sort((a, b) =>
+        {
+            int pa = PriorityOf(a), pb = PriorityOf(b);
+            if (pa != pb) return pb.CompareTo(pa);
+            return WorkPriority(a.Type) != WorkPriority(b.Type)
+                ? WorkPriority(a.Type).CompareTo(WorkPriority(b.Type))
+                : a.Id.CompareTo(b.Id);
+        });
 
         // How many workers each workplace should get (one each first, then fill up).
         var target = new Dictionary<int, int>();
         foreach (var w in workplaces) target[w.Id] = 0;
-        int budget = workerBudget;
         for (int pass = 0; pass < 2 && budget > 0; pass++)
         {
             foreach (var w in workplaces)
@@ -372,14 +602,14 @@ public sealed partial class Simulation
             }
         }
 
-        // Drop extra workers, keep existing ones where possible so people don't shuffle around.
+        // Drop extra workers; keep existing ones where possible so people don't shuffle around.
         var count = new Dictionary<int, int>();
         foreach (var c in available)
         {
             if (c.Workplace < 0) continue;
-            if (!target.TryGetValue(c.Workplace, out int t)) { c.Workplace = -1; continue; }
+            if (!target.TryGetValue(c.Workplace, out int t)) { LeaveWorkplace(c); continue; }
             count.TryGetValue(c.Workplace, out int n);
-            if (n >= t) { c.Workplace = -1; continue; }
+            if (n >= t) { LeaveWorkplace(c); continue; }
             count[c.Workplace] = n + 1;
         }
 
@@ -393,56 +623,22 @@ public sealed partial class Simulation
                 float bestD = float.MaxValue;
                 foreach (var c in available)
                 {
-                    if (c.Workplace >= 0) continue;
-                    if (reserve > 0 && c.BuildTarget >= 0) continue; // keep the build crew building
+                    if (c.Workplace >= 0 || c.CarryAmount > 0) continue;
                     float d = Dist2(c.X, c.Y, w.CenterX, w.CenterY);
                     if (d < bestD) { bestD = d; best = c; }
                 }
                 if (best == null) break;
+                AbortJob(best);
                 best.Workplace = w.Id;
-                best.BuildTarget = -1;
                 need--;
             }
         }
-
-        // Builders: anyone without a workplace helps on the nearest site with room.
-        var builders = new Dictionary<int, int>();
-        foreach (var c in available)
-        {
-            if (c.BuildTarget < 0) continue;
-            var site = GetBuilding(c.BuildTarget);
-            if (site == null || !site.UnderConstruction || c.Workplace >= 0) { c.BuildTarget = -1; continue; }
-            builders.TryGetValue(site.Id, out int n);
-            builders[site.Id] = n + 1;
-        }
-        foreach (var c in available)
-        {
-            if (c.Workplace >= 0 || c.BuildTarget >= 0) continue;
-            Building best = null;
-            float bestD = float.MaxValue;
-            foreach (var s in sites)
-            {
-                builders.TryGetValue(s.Id, out int n);
-                if (n >= MaxBuildersPerSite) continue;
-                float d = Dist2(c.X, c.Y, s.CenterX, s.CenterY);
-                if (d < bestD) { bestD = d; best = s; }
-            }
-            if (best == null) continue;
-            c.BuildTarget = best.Id;
-            builders.TryGetValue(best.Id, out int m);
-            builders[best.Id] = m + 1;
-        }
     }
 
-    private void FinishConstruction(Building b)
+    private void LeaveWorkplace(Colonist c)
     {
-        b.UnderConstruction = false;
-        b.Hp = b.Def.MaxHp;
-        b.Status = BuildingStatus.Ok;
-        BuildingsVersion++;
-        _powerDirty = true;
-        _flowDirty = true;
-        _assignTimer = 0;
+        c.Workplace = -1;
+        if (c.Job != null && c.Job.Gather) AbortJob(c);
     }
 
     public int WorkersAssigned(Building b)
@@ -452,10 +648,11 @@ public sealed partial class Simulation
         return n;
     }
 
-    public int BuildersAssigned(Building b)
+    public int WorkersOnSite(Building b)
     {
         int n = 0;
-        foreach (var c in Colonists) if (c.BuildTarget == b.Id) n++;
+        foreach (var c in Colonists)
+            if (c.Job != null && c.Job.Target == b.Id && c.Job.Kind is JobKind.Build or JobKind.Upgrade or JobKind.Repair) n++;
         return n;
     }
 }

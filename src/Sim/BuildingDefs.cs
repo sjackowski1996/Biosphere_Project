@@ -7,6 +7,7 @@ public enum BType
     ShieldGenerator,
     Lander,
     Habitat,
+    Warehouse,
     Farm,
     Well,
     Mine,
@@ -18,6 +19,28 @@ public enum BType
     PowerPole,
     Wall,
     GunTurret,
+    Road,
+    Pipe,
+    WaterPump,
+    WaterTank,
+    DrinkStation,
+}
+
+/// <summary>Which occupancy grid a building uses. Pipes sit on their own layer, under other buildings and roads.</summary>
+public enum BuildLayer
+{
+    Main,
+    Pipe,
+}
+
+/// <summary>Special placement rules.</summary>
+public enum Placement
+{
+    Land,          // ordinary: inside the dome, on walkable land
+    RoadRule,      // land, or water next to land or another road
+    PumpRule,      // on water, touching land or a road
+    NearWater,     // land within a few tiles of water
+    PipeRule,      // land or a road tile, any building may sit on top
 }
 
 public sealed class Recipe
@@ -46,12 +69,14 @@ public sealed class BuildingDef
     public float BuildWork = 5f;
     public bool Buildable = true;
     public float MaxHp = 200f;
+    public BuildLayer Layer = BuildLayer.Main;
+    public Placement Placement = Placement.Land;
 
     public int Workers;
     public float PowerUse;
     public float PowerGen;
     public bool Solar;
-    public bool BurnsFuel;
+    public Res FuelRes = Res.Count; // Res.Count = no fuel
     public float SupplyRadius;
     public float WireReach;
     public float BatteryCapacity;
@@ -60,21 +85,33 @@ public sealed class BuildingDef
     public Deposit[] NeedsDeposit;
     public Recipe[] Recipes;
     public Cost[][] UpgradeCost; // index 0 = cost to reach level 2, 1 = level 3
+    public float UpgradeWork = 15f;
+    public Cost[] RepairCost;    // materials for a full repair; null = 30% of the build cost
     public bool BlocksColonists;
 
+    // Storage
+    public int StorageCapacity;  // items held in Store (output bin, warehouse, water)
+    public bool IsWarehouse;     // general storage; counted in the top bar
+    public bool IsFluid;         // joins the pipe network
+    public bool IsWaterTank;     // counted in the top bar
+    public bool DrinkSource;     // colonists drink here
+    public float PumpRate;       // water per second
+
     public float TurretRange, TurretDamage, TurretCooldown;
-    public string Hotkey = "";
 
     public bool IsGenerator => PowerGen > 0;
     public bool IsPole => SupplyRadius > 0;
     public bool IsBattery => BatteryCapacity > 0;
     public bool IsTurret => TurretRange > 0;
+    public bool BurnsFuel => FuelRes != Res.Count;
     public int MaxLevel => UpgradeCost == null ? 1 : UpgradeCost.Length + 1;
+    /// <summary>Production buildings keep their output in a small bin until it's gathered.</summary>
+    public bool HasOutputBin => !IsWarehouse && !IsFluid && !DrinkSource && StorageCapacity > 0;
 }
 
 public static class BuildingDefs
 {
-    public static readonly string[] Categories = { "Colony", "Production", "Power", "Defense" };
+    public static readonly string[] Categories = { "Colony", "Logistics", "Production", "Water", "Power", "Defense" };
 
     private static readonly Dictionary<BType, BuildingDef> Defs = new();
     public static readonly List<BuildingDef> All = new();
@@ -85,66 +122,78 @@ public static class BuildingDefs
 
     static BuildingDefs()
     {
+        // ------------------------------------------------------------ colony
         Add(new BuildingDef
         {
             Type = BType.ShieldGenerator, Name = "Shield Generator", Short = "SHIELD", Category = "Colony",
-            Description = "Projects the dome. Powered by Earth, not your grid. If it is destroyed, the colony is lost.",
+            Description = "Projects the dome. Powered by Earth, not your grid. It does not heal on its own: colonists repair it with hauled materials. If it is destroyed, the colony is lost.",
             W = 3, H = 3, Buildable = false, MaxHp = 6000, BlocksColonists = true,
+            RepairCost = new[] { C(Res.Iron, 40), C(Res.Stone, 40) },
         });
         Add(new BuildingDef
         {
             Type = BType.Lander, Name = "Colony Lander", Short = "LANDER", Category = "Colony",
-            Description = "The ship you arrived in. Small reactor, power coverage and a few bunks.",
+            Description = "The ship you arrived in. Small reactor, power coverage, a few bunks, and your first warehouse. Its tanks hold the landing water supply (colonists drink here) until you build wells.",
             W = 3, H = 3, Buildable = false, MaxHp = 1500, PowerGen = 40, SupplyRadius = 5.5f, WireReach = 9, Beds = 6,
-            BlocksColonists = true,
+            BlocksColonists = true, IsWarehouse = true, StorageCapacity = 1200, Workers = 2, DrinkSource = true,
+            RepairCost = new[] { C(Res.Iron, 30), C(Res.Copper, 10) },
         });
         Add(new BuildingDef
         {
-            Type = BType.Habitat, Name = "Habitat", Short = "HAB", Category = "Colony", Hotkey = "H",
-            Description = "Bunks for 10 colonists. Rested colonists work faster and fight better. Without a bed they sleep rough and recover half as fast.",
+            Type = BType.Habitat, Name = "Habitat", Short = "HAB", Category = "Colony",
+            Description = "Bunks for 10 colonists. Without a bed they sleep rough and recover half as fast.",
             W = 3, H = 3, Cost = new[] { C(Res.Stone, 30), C(Res.Iron, 10) }, BuildWork = 20, MaxHp = 400,
             Beds = 10, BlocksColonists = true,
         });
+
+        // ------------------------------------------------------------ logistics
         Add(new BuildingDef
         {
-            Type = BType.Farm, Name = "Farm", Short = "FARM", Category = "Production", Hotkey = "F",
-            Description = "Grows food. Needs 4 workers for full output.",
+            Type = BType.Warehouse, Name = "Warehouse", Short = "STORE", Category = "Logistics",
+            Description = "Holds 600 items. Only stored items count in the top bar. Choose what it accepts in its panel. Its 2 warehouse workers gather from nearby buildings on their own.",
+            W = 3, H = 3, Cost = new[] { C(Res.Stone, 40), C(Res.Iron, 10) }, BuildWork = 18, MaxHp = 400,
+            IsWarehouse = true, StorageCapacity = 600, Workers = 2, BlocksColonists = true,
+        });
+        Add(new BuildingDef
+        {
+            Type = BType.Road, Name = "Road", Short = "", Category = "Logistics",
+            Description = "A walkway. Can be built out over water, starting from the shore, to reach pump spots. Drag to place a line.",
+            W = 1, H = 1, Cost = new[] { C(Res.Stone, 2) }, BuildWork = 1.5f, MaxHp = 100, Placement = Placement.RoadRule,
+        });
+
+        // ------------------------------------------------------------ production
+        Add(new BuildingDef
+        {
+            Type = BType.Farm, Name = "Farm", Short = "FARM", Category = "Production",
+            Description = "Grows food into a small bin (30). Needs 4 workers. Gather the food to a warehouse.",
             W = 3, H = 3, Cost = new[] { C(Res.Stone, 10), C(Res.Resin, 5) }, BuildWork = 10, MaxHp = 150,
-            Workers = 4, Pollution = 0.02f,
+            Workers = 4, Pollution = 0.02f, StorageCapacity = 30,
             Recipes = new[] { new Recipe { Name = "Grow food", Out = new[] { C(Res.Food, 6) }, Time = 8 } },
         });
         Add(new BuildingDef
         {
-            Type = BType.Well, Name = "Well", Short = "WELL", Category = "Production", Hotkey = "W",
-            Description = "Pumps water. Needs 1 worker and a little power.",
-            W = 2, H = 2, Cost = new[] { C(Res.Stone, 10), C(Res.Copper, 5) }, BuildWork = 8, MaxHp = 150,
-            Workers = 1, PowerUse = 5, Pollution = 0.01f,
-            Recipes = new[] { new Recipe { Name = "Pump water", Out = new[] { C(Res.Water, 3) }, Time = 5 } },
-        });
-        Add(new BuildingDef
-        {
-            Type = BType.Mine, Name = "Mine", Short = "MINE", Category = "Production", Hotkey = "M",
-            Description = "Digs out stone, iron, copper or xeno-crystal from the deposit underneath. Needs 3 workers.",
+            Type = BType.Mine, Name = "Mine", Short = "MINE", Category = "Production",
+            Description = "Digs stone, iron, copper or xeno-crystal from the deposit underneath into a small bin (20). Needs 3 workers.",
             W = 2, H = 2, Cost = new[] { C(Res.Iron, 20), C(Res.Stone, 10) }, BuildWork = 12, MaxHp = 250,
-            Workers = 3, Pollution = 0.08f,
+            Workers = 3, Pollution = 0.08f, StorageCapacity = 20,
             NeedsDeposit = new[] { Deposit.Stone, Deposit.Iron, Deposit.Copper, Deposit.Xeno },
             Recipes = new[] { new Recipe { Name = "Extract", Time = 3 } },
         });
         Add(new BuildingDef
         {
-            Type = BType.ResinHarvester, Name = "Resin Harvester", Short = "RESN", Category = "Production", Hotkey = "R",
+            Type = BType.ResinHarvester, Name = "Resin Harvester", Short = "RESN", Category = "Production",
             Description = "Taps native flora for bio-resin (fuel, power poles, farms). Place on purple flora. Needs 2 workers.",
             W = 2, H = 2, Cost = new[] { C(Res.Iron, 10), C(Res.Stone, 5) }, BuildWork = 8, MaxHp = 150,
-            Workers = 2, Pollution = 0.03f,
+            Workers = 2, Pollution = 0.03f, StorageCapacity = 20,
             NeedsDeposit = new[] { Deposit.Resin },
             Recipes = new[] { new Recipe { Name = "Harvest", Time = 3 } },
         });
         Add(new BuildingDef
         {
-            Type = BType.Smelter, Name = "Smelter", Short = "SMLT", Category = "Production", Hotkey = "S",
-            Description = "Refines stone, iron and copper. Level 3 can refine xeno-crystal. Needs power and 2 workers.",
+            Type = BType.Smelter, Name = "Smelter", Short = "SMLT", Category = "Production",
+            Description = "Refines stone, iron and copper. Ore is hauled in from warehouses; output waits in a small bin. Level 3 can refine xeno-crystal. Needs power and 2 workers.",
             W = 2, H = 2, Cost = new[] { C(Res.Stone, 40), C(Res.Iron, 10) }, BuildWork = 15, MaxHp = 300,
-            Workers = 2, PowerUse = 25, Pollution = 0.12f,
+            Workers = 2, PowerUse = 25, Pollution = 0.12f, StorageCapacity = 20, UpgradeWork = 20,
             Recipes = new[]
             {
                 new Recipe { Name = "Refined iron", In = new[] { C(Res.Iron, 2) }, Out = new[] { C(Res.RefIron, 1) }, Time = 4 },
@@ -158,43 +207,85 @@ public static class BuildingDefs
                 new[] { C(Res.RefIron, 40), C(Res.RefCopper, 30), C(Res.RefStone, 40) },
             },
         });
+
+        // ------------------------------------------------------------ water
         Add(new BuildingDef
         {
-            Type = BType.BiomassBurner, Name = "Biomass Burner", Short = "BURN", Category = "Power", Hotkey = "B",
-            Description = "Burns bio-resin for 120 kW. Runs day and night but pollutes heavily, which draws raids.",
-            W = 2, H = 2, Cost = new[] { C(Res.Iron, 15), C(Res.Stone, 10) }, BuildWork = 10, MaxHp = 200,
-            PowerGen = 120, BurnsFuel = true, Pollution = 0.35f,
+            Type = BType.Well, Name = "Well", Short = "WELL", Category = "Water",
+            Description = "Early water. Must be within 4 tiles of a lake. A worker draws water into it (holds 40) and colonists drink straight from it.",
+            W = 2, H = 2, Cost = new[] { C(Res.Stone, 15) }, BuildWork = 8, MaxHp = 150, Placement = Placement.NearWater,
+            Workers = 1, StorageCapacity = 40, DrinkSource = true,
+            Recipes = new[] { new Recipe { Name = "Draw water", Out = new[] { C(Res.Water, 2) }, Time = 5 } },
         });
         Add(new BuildingDef
         {
-            Type = BType.SolarPanel, Name = "Solar Panel", Short = "SUN", Category = "Power", Hotkey = "O",
+            Type = BType.WaterPump, Name = "Water Pump", Short = "", Category = "Water",
+            Description = "Pumps 2 water per second into connected pipes. Place it on water at the shore, or next to a road built out over the lake. Needs power.",
+            W = 1, H = 1, Cost = new[] { C(Res.RefIron, 6), C(Res.Copper, 4) }, BuildWork = 8, MaxHp = 150, Placement = Placement.PumpRule,
+            PowerUse = 10, IsFluid = true, PumpRate = 2f,
+        });
+        Add(new BuildingDef
+        {
+            Type = BType.Pipe, Name = "Pipe", Short = "", Category = "Water",
+            Description = "Carries water between pumps, tanks, drink stations and buildings that need water. Runs under buildings and roads. Drag to place a line.",
+            W = 1, H = 1, Cost = new[] { C(Res.Iron, 1) }, BuildWork = 1f, MaxHp = 60, Layer = BuildLayer.Pipe, Placement = Placement.PipeRule,
+            IsFluid = true,
+        });
+        Add(new BuildingDef
+        {
+            Type = BType.WaterTank, Name = "Water Tank", Short = "TANK", Category = "Water",
+            Description = "Liquid storage: holds 500 water. Water in tanks counts in the top bar. Connect with pipes.",
+            W = 2, H = 2, Cost = new[] { C(Res.RefIron, 10), C(Res.Stone, 10) }, BuildWork = 12, MaxHp = 300,
+            IsFluid = true, IsWaterTank = true, StorageCapacity = 500,
+        });
+        Add(new BuildingDef
+        {
+            Type = BType.DrinkStation, Name = "Drink Station", Short = "", Category = "Water",
+            Description = "Colonists walk here to drink. Holds 20 water, refilled through pipes.",
+            W = 1, H = 1, Cost = new[] { C(Res.Stone, 5), C(Res.Iron, 2) }, BuildWork = 4, MaxHp = 100,
+            IsFluid = true, DrinkSource = true, StorageCapacity = 20,
+        });
+
+        // ------------------------------------------------------------ power
+        Add(new BuildingDef
+        {
+            Type = BType.BiomassBurner, Name = "Biomass Burner", Short = "BURN", Category = "Power",
+            Description = "Burns bio-resin (hauled in from warehouses) for 120 kW. Runs day and night but pollutes heavily, which draws raids.",
+            W = 2, H = 2, Cost = new[] { C(Res.Iron, 15), C(Res.Stone, 10) }, BuildWork = 10, MaxHp = 200,
+            PowerGen = 120, FuelRes = Res.Resin, Pollution = 0.35f,
+        });
+        Add(new BuildingDef
+        {
+            Type = BType.SolarPanel, Name = "Solar Panel", Short = "SUN", Category = "Power",
             Description = "Clean 50 kW in full daylight, nothing at night. Pair with batteries.",
             W = 2, H = 2, Cost = new[] { C(Res.RefCopper, 8), C(Res.RefIron, 4) }, BuildWork = 8, MaxHp = 120,
             PowerGen = 50, Solar = true,
         });
         Add(new BuildingDef
         {
-            Type = BType.Battery, Name = "Battery", Short = "BAT", Category = "Power", Hotkey = "Y",
+            Type = BType.Battery, Name = "Battery", Short = "BAT", Category = "Power",
             Description = "Stores 6 MJ (100 kW for a minute). Charges from surplus, covers shortfalls.",
             W = 1, H = 1, Cost = new[] { C(Res.Copper, 20) }, BuildWork = 4, MaxHp = 100,
             BatteryCapacity = 6000,
         });
         Add(new BuildingDef
         {
-            Type = BType.PowerPole, Name = "Power Pole", Short = "", Category = "Power", Hotkey = "P",
-            Description = "Powers buildings in a 5x5 area and links to poles up to 8 tiles away.",
+            Type = BType.PowerPole, Name = "Power Pole", Short = "", Category = "Power",
+            Description = "Powers buildings in a 5x5 area and links to poles up to 8 tiles away. Drag to place a line.",
             W = 1, H = 1, Cost = new[] { C(Res.Resin, 1), C(Res.Copper, 1) }, BuildWork = 1.5f, MaxHp = 60,
             SupplyRadius = 2.5f, WireReach = 8,
         });
+
+        // ------------------------------------------------------------ defense
         Add(new BuildingDef
         {
-            Type = BType.Wall, Name = "Stone Wall", Short = "", Category = "Defense", Hotkey = "L",
-            Description = "Blocks aliens and colonists. Aliens will chew through it, but it buys time. Drag to place a line.",
+            Type = BType.Wall, Name = "Stone Wall", Short = "", Category = "Defense",
+            Description = "Blocks aliens and colonists. Aliens chew through it, but it buys time. Drag to place a line.",
             W = 1, H = 1, Cost = new[] { C(Res.Stone, 3) }, BuildWork = 1.5f, MaxHp = 400, BlocksColonists = true,
         });
         Add(new BuildingDef
         {
-            Type = BType.GunTurret, Name = "Gun Turret", Short = "", Category = "Defense", Hotkey = "T",
+            Type = BType.GunTurret, Name = "Gun Turret", Short = "", Category = "Defense",
             Description = "Shoots aliens within 11 tiles. Needs power; fires slower when power runs short.",
             W = 2, H = 2, Cost = new[] { C(Res.RefIron, 15), C(Res.RefCopper, 8) }, BuildWork = 10, MaxHp = 500,
             PowerUse = 12, TurretRange = 11f, TurretDamage = 9f, TurretCooldown = 0.3f, BlocksColonists = true,
@@ -205,5 +296,24 @@ public static class BuildingDefs
     {
         Defs[d.Type] = d;
         All.Add(d);
+    }
+
+    /// <summary>Materials for one repair step (restores 25% of max health).</summary>
+    public static Cost[] RepairStepCost(BuildingDef d)
+    {
+        var full = d.RepairCost;
+        float frac = 0.25f;
+        if (full == null)
+        {
+            full = d.Cost;
+            frac = 0.25f * 0.3f;
+        }
+        var list = new List<Cost>();
+        foreach (var c in full)
+        {
+            int n = (int)System.Math.Ceiling(c.Amount * frac);
+            if (n > 0) list.Add(new Cost(c.Res, n));
+        }
+        return list.ToArray();
     }
 }
