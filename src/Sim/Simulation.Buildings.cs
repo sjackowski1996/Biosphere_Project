@@ -701,7 +701,6 @@ public sealed partial class Simulation
         if (b.Def.IsMechBay) return MechOf(b) != null || b.BayTask == BayTask.Rebuild ? BayPower(b) : 0;
         if (b.Def.PumpRate > 0) return b.Status == BuildingStatus.Idle ? 0 : b.Def.PowerUse;
         if (b.Type == BType.Arc) return CurrentResearch != null ? b.Def.PowerUse : 0;
-        if (b.Type == BType.Unloader) return b.Filter != Res.Count ? b.Def.PowerUse : 0;
         // Production buildings draw only while they can work.
         return b.WorkersPresent > 0 && b.Status is not (BuildingStatus.MissingInput or BuildingStatus.Depleted or BuildingStatus.OutputFull)
             ? b.Def.PowerUse

@@ -19,6 +19,7 @@ public enum Tool
     FarmPaint,  // paint farm tiles, pick a crop, then accept
     Harvest,    // manual harvest zone over deposits
     Cancel,     // cancel any order in a box
+    ClearBelt,  // dump what's on belts in a box onto the ground for haulers
 }
 
 /// <summary>
@@ -521,7 +522,7 @@ public partial class GameScreen : Node2D
         }
     }
 
-    private bool IsMarkTool => CurrentTool is Tool.Gather or Tool.Ungather or Tool.Priority or Tool.StartJob or Tool.Repair or Tool.FarmPaint or Tool.Harvest or Tool.Cancel;
+    private bool IsMarkTool => CurrentTool is Tool.Gather or Tool.Ungather or Tool.Priority or Tool.StartJob or Tool.Repair or Tool.FarmPaint or Tool.Harvest or Tool.Cancel or Tool.ClearBelt;
 
     private bool HandleKey(InputEventKey key)
     {
@@ -545,6 +546,7 @@ public partial class GameScreen : Node2D
             case Key.J: SetTool(Tool.StartJob); return true;
             case Key.M: SetTool(Tool.Harvest); return true;
             case Key.Z: SetTool(Tool.Cancel); return true;
+            case Key.L: SetTool(Tool.ClearBelt); return true;
             case Key.Tab: ToggleStaffOverlay(); return true;
             case Key.F:
                 if (CurrentTool == Tool.FarmPaint) { FarmTiles.Clear(); CurrentTool = Tool.Select; } else BeginFarmPaint();
@@ -635,7 +637,7 @@ public partial class GameScreen : Node2D
             return;
         }
         Building clicked = null;
-        if ((!Marqueeing || rect.Size == Vector2I.One) && CurrentTool is not (Tool.Harvest or Tool.Cancel))
+        if ((!Marqueeing || rect.Size == Vector2I.One) && CurrentTool is not (Tool.Harvest or Tool.Cancel or Tool.ClearBelt))
             clicked = Sim.BuildingAtTile(end.x, end.y) ?? (PipesVisible ? Sim.PipeAtTile(end.x, end.y) : null);
         Marqueeing = false;
         if (clicked != null)
@@ -649,6 +651,12 @@ public partial class GameScreen : Node2D
             case Tool.StartJob: Sim.StartPlans(rect.Position.X, rect.Position.Y, x1, y1); break;
             case Tool.Repair: Sim.OrderRepair(rect.Position.X, rect.Position.Y, x1, y1, true); break;
             case Tool.Cancel: Sim.CancelOrders(rect.Position.X, rect.Position.Y, x1, y1); break;
+            case Tool.ClearBelt:
+            {
+                int n = Sim.ClearBelts(rect.Position.X, rect.Position.Y, x1, y1);
+                if (n > 0) Sim.AddEvent(EventLevel.Info, $"Cleared {n} item{(n == 1 ? "" : "s")} off the belts. Haulers will take them to storage.");
+                break;
+            }
             case Tool.Harvest:
             {
                 var zone = Sim.OrderHarvest(rect.Position.X, rect.Position.Y, x1, y1);
