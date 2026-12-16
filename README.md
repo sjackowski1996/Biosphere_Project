@@ -120,6 +120,7 @@ You can also build from a terminal with `dotnet build`.
 | Esc | Cancel, deselect, close a panel, or open the pause menu |
 | F5 / F9 | Quick save / quick load |
 | F1 | How to play |
+| F12 | Dev sandbox panel (only when run from the Godot editor) |
 
 ![Conveyors: two unloaders merge iron and copper, a filter splitter sorts them, and belts feed and empty a smelter](docs/conveyors.png)
 
@@ -185,6 +186,22 @@ These weren't decided yet, so they're best guesses:
 - **Speed:** the game drops to 1x when a raid starts.
 - **Conveyors (placeholders, in `Simulation.Belts.cs` and `BuildingDefs.cs`):** 4 items per tile, 2 / 4 / 8 items a second for conveyor / fast / mag. Belt 1 refined iron + 1 bio-resin a tile; splitter 4 refined iron + 2 resin; filter splitter adds 2 refined copper; unloader 6 refined iron + 4 refined copper, 3 kW. Conveyors research costs 15 Blueprints. Splitters are 1 tile (any belt in, every belt leading away out) rather than Factorio's 2-wide ones.
 - **Mechs (placeholders, all in `Simulation.Mechs.cs` and `BuildingDefs.cs`):** mech research sits in tier 1 for now (tier 2+ isn't playable yet). Worker bay 30 refined iron + 20 refined copper, 20 kW (10 kW at level 3). Battle bay 40 refined iron + 20 refined copper, 25 kW. Worker mech 300 health, battle mech 700 (+100 / +150 a level). Machine gun range 8, 30 damage/s; rockets range 10, 40 per shot in a 1.8-tile blast every 1.5 s; laser range 11, 80 damage/s. Worker mechs work dawn to dusk, battle mechs dusk to dawn. A mech won't go out below 30% health. Pilots come home for a break when hungry, thirsty or exhausted. Battle mech pilots sleep by day.
+
+## Dev sandbox (editor only)
+
+For playtesting without researching or gathering first. Press **F12** in a game to open the sandbox panel:
+
+- **Free build:** every building and upgrade is unlocked and finishes the moment you place or order it, with no materials. Ordered repairs heal at once. Plans stay plans until you start them (J or N). It stays on when you load a save or restart, until you switch it off or close the game, and it is never written into saves.
+- **Unlock all research:** marks every tech in every tier as done (this one is saved with the game).
+- **Fill warehouses and tanks:** shares each warehouse's free space out over every item it accepts, keeping its per-item limits, and fills water tanks. Build more warehouses for more stock.
+- **Skip to night / End the night:** jumps to the end of dusk, or to just before dawn.
+- **Raid now (N aliens):** by day it skips to nightfall and tonight's raid is that size; at night it sends that many more at once.
+
+To start straight in sandbox, add `--sandbox` to Project Settings > Run > Main Run Args (free build on, panel open), or `--sandbox=full` to also unlock all research and fill storage in every new game. For example `--autostart --sandbox=full`.
+
+![Dev sandbox panel (F12) with free build on: the demo base finished instantly, plans still waiting](docs/sandbox.png)
+
+The sandbox only exists when the game runs on the editor binary (Play in the Godot editor, or the editor exe with the project). It checks Godot's `editor` feature tag, which exported builds, debug or release, never have, so F12 and `--sandbox` do nothing there. Saves you make in sandbox go in the same save folder as normal ones, autosaves included, so name them clearly.
 
 ## Dev flags
 

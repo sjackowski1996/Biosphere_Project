@@ -206,6 +206,7 @@ public sealed partial class Simulation
 
         Power.Tick(Dt, Day.Daylight, PowerWanted);
         TickFluids();
+        if (FreeBuild) SandboxFinishSites();
         UpdateBuildings();
         UpdateBelts();
         UpdateColonists();
@@ -243,6 +244,7 @@ public sealed partial class Simulation
                 EarthOnNight();
                 ShieldOpen = true;
                 RecomputeFlow();
+                ApplySandboxRaid();
                 if (NextRaidSize > 0) SpawnRaid(NextRaidSize);
                 break;
             case DayPhase.Dawn:

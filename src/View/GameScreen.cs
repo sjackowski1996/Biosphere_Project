@@ -96,7 +96,16 @@ public partial class GameScreen : Node2D
     {
         Sim = new Simulation(settings);
         _autosaveDay = Sim.Day.Day;
+        ApplySandbox();
+        if (DevSandbox.Available && DevSandbox.FullOnStart)
+        {
+            Sim.SandboxUnlockAllResearch();
+            Sim.SandboxFillWarehouses();
+        }
     }
+
+    /// <summary>Carries the session's sandbox free build switch into a new or loaded game (editor runs only).</summary>
+    private void ApplySandbox() => Sim.FreeBuild = DevSandbox.Available && DevSandbox.FreeBuild;
 
     /// <summary>Starts from a loaded save. The game opens paused so the player can get their bearings.</summary>
     public void Init(Simulation sim, SaveInfo info)
@@ -106,6 +115,7 @@ public partial class GameScreen : Node2D
         _autosaveDay = Sim.Day.Day;
         LastSavedTime = Sim.Time;
         Speed = 0;
+        ApplySandbox();
     }
 
     public bool HasUnsavedProgress => Sim.Time - LastSavedTime > 5f && !Sim.IsGameOver;
@@ -234,6 +244,9 @@ public partial class GameScreen : Node2D
             }
             if (steps == maxSteps) _accumulator = 0;
         }
+
+        // Sandbox free build also finishes sites placed while paused.
+        if (Sim.FreeBuild && Speed == 0) Sim.SandboxFinishSites();
 
         CheckAutosave();
 
@@ -527,6 +540,7 @@ public partial class GameScreen : Node2D
     {
         if (key.Keycode == Key.F5) { QuickSave(); return true; }
         if (key.Keycode == Key.F9) { QuickLoad(); return true; }
+        if (key.Keycode == Key.F12 && DevSandbox.Available) { _hud.ToggleSandbox(); return true; }
         // With the priority brush active, number keys pick the brush value (0 = 10), like Oxygen Not Included.
         if (CurrentTool == Tool.Priority && key.Keycode >= Key.Key0 && key.Keycode <= Key.Key9)
         {
