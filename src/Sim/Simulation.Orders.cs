@@ -264,7 +264,7 @@ public sealed partial class Simulation
         }
         c.Activity = $"Taking {c.CarryAmount} {ResInfo.Name(c.CarryRes).ToLowerInvariant()} to {w.Def.Name}";
         if (!MoveTowardBuilding(c, w, 1, 7_000_000 + w.Id)) return;
-        int put = Math.Min(c.CarryAmount, Math.Max(0, FreeSpace(w)));
+        int put = Math.Min(c.CarryAmount, Math.Max(0, SpaceFor(w, c.CarryRes)));
         w.Store.Add(c.CarryRes, put);
         if (put < c.CarryAmount)
         {

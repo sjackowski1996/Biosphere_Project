@@ -75,6 +75,10 @@ public sealed class Building
     public readonly Inventory InputIncoming = new();
     /// <summary>Warehouse filter: which items it accepts.</summary>
     public readonly bool[] Accepts = NewAccepts();
+    /// <summary>Warehouse limit per item: -1 = no limit (only total space), otherwise the most it will hold.</summary>
+    public readonly int[] Limit = NewLimits();
+    /// <summary>Power drawn and made last tick (kW), for the power window.</summary>
+    public float PowerDraw, PowerMade;
 
     public bool UpgradePending;
     public float UpgradeProgress;
@@ -101,6 +105,13 @@ public sealed class Building
     /// <summary>Worker mechs running this building this tick, and the speed bonus they give.</summary>
     public int MechsPresent;
     public float MechBoost = 1f;
+
+    private static int[] NewLimits()
+    {
+        var a = new int[(int)Res.Count];
+        System.Array.Fill(a, -1);
+        return a;
+    }
 
     private static bool[] NewAccepts()
     {

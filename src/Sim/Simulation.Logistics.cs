@@ -72,6 +72,7 @@ public sealed partial class Simulation
             else if (b.Def.IsWaterTank) Stock.Add(Res.Water, b.Store[Res.Water]);
             else if (b.Def.HasOutputBin || b.Def.IsShop) InBins.AddAll(b.Store);
         }
+        UpdateStockCap();
     }
 
     public double Available(Building b, Res r) => b.Store[r] - b.Reserved[r];
@@ -79,7 +80,7 @@ public sealed partial class Simulation
     public int FreeSpace(Building b) =>
         (int)Math.Floor(b.Capacity - b.Store.Total() - b.StoreIncoming.Total());
 
-    private bool WarehouseTakes(Building w, Res r) => w.Operational && w.Def.IsWarehouse && w.Accepts[(int)r] && FreeSpace(w) > 0;
+    private bool WarehouseTakes(Building w, Res r) => w.Operational && w.Def.IsWarehouse && SpaceFor(w, r) > 0;
 
     /// <summary>Puts items into the nearest warehouses with room (refunds, dropped loads). Anything that doesn't fit is left on the ground.</summary>
     private void StoreNear(Inventory items, float x, float y)
@@ -93,8 +94,7 @@ public sealed partial class Simulation
             for (int pass = 0; pass < 2 && left > 0; pass++)
                 foreach (var w in _warehouses)
                 {
-                    if (pass == 0 && !w.Accepts[r]) continue;
-                    int space = FreeSpace(w);
+                    int space = pass == 0 ? SpaceFor(w, (Res)r) : FreeSpace(w);
                     if (space <= 0) continue;
                     double put = Math.Min(space, left);
                     w.Store.Add((Res)r, put);
@@ -306,7 +306,7 @@ public sealed partial class Simulation
         {
             int amount = Math.Min(CarryCapacityOf(c), offer.Amount);
             amount = Math.Min(amount, (int)Math.Floor(Available(bestSource, offer.Res) + 1e-6));
-            if (offer.Gather) amount = Math.Min(amount, FreeSpace(bestDest));
+            if (offer.Gather) amount = Math.Min(amount, SpaceFor(bestDest, offer.Res));
             if (amount <= 0) return false;
             job.Source = bestSource.Id;
             job.Target = bestDest.Id;

@@ -266,7 +266,7 @@ public sealed partial class Simulation
         if (status is BuildingStatus.Idle or BuildingStatus.MissingInput) return;
 
         b.Input[Res.Resin] -= upkeep;
-        Pollution += b.Def.Pollution * b.Area / 9f * Dt;
+        AddPollution(b, b.Def.Pollution * b.Area / 9f * Dt);
         if (status != BuildingStatus.Ok) return;
 
         if (b.FarmStage == FarmStage.Growing)
@@ -319,7 +319,7 @@ public sealed partial class Simulation
         // Hungry or unattended animals still age a day, but count against the batch.
         b.StaffSum += (fed ? staffing : 0f) * Dt;
         b.StaffTime += Dt;
-        Pollution += b.Def.Pollution * Dt;
+        AddPollution(b, b.Def.Pollution * Dt);
 
         if (b.Progress < 1f)
         {
@@ -593,6 +593,7 @@ public sealed partial class Simulation
     {
         if (b == null || !b.Def.IsWarehouse || r == Res.Water) return;
         b.Accepts[(int)r] = accepts;
+        if (accepts && b.Limit[(int)r] == 0) b.Limit[(int)r] = -1;
         _boardTimer = 0;
     }
 
@@ -694,7 +695,7 @@ public sealed partial class Simulation
     private float PowerWanted(Building b)
     {
         if (b.Def.PowerUse <= 0 || !b.Operational || b.Paused) return 0;
-        if (b.Def.IsTurret || b.Def.Beds > 0) return b.Def.PowerUse;
+        if (b.Def.IsTurret || b.Def.Beds > 0 || b.Type == BType.RadarTower) return b.Def.PowerUse;
         // Bays power their mech around the clock (and their workshop while it builds one).
         if (b.Def.IsMechBay) return MechOf(b) != null || b.BayTask == BayTask.Rebuild ? BayPower(b) : 0;
         if (b.Def.PumpRate > 0) return b.Status == BuildingStatus.Idle ? 0 : b.Def.PowerUse;
@@ -738,7 +739,7 @@ public sealed partial class Simulation
             }
             if (b.Def.BurnsFuel)
             {
-                if (b.Status == BuildingStatus.Ok) Pollution += b.Def.Pollution * Dt;
+                if (b.Status == BuildingStatus.Ok) AddPollution(b, b.Def.Pollution * Dt);
                 continue;
             }
             if (b.Type == BType.Farm) { FarmTick(b); continue; }
@@ -799,7 +800,7 @@ public sealed partial class Simulation
 
         float rate = staffing * power * b.SpeedMultiplier * b.MechBoost;
         b.Progress += Dt * rate / recipe.Time;
-        Pollution += def.Pollution * rate * Dt;
+        AddPollution(b, def.Pollution * rate * Dt);
         if (b.Progress < 1f) return;
         b.Progress = 0f;
 

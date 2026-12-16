@@ -349,6 +349,58 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
 }
 
 
+// ---- HUD history: made/spent ledger, per-item warehouse limits, radar.
+{
+    var h = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 4 });
+    h.Tick();
+    double made0 = h.Made[0, (int)Res.Pie], spent0 = h.Spent[0, (int)Res.Pie];
+    h.Lander.Store.Add(Res.Pie, 30);
+    h.Tick();
+    h.Lander.Store[Res.Pie] -= 10;
+    h.Tick();
+    Check(Math.Abs(h.Made[0, (int)Res.Pie] - made0 - 30) < 1e-6 && Math.Abs(h.Spent[0, (int)Res.Pie] - spent0 - 10) < 1e-6,
+        $"ledger counts items appearing as made and vanishing as spent ({h.Made[0, (int)Res.Pie]:0}/{h.Spent[0, (int)Res.Pie]:0})");
+    var c0 = h.Colonists[0];
+    double stoneMade = h.Made[0, (int)Res.Stone], stoneSpent = h.Spent[0, (int)Res.Stone];
+    h.Lander.Store[Res.Stone] -= 7; c0.CarryRes = Res.Stone; c0.CarryAmount += 7;
+    h.Tick();
+    Check(Math.Abs(h.Made[0, (int)Res.Stone] - stoneMade) < 1e-6 && Math.Abs(h.Spent[0, (int)Res.Stone] - stoneSpent) < 1e-6, "picking items up to haul them is neither made nor spent");
+    c0.CarryAmount = 0; h.Lander.Store[Res.Stone] += 7;
+    h.Tick();
+
+    int stone = h.Lander.Store.Whole(Res.Stone);
+    h.SetLimit(h.Lander, Res.Stone, stone + 5);
+    Check(h.SpaceFor(h.Lander, Res.Stone) == 5, $"a warehouse item limit caps how much more it takes ({h.SpaceFor(h.Lander, Res.Stone)})");
+    h.SetLimit(h.Lander, Res.Stone, 0);
+    Check(h.SpaceFor(h.Lander, Res.Stone) == 0 && !h.Lander.Accepts[(int)Res.Stone], "limit 0 refuses the item");
+    h.SetLimit(h.Lander, Res.Stone, -1);
+    h.Tick();
+    Check(h.SpaceFor(h.Lander, Res.Stone) > 0 && h.StockCap[Res.Stone] >= h.Lander.Capacity, $"no limit means the whole warehouse (room {h.StockCap[Res.Stone]:0})");
+    h.SetLimit(h.Lander, Res.Iron, 300);
+    h.Tick();
+    Check(Math.Abs(h.StockCap[Res.Iron] - 300) < 1e-6, $"storage room per item adds up warehouse limits ({h.StockCap[Res.Iron]:0})");
+    Check(!h.HasRadar, "no radar at landfall: the raid forecast is hidden");
+
+    for (int t = 0; t < 2 * Simulation.TickRate; t++) h.Tick();
+    int day = h.Day.Day;
+    double pieToday = h.Made[0, (int)Res.Pie];
+    h.Day.Day = day + 1;
+    h.Tick();
+    Check(h.HistoryDay == day + 1 && Math.Abs(h.Made[1, (int)Res.Pie] - pieToday) < 1e-6 && h.Made[0, (int)Res.Pie] == 0, "history rolls over at a new day");
+    Check(h.NeedSamples[1] > 0 && h.NeedAverage(1, 1) > 0, $"colony needs are averaged per day (food {h.NeedAverage(1, 1):0.00})");
+
+    // Save/load keeps the history and limits.
+    byte[] hbytes;
+    using (var hms = new System.IO.MemoryStream())
+    {
+        using (var bw = new System.IO.BinaryWriter(hms, System.Text.Encoding.UTF8, true)) h.WriteState(bw);
+        hbytes = hms.ToArray();
+    }
+    Simulation hl;
+    using (var br = new System.IO.BinaryReader(new System.IO.MemoryStream(hbytes))) hl = Simulation.ReadState(br);
+    Check(hl.Made[1, (int)Res.Pie] == h.Made[1, (int)Res.Pie] && hl.Lander.Limit[(int)Res.Iron] == 300, "save/load keeps history and warehouse limits");
+}
+
 // ---- Wild food: picked by hand once, never regrows.
 {
     var w = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });

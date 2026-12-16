@@ -115,13 +115,20 @@ public sealed class PowerGrid
             var burners = _burners;
             foreach (var b in net.Members)
             {
-                if (!b.Operational) continue;
-                demand += wants(b);
+                b.PowerMade = 0;
+                if (!b.Operational) { b.PowerDraw = 0; continue; }
+                float want = wants(b);
+                b.PowerDraw = want;
+                demand += want;
                 if (b.Def.IsBattery) { storage += b.Def.BatteryCapacity; stored += b.Stored; }
                 if (b.Def.IsGenerator)
                 {
                     if (b.Def.BurnsFuel) burners.Add(b);
-                    else freeGen += b.Def.PowerGen * (b.Def.Solar ? daylight : 1f);
+                    else
+                    {
+                        b.PowerMade = b.Def.PowerGen * (b.Def.Solar ? daylight : 1f);
+                        freeGen += b.PowerMade;
+                    }
                 }
             }
 
@@ -142,6 +149,7 @@ public sealed class PowerGrid
                 bn.FuelSeconds -= dt;
                 bn.Status = BuildingStatus.Ok;
                 float give = Math.Min(bn.Def.PowerGen, need);
+                bn.PowerMade = give;
                 burnGen += give;
                 need -= give;
             }
