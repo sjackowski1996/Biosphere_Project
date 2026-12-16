@@ -26,6 +26,8 @@ public enum BType
     WaterTank,
     DrinkStation,
     GroceryStore,
+    HarvestZone,
+    Pile,
 }
 
 /// <summary>Which occupancy grid a building uses. Pipes sit on their own layer, under other buildings and roads.</summary>
@@ -33,6 +35,8 @@ public enum BuildLayer
 {
     Main,
     Pipe,
+    Zone,   // harvest zones: an order painted on deposit tiles
+    None,   // ground piles: no occupancy at all
 }
 
 /// <summary>Special placement rules.</summary>
@@ -143,6 +147,7 @@ public sealed class BuildingDef
     public bool DrinkSource;     // colonists drink here
     public bool IsShop;          // grocery: its workers stock food from warehouses, colonists eat here
     public bool PaintedZone;     // farms: painted tile by tile with the farm tool, not placed as a block
+    public bool IsPile;          // items left on the ground: always gathered, decays
     public float PumpRate;       // water per second
 
     public float TurretRange, TurretDamage, TurretCooldown;
@@ -343,6 +348,24 @@ public static class BuildingDefs
             Description = "Shoots aliens within 11 tiles. Needs power; fires slower when power runs short.",
             W = 2, H = 2, Cost = new[] { C(Res.RefIron, 15), C(Res.RefCopper, 8) }, BuildWork = 10, MaxHp = 500,
             PowerUse = 12, TurretRange = 11f, TurretDamage = 9f, TurretCooldown = 0.3f, BlocksColonists = true,
+        });
+        AddOrders();
+    }
+
+    /// <summary>Order-only "buildings": they live in the building list so jobs, workers and selection work on them.</summary>
+    private static void AddOrders()
+    {
+        Add(new BuildingDef
+        {
+            Type = BType.HarvestZone, Name = "Harvest zone", Short = "", Category = "Orders", Buildable = false,
+            Description = "Manual harvesting: one worker per tile digs or gathers by hand, carries up to 10, then takes it to the closest warehouse that accepts it. Slower than a drill or harvester. Add or remove workers here; Cancel (Z) removes tiles.",
+            W = 1, H = 1, MaxHp = 1000, Layer = BuildLayer.Zone, Workers = 1,
+        });
+        Add(new BuildingDef
+        {
+            Type = BType.Pile, Name = "Items on the ground", Short = "", Category = "Orders", Buildable = false,
+            Description = "Left here because no warehouse had room. Haulers pick it up when space frees up. It decays over time.",
+            W = 1, H = 1, MaxHp = 1000, Layer = BuildLayer.None, StorageCapacity = 100000, IsPile = true,
         });
     }
 

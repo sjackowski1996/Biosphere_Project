@@ -180,7 +180,7 @@ public partial class FxLayer : Node2D
             }
         }
 
-        if (_game.CurrentTool is Tool.Gather or Tool.Ungather or Tool.Priority or Tool.StartJob or Tool.Repair)
+        if (_game.CurrentTool is Tool.Gather or Tool.Ungather or Tool.Priority or Tool.StartJob or Tool.Repair or Tool.Harvest or Tool.Cancel)
         {
             var color = _game.CurrentTool switch
             {
@@ -188,6 +188,8 @@ public partial class FxLayer : Node2D
                 Tool.Ungather => new Color(1f, 0.55f, 0.45f),
                 Tool.StartJob => Palette.Plan,
                 Tool.Repair => new Color(0.5f, 1f, 0.7f),
+                Tool.Harvest => Palette.Harvest,
+                Tool.Cancel => Palette.Bad,
                 _ => MarksLayer.PriorityColor(_game.PriorityBrush),
             };
             Rect2 r;
@@ -203,12 +205,21 @@ public partial class FxLayer : Node2D
             }
             DrawRect(r, new Color(color, 0.15f));
             DrawRect(r, new Color(color, 0.9f), false, 1.5f);
+            if (_game.CurrentTool == Tool.Harvest && _game.Marqueeing)
+            {
+                var t = _game.MarqueeTiles;
+                for (int y = t.Position.Y; y < t.End.Y; y++)
+                for (int x = t.Position.X; x < t.End.X; x++)
+                    if (sim.CanHarvestTile(x, y)) DrawRect(new Rect2(x * T + 4, y * T + 4, T - 8, T - 8), new Color(color, 0.8f));
+            }
             string label = _game.CurrentTool switch
             {
                 Tool.Gather => "Gather",
                 Tool.Ungather => "Clear gather",
                 Tool.StartJob => "Start job",
                 Tool.Repair => "Repair",
+                Tool.Harvest => "Harvest by hand",
+                Tool.Cancel => "Cancel orders",
                 _ => $"Priority {_game.PriorityBrush}",
             };
             DrawString(font, new Vector2(r.Position.X, r.End.Y + 13), label, HorizontalAlignment.Left, -1, 12, color);
@@ -233,6 +244,8 @@ public partial class FxLayer : Node2D
             }
         }
 
+        if (_game.StaffOverlay) DrawStaffing(sim, font);
+
         // Move marker that fades out.
         if (_game.LastOrderTime > 0 && _time - _game.LastOrderTime < 0.8f)
         {
@@ -242,6 +255,31 @@ public partial class FxLayer : Node2D
     }
 
     public float Now => _time;
+
+    private int[] _assigned = System.Array.Empty<int>();
+
+    /// <summary>Tab overlay: assigned / max workers on every workplace. Red = nobody, amber = short.</summary>
+    private void DrawStaffing(Simulation sim, Font font)
+    {
+        const float T = Palette.TileSize;
+        if (_assigned.Length < sim.Buildings.Count) _assigned = new int[sim.Buildings.Count + 64];
+        System.Array.Clear(_assigned);
+        foreach (var c in sim.Colonists)
+            if (c.Alive && c.Workplace >= 0 && c.Workplace < _assigned.Length) _assigned[c.Workplace]++;
+        foreach (var b in sim.Buildings)
+        {
+            if (b == null || !b.Operational || b.MaxWorkers <= 0) continue;
+            int n = _assigned[b.Id];
+            var (ax, ay) = b.Mask != null ? b.Anchor : ((int)b.CenterX, (int)b.CenterY);
+            var p = b.Mask != null ? new Vector2((ax + 0.5f) * T, (ay + 0.5f) * T) : new Vector2(b.CenterX * T, b.CenterY * T);
+            string text = $"{n}/{b.MaxWorkers}";
+            var col = n == 0 ? Palette.Bad : n < b.DesiredWorkers ? Palette.Warn : Palette.Good;
+            var box = new Rect2(p.X - 17, p.Y - 9, 34, 17);
+            DrawRect(box, new Color(0, 0, 0, 0.8f));
+            DrawRect(box, col, false, 1.5f);
+            DrawString(font, new Vector2(box.Position.X, box.Position.Y + 13), text, HorizontalAlignment.Center, box.Size.X, 12, col);
+        }
+    }
 
     /// <summary>Outlines the outer edges of a painted shape (farms).</summary>
     private void DrawShapeOutline(Building b, Color c)
@@ -317,7 +355,7 @@ public partial class MarksLayer : Node2D
             }
             foreach (var b in sim.Buildings)
             {
-                if (b == null || !b.Alive || b.Def.Type is BType.Wall or BType.Road or BType.Pipe or BType.PowerPole) continue;
+                if (b == null || !b.Alive || b.Def.Type is BType.Wall or BType.Road or BType.Pipe or BType.PowerPole or BType.Pile) continue;
                 int p = sim.PriorityOf(b);
                 var c = new Vector2(b.CenterX * T, b.CenterY * T);
                 DrawCircle(c, 8, new Color(0, 0, 0, 0.75f));

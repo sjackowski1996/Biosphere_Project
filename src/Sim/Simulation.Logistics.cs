@@ -62,7 +62,7 @@ public sealed partial class Simulation
 
     private bool WarehouseTakes(Building w, Res r) => w.Operational && w.Def.IsWarehouse && w.Accepts[(int)r] && FreeSpace(w) > 0;
 
-    /// <summary>Puts items into the nearest warehouses with room (refunds, dropped loads). Anything that doesn't fit is lost.</summary>
+    /// <summary>Puts items into the nearest warehouses with room (refunds, dropped loads). Anything that doesn't fit is left on the ground.</summary>
     private void StoreNear(Inventory items, float x, float y)
     {
         CollectWarehouses();
@@ -82,8 +82,18 @@ public sealed partial class Simulation
                     left -= put;
                     if (left <= 0) break;
                 }
+            if (left > 0) (_leftover ??= new Inventory()).Add((Res)r, left);
+        }
+        if (_leftover != null && !_leftover.IsEmpty)
+        {
+            var spill = new Inventory();
+            spill.AddAll(_leftover);
+            _leftover.Clear();
+            SpawnPile(spill, x, y);
         }
     }
+
+    private Inventory _leftover;
 
     private void CollectWarehouses()
     {
@@ -179,7 +189,7 @@ public sealed partial class Simulation
             // Gather: output bins with something in them.
             if (b.Operational && b.Def.HasOutputBin)
             {
-                bool marked = IsGatherMarked(b);
+                bool marked = b.Def.IsPile || IsGatherMarked(b);
                 for (int r = 0; r < (int)Res.Count; r++)
                 {
                     int avail = (int)Math.Floor(Available(b, (Res)r) + 1e-6);

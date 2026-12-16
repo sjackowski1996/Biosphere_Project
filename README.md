@@ -26,13 +26,18 @@ You can also build from a terminal with `dotnet build`.
 - **The Biosphere:** a circular dome with the shield generator in the middle, 2 to 5 weak spots in the shield (by difficulty), alien hives outside, richer deposits outside the dome.
 - **Building:** habitat, grocery store, warehouse, road, farm, mine, resin harvester, smelter (recipes, upgrades to level 3, xeno-crystal at level 3), well, water pump, pipe, water tank, drink station, biomass burner, solar panel, battery, power pole, stone wall, gun turret. Walls, poles, roads and pipes drag out in lines.
 - **Logistics:** every item is somewhere physical. Production buildings fill a small output bin; the top bar counts only what is in warehouses (and water in tanks). The **Gather** tool (G) marks tiles or a building so the crew hauls its bin to the nearest warehouse with space (a standing order, like Song of Syx). Warehouses can be staffed: their workers gather from bins within 40 tiles, limited to what the warehouse accepts. Haulers also deliver recipe inputs and burner fuel from warehouses.
-- **Orders panel** (bottom right) holds every player order: Gather, Clear gather, Priority brush, Planning mode, Start Job, Start all plans, Repair.
+- **Orders panel** (bottom right) holds every player order: Gather, Clear gather, Priority brush, Planning mode, Start Job, Start all plans, Repair, Harvest by hand, Cancel orders, and the staffing overlay.
+- **Harvest by hand** (M): drag over bio-resin, stone, iron or copper deposits before you have powered harvesters or drills. Each tile gets one colonist, who picks 1 item about every 12 s (a full drill is 1 per 3 s), carries up to 10, then takes them to the nearest warehouse that accepts them and comes back. Click the zone to add or remove workers. Worker mechs will carry 100 at drill speed once they exist.
+- **Cancel orders** (Z): drag over tiles to cancel everything ordered there: harvest zones, gather marks, plans and construction sites (full refund), upgrades and repairs.
+- **Staffing overlay** (Tab): every building shows workers assigned / maximum (red none, amber short, green full).
+- **Items on the ground:** when no warehouse has room, items are dropped as a pile on the ground with a warning. Piles rot away over time; haulers gather them when space frees up.
 - **Construction:** placing a building makes a site. Haulers bring the materials from warehouses, then the crew works on a timer. Cancel refunds everything delivered; deconstruct refunds half. Upgrades work the same way. With **Planning mode** (V) on, placing only leaves a dashed outline; nothing is hauled or built until you use **Start Job** (J) on it, or Start all plans (N).
 - **Repair** is an order (E, or the Repair button in a building's panel): materials are hauled in, then the crew restores 25% health per step. Nothing heals on its own, the shield generator included.
 - **Farms are painted:** pick Farm (F) and drag over fertile soil (dark loam, thickest along lakeshores) to paint any shape tile by tile; Shift-drag erases. Choose **grain, fruit or vegetables**, then Build (Enter), or Plan it with Planning mode on. Build cost (1 bio-resin per tile), bio-resin upkeep (0.05 per tile per minute), workers (1 per 6 tiles), output bin and harvest all scale with the area, and harvests slow down when the farm is short of workers. The crop can be switched later in the farm's panel. Crop numbers are placeholders: grain has the highest yield and slow harvests, fruit has the lowest yield but lifts morale a little, vegetables sit in between.
 - **Food and morale:** colonists eat any food: lander rations, grain, fruit or vegetables (the top bar's Food is the total; the tooltip splits it). Colonists can eat straight from a warehouse, but that lowers morale. A **Grocery Store**'s clerks fetch food from warehouses to its shelves, and colonists prefer eating there, which raises morale. Morale scales work and walking speed (0.85x to 1.15x).
 - **Priorities:** paint 1 to 10 on tiles with the **Priority** brush (Q, number keys pick the value), like Oxygen Not Included. One job board serves hauling, construction, upgrades and repair, and colonists take the highest priority first, then the nearest. The shield generator starts at 9.
 - **Water:** colonists can't walk on water. Wells (near water, staffed) are the early source and colonists drink from them. Pumps go on the shore or next to a road built out over the water, and pipes carry the water to tanks (counted in the top bar), drink stations (where colonists walk to drink) and buildings.
+- **Aliens ignore floors:** roads, farms, harvest zones and plans are walked over, never attacked.
 - **The shield:** colonists can never cross it. Mechs will be able to once they exist.
 - **Power:** Factorio-style poles with coverage areas and wires, separate networks, batteries, solar that follows daylight, burners that only burn fuel when needed.
 - **Colonists:** names and one-line backstories, food, water, rest and health, beds, automatic workplace assignment, a free "crew" for hauling and building, per-building worker counts. Carriers are tinted by what they carry.
@@ -65,6 +70,9 @@ You can also build from a terminal with `dotnet build`.
 | V | Planning mode on/off (place outlines only) |
 | J / N | Start Job on plans (drag or click) / start all plans |
 | E | Repair order (drag or click damaged buildings) |
+| M | Harvest by hand (drag over deposits) |
+| Z | Cancel orders (drag) |
+| Tab | Staffing overlay |
 | Right click | Send selected colonists there (drafts them), or cancel building |
 | R | Draft or release selected colonists (everyone if none selected) |
 | B | Show or hide the build menu |

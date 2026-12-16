@@ -33,10 +33,11 @@ public sealed partial class Simulation
             MaxWorkers = def.Workers,
         };
         Buildings.Add(b);
-        var grid = def.Layer == BuildLayer.Pipe ? PipeAt : BuildingAt;
-        for (int ty = y; ty < y + def.H; ty++)
-        for (int tx = x; tx < x + def.W; tx++)
-            grid[Map.Idx(tx, ty)] = b.Id + 1;
+        var grid = GridFor(def);
+        if (grid != null)
+            for (int ty = y; ty < y + def.H; ty++)
+            for (int tx = x; tx < x + def.W; tx++)
+                grid[Map.Idx(tx, ty)] = b.Id + 1;
         if (built) OnBuildingCompleted(b, announce: false);
         BuildingsVersion++;
         _powerDirty = true;
@@ -62,7 +63,7 @@ public sealed partial class Simulation
             return true;
         }
         bool hasDeposit = def.NeedsDeposit == null;
-        var grid = def.Layer == BuildLayer.Pipe ? PipeAt : BuildingAt;
+        var grid = GridFor(def) ?? BuildingAt;
 
         for (int ty = y; ty < y + def.H; ty++)
         for (int tx = x; tx < x + def.W; tx++)
@@ -153,6 +154,7 @@ public sealed partial class Simulation
         }
         if (!CanPlace(type, x, y, out _)) return null;
         var b = AddBuilding(type, x, y, built: false);
+        if (b.Def.Layer == BuildLayer.Main) ClearZonesUnder(b);
         if (plan)
         {
             b.Planned = true;
@@ -277,7 +279,7 @@ public sealed partial class Simulation
             b.Status = BuildingStatus.WaitingForMaterials;
             n++;
         }
-        if (n > 0) { BuildingsVisualVersion++; _boardTimer = 0; }
+        if (n > 0) { BuildingsVisualVersion++; _boardTimer = 0; _flowDirty = true; }
         return n;
     }
 
@@ -333,6 +335,11 @@ public sealed partial class Simulation
     /// </summary>
     public void Deconstruct(Building b)
     {
+        if (b != null && b.Alive && b.Type == BType.HarvestZone)
+        {
+            RemoveZoneTiles(b, b.X, b.Y, b.X + b.W - 1, b.Y + b.H - 1);
+            return;
+        }
         if (b == null || !b.Alive || !b.Def.Buildable) return;
         var refund = new Inventory();
         if (b.UnderConstruction) refund.AddAll(b.Materials);
@@ -359,7 +366,8 @@ public sealed partial class Simulation
     private void RemoveBuilding(Building b)
     {
         b.Alive = false;
-        var grid = b.Def.Layer == BuildLayer.Pipe ? PipeAt : BuildingAt;
+        var grid = GridFor(b.Def);
+        if (grid != null)
         for (int ty = b.Y; ty < b.Y + b.H; ty++)
         for (int tx = b.X; tx < b.X + b.W; tx++)
         {
@@ -379,7 +387,7 @@ public sealed partial class Simulation
         {
             if (c.Workplace == b.Id) c.Workplace = -1;
             if (c.Bed == b.Id) c.Bed = -1;
-            if (c.Job != null && (c.Job.Target == b.Id || c.Job.Source == b.Id)) AbortJob(c);
+            if (c.Job != null && (c.Job.Target == b.Id || (c.Job.Source == b.Id && c.Job.Stage == 0))) AbortJob(c);
         }
         BuildingsVersion++;
         _powerDirty = true;
@@ -568,6 +576,8 @@ public sealed partial class Simulation
         Power.Rebuild(Buildings);
     }
 
+    private int[] _solidAt;
+
     private void RecomputeFlow()
     {
         _flowDirty = false;
@@ -578,7 +588,14 @@ public sealed partial class Simulation
         for (int ty = g.Y; ty < g.Y + g.H; ty++)
         for (int tx = g.X; tx < g.X + g.W; tx++)
             _flowTargets.Add(Map.Idx(tx, ty));
-        Flow.Compute(_flowTargets, BuildingAt, ShieldOpen, false);
+        // Aliens path around solid buildings only; floors (roads, fields, plans) cost nothing extra.
+        if (_solidAt == null || _solidAt.Length != BuildingAt.Length) _solidAt = new int[BuildingAt.Length];
+        for (int i = 0; i < BuildingAt.Length; i++)
+        {
+            int id = BuildingAt[i] - 1;
+            _solidAt[i] = id >= 0 && Buildings[id] is { Alive: true } b && !b.IsFloor ? 1 : 0;
+        }
+        Flow.Compute(_flowTargets, _solidAt, ShieldOpen, false);
     }
 
     /// <summary>kW a building wants this tick.</summary>
@@ -597,8 +614,10 @@ public sealed partial class Simulation
 
     private void UpdateBuildings()
     {
-        foreach (var b in Buildings)
+        // Index loop: removing a pile or zone can spawn a new pile mid-update.
+        for (int k = 0, n = Buildings.Count; k < n; k++)
         {
+            var b = Buildings[k];
             if (b == null || !b.Alive) continue;
             if (b.Planned) continue;
             if (b.UnderConstruction)
@@ -628,6 +647,8 @@ public sealed partial class Simulation
                 continue;
             }
             if (b.Type == BType.Farm) { FarmTick(b); continue; }
+            if (b.Def.IsPile) { PileTick(b); continue; }
+            if (b.Type == BType.HarvestZone) { ZoneTick(b); continue; }
             if (b.Def.Recipes == null) continue;
             ProduceTick(b);
         }

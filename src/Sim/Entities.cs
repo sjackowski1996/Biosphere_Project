@@ -111,6 +111,11 @@ public sealed class Building
     public float SpeedMultiplier => Level switch { 2 => 1.5f, 3 => 2f, _ => 1f };
 
     public bool Operational => Alive && !UnderConstruction;
+
+    /// <summary>Things aliens walk over instead of chewing: roads, fields, plans, orders, ground piles.</summary>
+    public bool IsFloor => Planned || Type is BType.Road or BType.Farm or BType.HarvestZone or BType.Pile;
+    /// <summary>Order markers that are not real structures (harvest zones, piles on the ground).</summary>
+    public bool IsFloorOrder => Type is BType.HarvestZone or BType.Pile;
 }
 
 public enum ColonistState
@@ -182,6 +187,9 @@ public sealed class Colonist
     public Res CarryRes;
     public int CarryAmount;
     public float JobSearchTimer;
+    /// <summary>Manual harvest: the deposit tile being worked (-1 = none) and progress on the next item.</summary>
+    public int HarvestTile = -1;
+    public float HarvestProgress;
     public bool Drafted;
     public bool HasOrder;
     public float OrderX, OrderY;

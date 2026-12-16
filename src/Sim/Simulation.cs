@@ -42,6 +42,8 @@ public sealed partial class Simulation
     public readonly int[] BuildingAt;
     /// <summary>Pipe id + 1 at each tile on the pipe layer.</summary>
     public readonly int[] PipeAt;
+    /// <summary>Harvest zone occupancy (id + 1).</summary>
+    public readonly int[] ZoneAt;
     /// <summary>Player-painted priority per tile, 1 (lowest) to 10 (highest).</summary>
     public readonly byte[] Priority;
     /// <summary>Tiles painted with the Gather tool: bins on them get emptied into warehouses.</summary>
@@ -81,6 +83,7 @@ public sealed partial class Simulation
         _rng = new Rng(Rng.Mix(Map.Seed, 999));
         BuildingAt = new int[Map.Count];
         PipeAt = new int[Map.Count];
+        ZoneAt = new int[Map.Count];
         Priority = new byte[Map.Count];
         Array.Fill(Priority, (byte)DefaultPriority);
         GatherMark = new bool[Map.Count];
@@ -194,6 +197,7 @@ public sealed partial class Simulation
         UpdateTurrets();
         UpdateAliens();
         Cleanup();
+        if (_pendingPiles.Count > 0) FlushPiles();
         UpdateStock();
 
         Pollution = Math.Max(0, Pollution - Pollution * 0.0015f * Dt);
@@ -268,6 +272,29 @@ public sealed partial class Simulation
         int id = BuildingAt[Map.Idx(tx, ty)] - 1;
         return id >= 0 ? Buildings[id] : null;
     }
+
+    public Building PileAtTile(int tx, int ty)
+    {
+        foreach (var b in Buildings)
+            if (b != null && b.Alive && b.Def.IsPile && b.X == tx && b.Y == ty) return b;
+        return null;
+    }
+
+    public Building ZoneAtTile(int tx, int ty)
+    {
+        if (!Map.InBounds(tx, ty)) return null;
+        int id = ZoneAt[Map.Idx(tx, ty)] - 1;
+        return id >= 0 ? Buildings[id] : null;
+    }
+
+    /// <summary>The occupancy grid for a layer, or null for things that occupy nothing (ground piles).</summary>
+    private int[] GridFor(BuildingDef def) => def.Layer switch
+    {
+        BuildLayer.Pipe => PipeAt,
+        BuildLayer.Zone => ZoneAt,
+        BuildLayer.None => null,
+        _ => BuildingAt,
+    };
 
     public Building PipeAtTile(int tx, int ty)
     {

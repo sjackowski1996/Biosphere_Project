@@ -21,6 +21,8 @@ namespace Biosphere;
 ///   --run=SECONDS          fast-forward the simulation before showing it
 ///   --tool=gather|priority select a map tool (priority also paints a demo patch)
 ///   --focus=TYPE           centre the camera on the first building of a type
+///   --harvest              order a hand-harvest zone on the nearest deposit (before --run)
+///   --staffing             turn on the Tab staffing overlay
 /// </summary>
 public static class DevFlags
 {
@@ -42,6 +44,7 @@ public static class DevFlags
             var game = main.StartGameNow(settings);
             if (args.TryGetValue("speed", out var sp)) game.SetSpeed(int.Parse(sp));
             if (args.ContainsKey("demo")) DemoBase(game.Sim);
+            if (args.ContainsKey("harvest")) DemoHarvest(game.Sim);
             if (args.TryGetValue("run", out var run))
             {
                 int ticks = (int)(float.Parse(run, System.Globalization.CultureInfo.InvariantCulture) * Simulation.TickRate);
@@ -69,6 +72,7 @@ public static class DevFlags
             if (args.TryGetValue("focus", out var focus) && Enum.TryParse<BType>(focus, true, out var focusType))
                 foreach (var b in game.Sim.Buildings)
                     if (b != null && b.Type == focusType) { game.JumpTo(b.CenterX, b.CenterY); break; }
+            if (args.ContainsKey("staffing")) game.ToggleStaffOverlay();
             if (args.ContainsKey("overlay")) game.CallDeferred(View.GameScreen.MethodName.TogglePowerOverlay);
             if (args.TryGetValue("select", out var sel) && Enum.TryParse<BType>(sel, true, out var selType))
                 foreach (var b in game.Sim.Buildings)
@@ -219,6 +223,19 @@ public static class DevFlags
             for (int dy = -r; dy <= r && !placed; dy++)
             for (int dx = -r; dx <= r && !placed; dx++)
                 placed = sim.Place(BType.PowerPole, px + dx, py + dy) != null;
+        }
+    }
+
+    private static void DemoHarvest(Simulation sim)
+    {
+        int cx = (int)sim.Map.CenterX, cy = (int)sim.Map.CenterY;
+        for (int r = 4; r < 40; r++)
+        for (int dy = -r; dy <= r; dy++)
+        for (int dx = -r; dx <= r; dx++)
+        {
+            if (Math.Max(Math.Abs(dx), Math.Abs(dy)) != r || !sim.CanHarvestTile(cx + dx, cy + dy)) continue;
+            sim.OrderHarvest(cx + dx - 2, cy + dy - 1, cx + dx + 2, cy + dy + 1);
+            return;
         }
     }
 }

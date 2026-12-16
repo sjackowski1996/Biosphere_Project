@@ -123,6 +123,11 @@ public sealed partial class Simulation
             var work = c.Workplace >= 0 ? GetBuilding(c.Workplace) : null;
             if (work != null && work.Operational)
             {
+                if (work.Type == BType.HarvestZone)
+                {
+                    DoHarvest(c, work);
+                    continue;
+                }
                 if (work.Def.IsWarehouse || work.Def.IsShop)
                 {
                     if (SearchJob(c, work)) { RunJob(c); continue; }
@@ -132,6 +137,9 @@ public sealed partial class Simulation
                 DoWork(c, work);
                 continue;
             }
+
+            // A load left over from harvesting (zone cancelled or reassigned) goes to storage first.
+            if (c.CarryAmount > 0) { DeliverHarvest(c); continue; }
 
             // 5. Crew: construction, deliveries, gathering, repairs.
             if (SearchJob(c, null)) { RunJob(c); continue; }

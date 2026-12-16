@@ -300,7 +300,7 @@ public partial class Hud : CanvasLayer
     /// </summary>
     private void BuildOrdersPanel()
     {
-        var v = new VBoxContainer { CustomMinimumSize = new Vector2(230, 0) };
+        var v = new VBoxContainer();
         v.AddThemeConstantOverride("separation", 5);
         var panel = Ui.Panel(v);
         panel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.BottomRight);
@@ -311,12 +311,21 @@ public partial class Hud : CanvasLayer
         _root.AddChild(panel);
 
         v.AddChild(Ui.Label("ORDERS", Ui.SmallFont, Palette.Accent));
+        var grid = new GridContainer { Columns = 2 };
+        grid.AddThemeConstantOverride("h_separation", 5);
+        grid.AddThemeConstantOverride("v_separation", 5);
+        v.AddChild(grid);
+        Button Add(Button b)
+        {
+            b.Alignment = HorizontalAlignment.Left;
+            b.CustomMinimumSize = new Vector2(190, 0);
+            grid.AddChild(b);
+            return b;
+        }
         void ToolButton(Tool tool, string text, string tip)
         {
-            var b = Ui.Button(text, () => _game.SetTool(tool), tip);
+            var b = Add(Ui.Button(text, () => _game.SetTool(tool), tip));
             b.ToggleMode = true;
-            b.Alignment = HorizontalAlignment.Left;
-            v.AddChild(b);
             _toolButtons.Add((tool, b));
         }
         ToolButton(Tool.Gather, "Gather (G)",
@@ -338,22 +347,22 @@ public partial class Hud : CanvasLayer
         _brushLabel.HorizontalAlignment = HorizontalAlignment.Center;
         prio.AddChild(_brushLabel);
         prio.AddChild(Ui.Button("+", () => _game.SetPriorityBrush(_game.PriorityBrush + 1), "Higher brush priority (+)"));
-        v.AddChild(prio);
-
-        v.AddChild(new HSeparator());
-        _planButton = Ui.Button("Planning mode (V)", _game.TogglePlanMode,
-            "While on, buildings you place are only outlined on the ground. Nothing is hauled or built until you use Start Job on them.");
-        _planButton.ToggleMode = true;
-        _planButton.Alignment = HorizontalAlignment.Left;
-        v.AddChild(_planButton);
-        ToolButton(Tool.StartJob, "Start job (J)", "Drag over or click plans to have them built.");
-        _startAllButton = Ui.Button("Start all plans (N)", _game.StartAllPlans, "Turn every plan into a construction site.");
-        _startAllButton.Alignment = HorizontalAlignment.Left;
-        v.AddChild(_startAllButton);
-
-        v.AddChild(new HSeparator());
+        prio.CustomMinimumSize = new Vector2(190, 0);
+        grid.AddChild(prio);
         ToolButton(Tool.Repair, "Repair (E)",
             "Drag over or click damaged buildings. The crew hauls repair materials and restores 25% health per step. Nothing repairs itself.");
+
+        _planButton = Add(Ui.Button("Planning mode (V)", _game.TogglePlanMode,
+            "While on, buildings you place are only outlined on the ground. Nothing is hauled or built until you use Start Job on them."));
+        _planButton.ToggleMode = true;
+        ToolButton(Tool.StartJob, "Start job (J)", "Drag over or click plans to have them built.");
+        _startAllButton = Add(Ui.Button("Start all plans (N)", _game.StartAllPlans, "Turn every plan into a construction site."));
+        ToolButton(Tool.Harvest, "Harvest by hand (M)",
+            "Drag over bio-resin, stone, iron or copper deposits. Each tile gets one colonist who picks it by hand, carries up to 10 " +
+            "and takes them to the nearest warehouse that accepts them. Slower than a drill. Click the zone to add or remove workers.");
+        ToolButton(Tool.Cancel, "Cancel orders (Z)",
+            "Drag over tiles to cancel every order there: harvest zones, gather marks, plans and construction (full refund), upgrades and repairs.");
+        Add(Ui.Button("Staffing overlay (Tab)", _game.ToggleStaffOverlay, "Show workers assigned / maximum on every building."));
     }
 
     // ================================================================== farm painting
@@ -630,11 +639,13 @@ public partial class Hud : CanvasLayer
         if (b.Planned)
             actions.AddChild(Ui.Button("Start job", () => Sim.StartPlans(b.X, b.Y, b.X, b.Y), "Have this plan built: materials get hauled, then the crew builds it."));
         Button repair = null;
-        if (!b.UnderConstruction)
+        if (!b.UnderConstruction && !b.IsFloorOrder)
         {
             repair = Ui.Button("Repair", () => Sim.SetRepairOrder(b, !b.RepairOrdered), "Order a repair: materials are hauled here, then the crew restores 25% health per step.");
             actions.AddChild(repair);
         }
+        if (b.Type == BType.HarvestZone)
+            actions.AddChild(Ui.Button("Cancel zone (Del)", _game.DeconstructSelected, "Stop harvesting here. Workers drop what they carry at a warehouse."));
         if (def.Buildable)
             actions.AddChild(Ui.Button(b.Planned ? "Remove plan (Del)" : b.UnderConstruction ? "Cancel (Del)" : "Deconstruct (Del)", _game.DeconstructSelected,
                 b.Planned ? "Remove the outline" : b.UnderConstruction ? "Cancel and refund everything delivered" : "Remove and refund half the cost"));
@@ -683,6 +694,14 @@ public partial class Hud : CanvasLayer
         if (b.UnderConstruction)
             sb.Append($"\nBuilt {b.BuildProgress / b.BuildWork * 100:0}% · {Sim.WorkersOnSite(b)} building now");
         if (def.Beds > 0) sb.Append($"\nBeds: {def.Beds}");
+        if (b.Type == BType.HarvestZone)
+        {
+            var (zk, za) = Sim.ZoneDeposit(b);
+            sb.Append(zk == Deposit.None ? $"\nHand harvest: {b.Area} tiles · deposit used up" : $"\nHand harvest: {b.Area} tiles · {za} {ResInfo.Name(Simulation.DepositToRes(zk)).ToLowerInvariant()} left");
+            sb.Append($"\nEach worker picks about {60f / Simulation.HandHarvestSeconds:0} per minute and carries {Simulation.HandCarry} to the nearest warehouse.");
+            sb.Append("\nUse the worker + / - buttons to staff it (one worker per tile at most).");
+        }
+        if (def.IsPile) sb.Append("\nLeft on the ground: rots away over time. Gather it or free up warehouse space.");
         if (b.Type == BType.Farm)
         {
             sb.Append($"\nField: {b.Area} tiles · {Crops.Name(b.Crop)}");
@@ -744,7 +763,8 @@ public partial class Hud : CanvasLayer
     {
         var def = b.Def;
         var sb = new StringBuilder();
-        if (b.Capacity > 0)
+        if (def.IsPile) sb.Append($"On the ground: {InvText(b.Store)}");
+        else if (b.Capacity > 0)
         {
             string what = def.IsWarehouse ? "Stored" : def.HasOutputBin ? "Output bin" : def.IsShop ? "On the shelves" : "Water";
             sb.Append($"{what} ({b.Store.Total():0}/{b.Capacity}): {InvText(b.Store)}");
@@ -976,7 +996,7 @@ public partial class Hud : CanvasLayer
 
     private void BuildHints()
     {
-        var l = Ui.Label("LMB select / place · drag box-select · RMB send / cancel · G gather · C clear gather · Q priority · F farm · V plan · J start job · E repair · R draft · B build · P power · Space pause · 1-3 speed · F1 help",
+        var l = Ui.Label("LMB select / place · drag box-select · RMB send / cancel · G gather · C clear gather · Q priority · F farm · V plan · J start job · E repair · M harvest · Z cancel · Tab staffing · R draft · B build · P power · Space pause · 1-3 speed · F1 help",
             Ui.SmallFont, Palette.TextDim);
         l.AddThemeColorOverride("font_outline_color", Colors.Black);
         l.AddThemeConstantOverride("outline_size", 4);
@@ -1014,6 +1034,9 @@ public partial class Hud : CanvasLayer
             "materials hauled in first, then the crew works on a timer. Paint priority 1-10 with Q to decide what gets done first. " +
             "All orders sit in the Orders panel (bottom right). Planning mode (V) lays out outlines only; Start Job (J) has them built. " +
             "Damaged buildings, the shield generator included, only get fixed when you give the Repair order (E).\n\n" +
+            "Before you have powered harvesters and drills, use Harvest by hand (M) on deposits: one colonist per tile, carrying 10 at a time. " +
+            "Cancel orders (Z) removes harvest zones, gather marks, plans, sites, upgrades and repairs under the box. Tab shows staffing on every building. " +
+            "When warehouses are full, items are dropped on the ground and rot away over time.\n\n" +
             "Food: farms need fertile soil (dark loam, thickest by water). Colonists can eat straight from a warehouse, but it hurts morale. " +
             "A Grocery Store's clerks stock it from the warehouses, and eating there lifts morale, which speeds up work and walking.\n\n" +
             "Water: colonists can't walk on water. Early on, build a well near water and staff it; colonists drink from it. " +

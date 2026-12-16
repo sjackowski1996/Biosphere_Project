@@ -17,6 +17,8 @@ public enum Tool
     StartJob,   // turn plans into construction sites
     Repair,     // order repairs on damaged buildings
     FarmPaint,  // paint farm tiles, pick a crop, then accept
+    Harvest,    // manual harvest zone over deposits
+    Cancel,     // cancel any order in a box
 }
 
 /// <summary>
@@ -59,6 +61,10 @@ public partial class GameScreen : Node2D
     public readonly HashSet<int> FarmTiles = new();
     public Crop FarmCrop { get; set; } = Crop.Vegetables;
     public bool FarmErasing { get; private set; }
+    /// <summary>Tab: show assigned/max workers on every building.</summary>
+    public bool StaffOverlay { get; private set; }
+
+    public void ToggleStaffOverlay() => StaffOverlay = !StaffOverlay;
     /// <summary>Tile rectangle being dragged by a gather or priority tool.</summary>
     public bool Marqueeing { get; private set; }
     public Rect2I MarqueeTiles { get; private set; }
@@ -333,7 +339,7 @@ public partial class GameScreen : Node2D
         }
     }
 
-    private bool IsMarkTool => CurrentTool is Tool.Gather or Tool.Ungather or Tool.Priority or Tool.StartJob or Tool.Repair or Tool.FarmPaint;
+    private bool IsMarkTool => CurrentTool is Tool.Gather or Tool.Ungather or Tool.Priority or Tool.StartJob or Tool.Repair or Tool.FarmPaint or Tool.Harvest or Tool.Cancel;
 
     private bool HandleKey(InputEventKey key)
     {
@@ -350,6 +356,9 @@ public partial class GameScreen : Node2D
             case Key.C: SetTool(Tool.Ungather); return true;
             case Key.Q: SetTool(Tool.Priority); return true;
             case Key.J: SetTool(Tool.StartJob); return true;
+            case Key.M: SetTool(Tool.Harvest); return true;
+            case Key.Z: SetTool(Tool.Cancel); return true;
+            case Key.Tab: ToggleStaffOverlay(); return true;
             case Key.F:
                 if (CurrentTool == Tool.FarmPaint) { FarmTiles.Clear(); CurrentTool = Tool.Select; } else BeginFarmPaint();
                 return true;
@@ -433,7 +442,7 @@ public partial class GameScreen : Node2D
             return;
         }
         Building clicked = null;
-        if (!Marqueeing || rect.Size == Vector2I.One)
+        if ((!Marqueeing || rect.Size == Vector2I.One) && CurrentTool is not (Tool.Harvest or Tool.Cancel))
             clicked = Sim.BuildingAtTile(end.x, end.y) ?? Sim.PipeAtTile(end.x, end.y);
         Marqueeing = false;
         if (clicked != null)
@@ -446,6 +455,14 @@ public partial class GameScreen : Node2D
             case Tool.Priority: Sim.PaintPriority(rect.Position.X, rect.Position.Y, x1, y1, PriorityBrush); break;
             case Tool.StartJob: Sim.StartPlans(rect.Position.X, rect.Position.Y, x1, y1); break;
             case Tool.Repair: Sim.OrderRepair(rect.Position.X, rect.Position.Y, x1, y1, true); break;
+            case Tool.Cancel: Sim.CancelOrders(rect.Position.X, rect.Position.Y, x1, y1); break;
+            case Tool.Harvest:
+            {
+                var zone = Sim.OrderHarvest(rect.Position.X, rect.Position.Y, x1, y1);
+                // A click on an existing zone selects it so its workers can be adjusted.
+                if (zone == null && Sim.ZoneAtTile(end.x, end.y) is { } existing) { CurrentTool = Tool.Select; SelectBuilding(existing); }
+                break;
+            }
         }
     }
 
@@ -521,7 +538,7 @@ public partial class GameScreen : Node2D
             return;
         }
         var (tx, ty) = MouseTile();
-        SelectedBuilding = Sim.BuildingAtTile(tx, ty) ?? Sim.PipeAtTile(tx, ty);
+        SelectedBuilding = Sim.BuildingAtTile(tx, ty) ?? Sim.PileAtTile(tx, ty) ?? Sim.ZoneAtTile(tx, ty) ?? Sim.PipeAtTile(tx, ty);
     }
 
     private void SelectInBox(Rect2 worldRect)

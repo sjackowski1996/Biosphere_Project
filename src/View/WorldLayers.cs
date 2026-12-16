@@ -133,6 +133,16 @@ public partial class BuildingLayer : Node2D
                 DrawFarm(sim, b, font);
                 continue;
             }
+            if (b.Type == BType.HarvestZone)
+            {
+                DrawZone(b);
+                continue;
+            }
+            if (b.Def.IsPile)
+            {
+                DrawPile(b);
+                continue;
+            }
             if (b.Planned)
             {
                 DrawPlan(b, rect, font);
@@ -307,6 +317,39 @@ public partial class BuildingLayer : Node2D
             DrawRect(new Rect2(bar.Position, new Vector2(bar.Size.X * f, 3)), f > 0.95f ? Palette.Bad : crop);
         }
         if (b.UpgradePending || b.Repairing || b.RepairOrdered) DrawSiteBars(sim, b, anchor);
+    }
+
+    /// <summary>Harvest zone: an amber frame and a pick mark on each tile.</summary>
+    private void DrawZone(Building z)
+    {
+        const float T = Palette.TileSize;
+        var c = Palette.Harvest;
+        for (int y = z.Y; y < z.Y + z.H; y++)
+        for (int x = z.X; x < z.X + z.W; x++)
+        {
+            if (!z.Mask[(y - z.Y) * z.W + (x - z.X)]) continue;
+            var r = new Rect2(x * T + 1, y * T + 1, T - 2, T - 2);
+            DrawRect(r, new Color(c, 0.10f));
+            DrawRect(r, new Color(c, 0.75f), false, 1f);
+            DrawLine(r.Position + new Vector2(4, 11), r.Position + new Vector2(10, 5), new Color(c, 0.9f), 1.5f);
+            DrawLine(r.Position + new Vector2(7, 4), r.Position + new Vector2(11, 8), new Color(c, 0.9f), 1.5f);
+        }
+    }
+
+    /// <summary>Items on the ground: a little stack of crates in the main item's colour.</summary>
+    private void DrawPile(Building p)
+    {
+        const float T = Palette.TileSize;
+        Res main = Res.Stone;
+        double most = 0;
+        for (int r = 0; r < (int)Res.Count; r++)
+            if (p.Store[(Res)r] > most) { most = p.Store[(Res)r]; main = (Res)r; }
+        var col = Palette.ResColor(main);
+        var o = new Vector2(p.X * T, p.Y * T);
+        DrawRect(new Rect2(o + new Vector2(2, 7), new Vector2(7, 7)), col.Darkened(0.3f));
+        DrawRect(new Rect2(o + new Vector2(7, 8), new Vector2(7, 6)), col.Darkened(0.1f));
+        DrawRect(new Rect2(o + new Vector2(4, 2), new Vector2(7, 6)), col);
+        DrawRect(new Rect2(o + new Vector2(2, 2), new Vector2(12, 12)), new Color(0, 0, 0, 0.5f), false, 1f);
     }
 
     /// <summary>A plan: a dashed blue outline and its short name, nothing else.</summary>

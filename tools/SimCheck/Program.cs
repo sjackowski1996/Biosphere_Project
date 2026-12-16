@@ -205,6 +205,53 @@ Console.WriteLine($"Average morale {morale:0.00}; grocery holds {grocery.Store.W
 Check(morale > 0.6f, "eating at the grocery store keeps morale up");
 Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldGenerator.Def.MaxHp, "repair order clears when the generator is fully repaired");
 
+// ---- Orders: manual harvest, cancel, ground piles, aliens ignoring floors.
+{
+    var o = new Simulation(new MapSettings { Seed = "suits" });
+    Building zone = null;
+    // Find bio-resin near the start and order a 3x3 harvest over it.
+    for (float r = 4; r < 45 && zone == null; r += 1)
+    for (float a = 0; a < MathF.Tau && zone == null; a += 0.1f)
+    {
+        int x = (int)(o.Map.CenterX + MathF.Cos(a) * r), y = (int)(o.Map.CenterY + MathF.Sin(a) * r);
+        if (o.CanHarvestTile(x, y) && o.Map.Deposit[o.Map.Idx(x, y)] == Deposit.Resin) zone = o.OrderHarvest(x - 1, y - 1, x + 1, y + 1);
+    }
+    Check(zone != null && zone.MaxWorkers == zone.Area, $"harvest order: one worker per tile ({zone?.Area} tiles)");
+    double resin0 = o.Stock[Res.Resin];
+    for (int t = 0; t < 240 * Simulation.TickRate; t++) o.Tick();
+    Console.WriteLine($"  hand-harvested bio-resin in 4 min: {o.Stock[Res.Resin] - resin0:0} ({zone.WorkersPresent} working, max carry {o.Colonists.Max(c => c.CarryAmount)})");
+    Check(o.Stock[Res.Resin] > resin0, "manual harvest delivers bio-resin to a warehouse");
+    Check(o.Colonists.All(c => c.CarryAmount <= Simulation.HandCarry), "hand harvesters carry at most 10");
+    int cancelled = o.CancelOrders(zone.X, zone.Y, zone.X + zone.W - 1, zone.Y + zone.H - 1);
+    Check(cancelled > 0 && !zone.Alive, "cancel order removes the harvest zone");
+
+    // A plan, a road and a farm sit in the aliens' way; they must walk over them.
+    int gx = (int)o.Map.CenterX, gy = (int)o.Map.CenterY;
+    var road2 = o.Place(BType.Road, gx + 5, gy + 5);
+    var plan = o.Place(BType.Habitat, gx + 6, gy + 6, plan: true);
+    for (int k = 0; k < 6; k++)
+    {
+        var al = o.SpawnAlien(AlienKind.Skitter, gx + 5.5f + k * 0.3f, gy + 5.5f);
+        al.Damage = 50;
+    }
+    for (int t = 0; t < 5 * Simulation.TickRate; t++) o.Tick();
+    Check(road2 == null || road2.Hp >= road2.Def.MaxHp * 0.25f - 0.01f, "aliens don't attack roads");
+    Check(plan == null || (plan.Alive && plan.Hp >= plan.Def.MaxHp * 0.25f - 0.01f), "aliens don't attack plans");
+    if (plan != null) o.CancelOrders(plan.X, plan.Y, plan.X, plan.Y);
+    Check(plan == null || !plan.Alive, "cancel order removes a plan");
+
+    // Ground piles: fill every warehouse, then refund something big.
+    foreach (var w in o.Buildings) if (w != null && w.Def.IsWarehouse) w.Store.Add(Res.Stone, w.Capacity);
+    var site = o.Place(BType.Warehouse, gx - 12, gy + 8) ?? o.Place(BType.Warehouse, gx + 10, gy - 12);
+    if (site != null) { site.Materials.Add(Res.Stone, 40); site.Materials.Add(Res.Iron, 10); o.Deconstruct(site); }
+    o.Tick();
+    var pile = o.Buildings.FirstOrDefault(b => b != null && b.Alive && b.Def.IsPile);
+    Check(pile != null && o.Events.Any(e => e.Text.StartsWith("Warehouses are full")), "full storage leaves a ground pile and warns");
+    double before = pile?.Store.Total() ?? 0;
+    for (int t = 0; t < 30 * Simulation.TickRate; t++) o.Tick();
+    Check(pile != null && (!pile.Alive || pile.Store.Total() < before), "ground piles decay");
+}
+
 // ---- Stress test: 200 colonists, 600 aliens.
 var stress = new Simulation(new MapSettings { Seed = "stress", StartingCrew = 200, Difficulty = Difficulty.Deathworld });
 for (int i = 0; i < 40; i++)

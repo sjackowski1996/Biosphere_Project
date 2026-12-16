@@ -152,7 +152,7 @@ public sealed partial class Simulation
 
             // 2. Follow the flow field toward the shield generator, chewing through what's in the way.
             int here = BuildingAt[tile] - 1;
-            if (here >= 0 && Buildings[here] is { Alive: true } standingOn)
+            if (here >= 0 && Buildings[here] is { Alive: true, IsFloor: false } standingOn)
             {
                 AttackBuilding(a, standingOn);
                 continue;
@@ -161,7 +161,7 @@ public sealed partial class Simulation
             int next = Flow.Next(tile, ShieldOpen, false);
             if (next < 0) continue;
             int bid = BuildingAt[next] - 1;
-            if (bid >= 0 && Buildings[bid] is { Alive: true } blocker)
+            if (bid >= 0 && Buildings[bid] is { Alive: true, IsFloor: false } blocker)
             {
                 AttackBuilding(a, blocker);
                 continue;
@@ -189,7 +189,7 @@ public sealed partial class Simulation
         int t = TileOf(nx, ny);
         if (t < 0 || !Flow.Passable(t, ShieldOpen, false)) return false;
         int bid = BuildingAt[t] - 1;
-        if (bid >= 0 && t != TileOf(a.X, a.Y)) return false; // don't walk into buildings, attack them instead
+        if (bid >= 0 && t != TileOf(a.X, a.Y) && Buildings[bid] is { IsFloor: false }) return false; // don't walk into buildings, attack them instead
         a.X = nx;
         a.Y = ny;
         return true;

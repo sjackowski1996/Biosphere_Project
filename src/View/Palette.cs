@@ -18,6 +18,7 @@ public static class Palette
     public static readonly Color Water = new(0.11f, 0.24f, 0.36f);
     public static readonly Color Fertile = new(0.29f, 0.22f, 0.13f);
     public static readonly Color Plan = new(0.55f, 0.75f, 1.00f);
+    public static readonly Color Harvest = new(1.00f, 0.82f, 0.35f);
 
     public static readonly Color Stone = new(0.66f, 0.64f, 0.58f);
     public static readonly Color Iron = new(0.50f, 0.62f, 0.80f);
