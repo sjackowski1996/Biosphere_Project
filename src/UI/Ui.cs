@@ -127,4 +127,41 @@ public static class Ui
 
     public static ColorRect Swatch(Color c, int size = 10) =>
         new() { Color = c, CustomMinimumSize = new Vector2(size, size), SizeFlagsVertical = Control.SizeFlags.ShrinkCenter };
+
+    /// <summary>A modal yes/cancel box over everything in <paramref name="parent"/>. Frees itself when answered.</summary>
+    public static Control Confirm(Node parent, string text, string yesText, System.Action onYes, bool danger = false)
+    {
+        var dim = new ColorRect { Color = new Color(0, 0, 0, 0.55f), MouseFilter = Control.MouseFilterEnum.Stop };
+        parent.AddChild(dim);
+        dim.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        var center = new CenterContainer();
+        dim.AddChild(center);
+        center.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        var v = new VBoxContainer { CustomMinimumSize = new Vector2(380, 0) };
+        v.AddThemeConstantOverride("separation", 12);
+        var label = Label(text);
+        label.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        v.AddChild(label);
+        var row = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.End };
+        row.AddThemeConstantOverride("separation", 8);
+        row.AddChild(Button("Cancel", () => dim.QueueFree()));
+        var yes = Button(yesText, () => { dim.QueueFree(); onYes?.Invoke(); });
+        if (danger) yes.AddThemeColorOverride("font_color", Palette.Bad);
+        row.AddChild(yes);
+        v.AddChild(row);
+        center.AddChild(Panel(v));
+        return dim;
+    }
+
+    /// <summary>"2 min ago", "yesterday 14:05", or a date, for save lists.</summary>
+    public static string Ago(System.DateTime utc)
+    {
+        var local = utc.ToLocalTime();
+        var span = System.DateTime.Now - local;
+        if (span.TotalSeconds < 60) return "just now";
+        if (span.TotalMinutes < 60) return $"{(int)span.TotalMinutes} min ago";
+        if (local.Date == System.DateTime.Today) return $"today {local:HH:mm}";
+        if (local.Date == System.DateTime.Today.AddDays(-1)) return $"yesterday {local:HH:mm}";
+        return local.ToString("yyyy-MM-dd HH:mm");
+    }
 }

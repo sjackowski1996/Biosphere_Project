@@ -26,6 +26,20 @@ public partial class GameCamera : Camera2D
         if (Input.IsKeyPressed(Key.S) || Input.IsKeyPressed(Key.Down)) dir.Y += 1;
         if (Input.IsKeyPressed(Key.A) || Input.IsKeyPressed(Key.Left)) dir.X -= 1;
         if (Input.IsKeyPressed(Key.D) || Input.IsKeyPressed(Key.Right)) dir.X += 1;
+        if (GameSettings.Current.EdgePan && dir == Vector2.Zero && GetWindow().HasFocus())
+        {
+            // Edge scrolling: the mouse against a screen edge pans that way.
+            var vp = GetViewport().GetVisibleRect().Size;
+            var m = GetViewport().GetMousePosition();
+            const float edge = 4f;
+            if (m.X >= 0 && m.Y >= 0 && m.X <= vp.X && m.Y <= vp.Y)
+            {
+                if (m.X <= edge) dir.X -= 1;
+                else if (m.X >= vp.X - edge) dir.X += 1;
+                if (m.Y <= edge) dir.Y -= 1;
+                else if (m.Y >= vp.Y - edge) dir.Y += 1;
+            }
+        }
         if (dir != Vector2.Zero && GetViewport().GuiGetFocusOwner() is not LineEdit)
         {
             float speed = PanSpeed * (Input.IsKeyPressed(Key.Shift) ? 2.5f : 1f);

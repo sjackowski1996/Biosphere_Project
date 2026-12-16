@@ -75,11 +75,17 @@ public sealed partial class Simulation
     private int _nextColonistId, _nextAlienId;
     private readonly List<int> _flowTargets = new();
 
-    public Simulation(MapSettings settings)
+    public Simulation(MapSettings settings) : this(settings, null) { }
+
+    /// <summary>
+    /// With a map, builds an empty shell around it for a save to fill in (see Simulation.Save.cs).
+    /// Without one, generates the map and sets up a fresh landing.
+    /// </summary>
+    private Simulation(MapSettings settings, WorldMap loadedMap)
     {
         Settings = settings.Clone();
         Rules = DifficultyRules.For(Settings.Difficulty);
-        Map = MapGenerator.Generate(Settings);
+        Map = loadedMap ?? MapGenerator.Generate(Settings);
         _rng = new Rng(Rng.Mix(Map.Seed, 999));
         BuildingAt = new int[Map.Count];
         PipeAt = new int[Map.Count];
@@ -91,6 +97,7 @@ public sealed partial class Simulation
         _lastPhase = Day.Phase;
         Flow = new FlowField(Map);
         Paths = new Pathfinder(Map.W, Map.H, ColonistPassable);
+        if (loadedMap != null) return;
 
         SetupStart();
         RebuildPower();

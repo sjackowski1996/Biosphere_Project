@@ -13,6 +13,7 @@ namespace Biosphere.UI;
 public partial class NewGameScreen : Control
 {
     public event Action<MapSettings> StartRequested;
+    public event Action BackRequested;
 
     private MapSettings _settings;
     private LineEdit _seed;
@@ -206,13 +207,22 @@ public partial class NewGameScreen : Control
 
         var bottom = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.End };
         bottom.AddThemeConstantOverride("separation", 10);
-        bottom.AddChild(Ui.Button("Quit", () => GetTree().Quit()));
+        bottom.AddChild(Ui.Button("Back", () => BackRequested?.Invoke(), "Back to the title screen (Esc)"));
         var start = Ui.Button("   Land in this Biosphere   ", () => StartRequested?.Invoke(_settings.Clone()));
         start.AddThemeFontSizeOverride("font_size", Ui.TitleFont);
         start.AddThemeColorOverride("font_color", Palette.Accent);
         bottom.AddChild(start);
         col.AddChild(bottom);
         return col;
+    }
+
+    public override void _UnhandledInput(InputEvent e)
+    {
+        if (e is InputEventKey { Pressed: true, Echo: false, Keycode: Key.Escape })
+        {
+            BackRequested?.Invoke();
+            GetViewport().SetInputAsHandled();
+        }
     }
 
     private void ImportExchange()

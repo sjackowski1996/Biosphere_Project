@@ -1252,17 +1252,75 @@ public partial class Hud : CanvasLayer
 
     public void ToggleHelp() => _help.Visible = !_help.Visible;
 
+    private SaveLoadPanel _saveLoad;
+    private SettingsPanel _settingsPanel;
+    private Control _pauseCenter;
+
     private void BuildPauseMenu()
     {
         var v = new VBoxContainer { CustomMinimumSize = new Vector2(280, 0) };
         v.AddThemeConstantOverride("separation", 8);
         v.AddChild(Ui.Label("Paused", Ui.TitleFont, Palette.Accent));
         v.AddChild(Ui.Button("Resume", TogglePauseMenu));
+        v.AddChild(Ui.Button("Save game", () => OpenSub(_saveLoad, () => _saveLoad.Open(SaveLoadPanel.PanelMode.Save)), "Save to a named slot (F5 quick saves)"));
+        v.AddChild(Ui.Button("Load game", () => OpenSub(_saveLoad, () => _saveLoad.Open(SaveLoadPanel.PanelMode.Load)), "Load or delete saves (F9 quick loads)"));
+        v.AddChild(Ui.Button("Settings", () => OpenSub(_settingsPanel, _settingsPanel.Open)));
         v.AddChild(Ui.Button("Help (F1)", () => { TogglePauseMenu(); ToggleHelp(); }));
-        v.AddChild(Ui.Button("Restart this Biosphere", _game.RequestRestart));
-        v.AddChild(Ui.Button("New Biosphere (map settings)", _game.RequestExitToMenu));
-        v.AddChild(Ui.Button("Quit to desktop", () => GetTree().Quit()));
+        v.AddChild(new HSeparator());
+        v.AddChild(Ui.Button("Restart this Biosphere", () => ConfirmLeave("Restart this Biosphere from landfall?", "Restart", _game.RequestRestart)));
+        v.AddChild(Ui.Button("Quit to title", () => ConfirmLeave("Quit to the title screen?", "Quit to title", _game.RequestExitToMenu)));
+        v.AddChild(Ui.Button("Quit to desktop", () => ConfirmLeave("Quit the game?", "Quit", () => GetTree().Quit())));
         _pauseMenu = CenterPanel(v);
+
+        // Save/load and settings open in place of the pause menu.
+        _pauseCenter = new CenterContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        _root.AddChild(_pauseCenter);
+        _pauseCenter.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        _saveLoad = new SaveLoadPanel();
+        _saveLoad.Init(_root, () => Sim, name => _game.SaveTo(name));
+        _saveLoad.Loaded += (sim, info) => _game.RequestLoad(sim, info);
+        _saveLoad.Closed += BackToPauseMenu;
+        _pauseCenter.AddChild(_saveLoad);
+        _settingsPanel = new SettingsPanel();
+        _settingsPanel.Closed += BackToPauseMenu;
+        _pauseCenter.AddChild(_settingsPanel);
+    }
+
+    /// <summary>Asks first when leaving would lose progress since the last save.</summary>
+    private void ConfirmLeave(string question, string yes, Action go)
+    {
+        if (!_game.HasUnsavedProgress) { go(); return; }
+        Ui.Confirm(_root, question + " Progress since your last save will be lost.", yes, go, danger: true);
+    }
+
+    private void OpenSub(Control panel, Action open)
+    {
+        if (!_pauseMenu.Visible) TogglePauseMenu();
+        _pauseMenu.Visible = false;
+        open();
+    }
+
+    private void BackToPauseMenu()
+    {
+        if (Sim.IsGameOver && _gameOver != null) { _gameOver.Visible = true; return; }
+        _pauseMenu.Visible = true;
+    }
+
+    /// <summary>Esc with a menu open: closes the topmost one. Returns false if nothing was open.</summary>
+    public bool CloseTopPanel()
+    {
+        if (_saveLoad.Visible) { _saveLoad.Close(); return true; }
+        if (_settingsPanel.Visible) { _settingsPanel.Close(); return true; }
+        if (_help.Visible) { ToggleHelp(); return true; }
+        if (_pauseMenu.Visible) { TogglePauseMenu(); return true; }
+        return false;
+    }
+
+    /// <summary>Esc with nothing else to cancel: opens the pause menu.</summary>
+    public void OnEscape()
+    {
+        if (CloseTopPanel() || Sim.IsGameOver) return;
+        TogglePauseMenu();
     }
 
     private int _speedBeforeMenu = 1;
@@ -1272,6 +1330,42 @@ public partial class Hud : CanvasLayer
         _pauseMenu.Visible = !_pauseMenu.Visible;
         if (_pauseMenu.Visible) { _speedBeforeMenu = Math.Max(1, _game.Speed); _game.SetSpeed(0); }
         else _game.SetSpeed(_speedBeforeMenu);
+    }
+
+    /// <summary>Dev flag: open the save or load list for screenshots.</summary>
+    public void DevOpenSaveLoad(bool save) => OpenSub(_saveLoad, () => _saveLoad.Open(save ? SaveLoadPanel.PanelMode.Save : SaveLoadPanel.PanelMode.Load));
+
+    public void DevOpenSettings() => OpenSub(_settingsPanel, _settingsPanel.Open);
+
+    // ------------------------------------------------------------------ toast
+
+    private PanelContainer _toast;
+    private Label _toastText;
+    private double _toastUntil;
+
+    /// <summary>A short message at the bottom of the screen for a few seconds (saves, loads).</summary>
+    public void Toast(string text, bool bad = false)
+    {
+        if (_toast == null)
+        {
+            _toastText = Ui.Label("");
+            _toast = Ui.Panel(_toastText);
+            _toast.MouseFilter = Control.MouseFilterEnum.Ignore;
+            _root.AddChild(_toast);
+            _toast.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.CenterBottom);
+            _toast.GrowHorizontal = Control.GrowDirection.Both;
+            _toast.GrowVertical = Control.GrowDirection.Begin;
+            _toast.OffsetBottom = -150;
+        }
+        _toastText.Text = text;
+        Ui.SetColor(_toastText, bad ? Palette.Bad : Palette.Good);
+        _toast.Visible = true;
+        _toastUntil = Godot.Time.GetTicksMsec() / 1000.0 + 3.5;
+    }
+
+    public override void _Process(double delta)
+    {
+        if (_toast != null && _toast.Visible && Godot.Time.GetTicksMsec() / 1000.0 > _toastUntil) _toast.Visible = false;
     }
 
     private void BuildGameOver()
@@ -1284,7 +1378,8 @@ public partial class Hud : CanvasLayer
         _gameOverText.CustomMinimumSize = new Vector2(420, 0);
         v.AddChild(_gameOverText);
         v.AddChild(Ui.Button("Try this Biosphere again", _game.RequestRestart));
-        v.AddChild(Ui.Button("New Biosphere", _game.RequestExitToMenu));
+        v.AddChild(Ui.Button("Load a save", () => { _gameOver.Visible = false; _saveLoad.Open(SaveLoadPanel.PanelMode.Load); }));
+        v.AddChild(Ui.Button("Quit to title", _game.RequestExitToMenu));
         _gameOver = CenterPanel(v);
     }
 
@@ -1308,7 +1403,7 @@ public partial class Hud : CanvasLayer
         if (_earth.Visible) RefreshEarth();
         RefreshEarthStat();
 
-        if (Sim.IsGameOver && !_gameOver.Visible)
+        if (Sim.IsGameOver && !_gameOver.Visible && !_saveLoad.Visible && !_settingsPanel.Visible)
         {
             _gameOver.Visible = true;
             _gameOverText.Text = $"{Sim.GameOverReason}\n\nSurvived to day {Sim.Day.Day} · {Sim.AliensKilled} aliens killed · {Sim.Population} colonists left.";
