@@ -30,6 +30,7 @@ public partial class GameScreen : Node2D
     public Simulation Sim { get; private set; }
     public event Action ExitToMenu;
     public event Action<MapSettings> Restart;
+    public event Action<Simulation, SaveInfo> LoadRequested;
 
     // Speed: 0 = paused, otherwise ticks-per-second multiplier.
     public int Speed { get; private set; } = 1;
@@ -81,9 +82,76 @@ public partial class GameScreen : Node2D
     private (int x, int y) _dragStartTile;
     private readonly List<(int x, int y)> _ghost = new();
 
+    private SaveInfo _loadedFrom;
+    private int _autosaveDay;
+    /// <summary>Game time of the last save or load, for the "unsaved progress" warning.</summary>
+    public float LastSavedTime { get; private set; } = -1;
+    public const string QuicksaveName = "Quicksave";
+
     public void Init(MapSettings settings)
     {
         Sim = new Simulation(settings);
+        _autosaveDay = Sim.Day.Day;
+    }
+
+    /// <summary>Starts from a loaded save. The game opens paused so the player can get their bearings.</summary>
+    public void Init(Simulation sim, SaveInfo info)
+    {
+        Sim = sim;
+        _loadedFrom = info;
+        _autosaveDay = Sim.Day.Day;
+        LastSavedTime = Sim.Time;
+        Speed = 0;
+    }
+
+    public bool HasUnsavedProgress => Sim.Time - LastSavedTime > 5f && !Sim.IsGameOver;
+
+    /// <summary>Camera position and zoom, stored in saves.</summary>
+    public (float x, float y, float zoom) ViewState => (_camera.Position.X, _camera.Position.Y, _camera.Zoom.X);
+
+    public SaveInfo SaveTo(string name, bool autosave = false)
+    {
+        var (x, y, z) = ViewState;
+        var info = autosave ? GameSettings.Saves.Autosave(Sim, x, y, z) : GameSettings.Saves.Save(Sim, name, x, y, z);
+        LastSavedTime = Sim.Time;
+        return info;
+    }
+
+    public void QuickSave()
+    {
+        try
+        {
+            SaveTo(QuicksaveName);
+            _hud.Toast("Quick saved (F9 to load it)");
+        }
+        catch (Exception e) { _hud.Toast("Quick save failed: " + e.Message, true); }
+    }
+
+    public void QuickLoad()
+    {
+        var saves = GameSettings.Saves;
+        if (!saves.Exists(QuicksaveName)) { _hud.Toast("No quick save yet (F5 makes one)", true); return; }
+        try
+        {
+            var (sim, info) = saves.Load(saves.PathFor(QuicksaveName));
+            LoadRequested?.Invoke(sim, info);
+        }
+        catch (Exception e) { _hud.Toast("Quick load failed: " + SaveGames.Friendly(e), true); }
+    }
+
+    public void RequestLoad(Simulation sim, SaveInfo info) => LoadRequested?.Invoke(sim, info);
+
+    private void CheckAutosave()
+    {
+        if (Sim.Day.Day == _autosaveDay) return;
+        _autosaveDay = Sim.Day.Day;
+        if (!GameSettings.Current.Autosave || Sim.IsGameOver) return;
+        try
+        {
+            var info = SaveTo(null, autosave: true);
+            _hud.Toast($"Autosaved ({info.Name})");
+        }
+        catch (Exception e) { _hud.Toast("Autosave failed: " + e.Message, true); }
     }
 
     public override void _Ready()
@@ -129,10 +197,17 @@ public partial class GameScreen : Node2D
         AddChild(_camera);
         _camera.MakeCurrent();
         _camera.CenterOn(new Vector2(Sim.Map.CenterX * T, Sim.Map.CenterY * T));
+        if (_loadedFrom != null && _loadedFrom.CameraX >= 0)
+        {
+            float z = Mathf.Clamp(_loadedFrom.Zoom, _camera.MinZoom, _camera.MaxZoom);
+            _camera.Zoom = new Vector2(z, z);
+            _camera.CenterOn(new Vector2(_loadedFrom.CameraX, _loadedFrom.CameraY));
+        }
 
         _hud = new Hud();
         _hud.Init(this);
         AddChild(_hud);
+        if (_loadedFrom != null) _hud.Toast($"Loaded \"{_loadedFrom.Name}\". Paused: press Space to carry on.");
     }
 
     public override void _Process(double delta)
@@ -151,6 +226,8 @@ public partial class GameScreen : Node2D
             }
             if (steps == maxSteps) _accumulator = 0;
         }
+
+        CheckAutosave();
 
         // Drop to 1x when a raid starts so the player can react (design doc option).
         bool raid = Sim.Aliens.Count > 0;
@@ -207,6 +284,13 @@ public partial class GameScreen : Node2D
     public (int x, int y)? InspectTile { get; private set; }
     public void DevInspect(int x, int y) => InspectTile = (x, y);
     public void DevRules() => _hud.ToggleRules();
+    public void DevPauseMenu(string which)
+    {
+        if (which == "save") _hud.DevOpenSaveLoad(true);
+        else if (which == "load") _hud.DevOpenSaveLoad(false);
+        else if (which == "settings") _hud.DevOpenSettings();
+        else _hud.TogglePauseMenu();
+    }
     public void DevResearch() => _hud.ToggleResearch();
     public void DevEarth() => _hud.ToggleEarth();
     private bool _rightHeld;
@@ -396,6 +480,8 @@ public partial class GameScreen : Node2D
 
     private bool HandleKey(InputEventKey key)
     {
+        if (key.Keycode == Key.F5) { QuickSave(); return true; }
+        if (key.Keycode == Key.F9) { QuickLoad(); return true; }
         // With the priority brush active, number keys pick the brush value (0 = 10), like Oxygen Not Included.
         if (CurrentTool == Tool.Priority && key.Keycode >= Key.Key0 && key.Keycode <= Key.Key9)
         {
@@ -451,11 +537,12 @@ public partial class GameScreen : Node2D
                 DeconstructSelected();
                 return true;
             case Key.Escape:
+                if (_hud.CloseTopPanel()) return true;
                 if (CurrentTool == Tool.FarmPaint) { FarmTiles.Clear(); CurrentTool = Tool.Select; }
                 else if (BuildType != null) CancelBuild();
                 else if (CurrentTool != Tool.Select) CurrentTool = Tool.Select;
                 else if (SelectedBuilding != null || SelectedColonists.Count > 0) ClearSelection();
-                else _hud.TogglePauseMenu();
+                else _hud.OnEscape();
                 return true;
             case Key.Home:
             case Key.H:

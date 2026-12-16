@@ -30,6 +30,10 @@ namespace Biosphere;
 ///   --food                 add a powered kitchen and a stable near the lander (before --run)
 ///   --research             add the A.R.C. and a Research Facility, pick a tech (before --run); --research-panel opens the panel
 ///   --earth                add a launch pad and two special offers (before --run); --earth-panel opens the panel
+///   --save=NAME            after setup and --run, write a save with this name
+///   --load=NAME            open the title screen's newest save of this name instead of --autostart
+///   --title=load|settings|delete  open a title screen panel (delete: the first save's delete confirm)
+///   --pause=save|load|settings  open the pause menu's save list, load list or settings
 /// </summary>
 public static class DevFlags
 {
@@ -45,7 +49,17 @@ public static class DevFlags
         }
         if (args.Count == 0) return;
 
-        if (args.ContainsKey("autostart") && !args.ContainsKey("menu-shot"))
+        if (args.TryGetValue("title", out var titlePanel) && main.CurrentScreen is UI.TitleScreen title)
+            title.CallDeferred(UI.TitleScreen.MethodName.DevOpen, titlePanel);
+
+        if (args.TryGetValue("load", out var loadName))
+        {
+            var saves = GameSettings.Saves;
+            var (sim, info) = saves.Load(saves.PathFor(loadName));
+            var loadedGame = main.LoadGameNow(sim, info);
+            DevPause(loadedGame, args);
+        }
+        else if (args.ContainsKey("autostart") && !args.ContainsKey("menu-shot"))
         {
             var settings = MapSettings.FromPreset(Difficulty.Standard, args.TryGetValue("seed", out var seed) ? seed : "suits");
             var game = main.StartGameNow(settings);
@@ -101,6 +115,12 @@ public static class DevFlags
                 float zf = float.Parse(z, System.Globalization.CultureInfo.InvariantCulture);
                 cam.Zoom = new Vector2(zf, zf);
             }
+            if (args.TryGetValue("save", out var saveName))
+            {
+                var info = game.SaveTo(saveName);
+                GD.Print($"Saved {info.Path}");
+            }
+            DevPause(game, args);
         }
 
         if (args.TryGetValue("screenshot", out var path))
@@ -117,6 +137,12 @@ public static class DevFlags
                 main.GetTree().Quit();
             };
         }
+    }
+
+    private static void DevPause(View.GameScreen game, Dictionary<string, string> args)
+    {
+        if (!args.TryGetValue("pause", out var which)) return;
+        game.CallDeferred(View.GameScreen.MethodName.DevPauseMenu, which);
     }
 
     /// <summary>Places a few buildings around the start so screenshots show something.</summary>

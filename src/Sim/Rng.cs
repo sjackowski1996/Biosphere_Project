@@ -17,6 +17,13 @@ public sealed class Rng
         if (_state == 0) _state = 1;
     }
 
+    /// <summary>The generator's position in its sequence, for save games.</summary>
+    public ulong State
+    {
+        get => _state;
+        set => _state = value;
+    }
+
     public ulong NextU64()
     {
         ulong z = _state += 0x9E3779B97F4A7C15UL;

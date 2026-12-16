@@ -3,6 +3,8 @@
 A colony sim on a hostile alien world. You run one sealed Biosphere: build by day, defend the shield generator by night.
 This is the first playable prototype: one Biosphere, generated from a seed, with placeholder art.
 
+![Title screen](docs/title.png)
+
 ![New Biosphere screen](docs/new-biosphere.png)
 
 ## Open and run it
@@ -22,6 +24,9 @@ You can also build from a terminal with `dotnet build`.
 
 ## What's in the prototype
 
+- **Title screen:** Continue (the newest save), New Game (the New Biosphere screen; Back or Esc returns), Load Game, Settings and Quit.
+- **Saving and loading:** Esc opens the pause menu with **Save game** (type a name, or overwrite an existing save) and **Load game**. Both lists can delete saves, after a confirm. **F5** quick saves to a "Quicksave" slot and **F9** loads it. The game **autosaves at every dawn** into three rotating slots (turn it off in Settings). A save holds the whole game: map, buildings, colonists and what they carry, items on the ground, orders, zones, plans, painted priorities, colony rules, research, Earth reputation, quota and offers, the time of day and any raid in progress, plus where the camera was. A loaded game opens paused and plays out exactly as the saved one would have. Quitting or loading asks first if you have unsaved progress. Saves live in `%APPDATA%\Godot\app_userdata\The Biosphere Project\saves` on Windows.
+- **Settings:** fullscreen, VSync, interface scale, autosave, edge scrolling, master volume (ready for when there's sound). They save to `settings.cfg` next to the saves folder.
 - **New Biosphere screen:** seed (any text or number), difficulty preset, and Factorio-style sliders for map size, dome size, terrain roughness, water, fertile soil, frequency, patch size and richness of each resource (stone, iron, copper, xeno-crystal, bio-resin), starting area richness, hive density and distance, starting crew and day length. A live preview redraws as you move sliders. The **map string** packs the seed and every slider into one line you can share.
 - **The Biosphere:** a circular dome with the shield generator in the middle, 2 to 5 weak spots in the shield (by difficulty), alien hives outside, richer deposits outside the dome. About 4 small patches each of **wild grain** (yellow), **wild fruit** (pink) and **wild vegetables** (green) grow inside the shield at landfall: pick them with Harvest by hand (M). They count as normal grain, fruit and vegetables and never grow back. Unbuildable rock is about half what it was.
 - **Building:** habitat, grocery store, warehouse, road, farm, mine, resin harvester, smelter (recipes, upgrades to level 3, xeno-crystal at level 3), well, water pump, pipe, water tank, drink station, biomass burner, solar panel, battery, power pole (7x7 coverage, 9-tile wires), stone wall, gun turret, kitchen, stable. Walls, poles, roads and pipes drag out in lines.
@@ -99,8 +104,13 @@ You can also build from a terminal with `dotnet build`.
 | Space, 1, 2, 3 | Pause, 1x, 2x, 3x |
 | Del or X | Deconstruct the selected building |
 | H | Jump back to the shield generator |
-| Esc | Cancel, deselect, or open the pause menu |
+| Esc | Cancel, deselect, close a panel, or open the pause menu |
+| F5 / F9 | Quick save / quick load |
 | F1 | How to play |
+
+![Save game list in the pause menu](docs/save-game.png)
+
+![Load game list on the title screen](docs/load-game.png)
 
 ![Night raid coming through a weak spot](docs/raid.png)
 
@@ -117,13 +127,18 @@ src/Sim/      Pure C# simulation. No Godot types, so it can be tested on its own
   PowerGrid.cs       Poles, wires, networks, batteries.
   FlowField.cs       One Dijkstra pass toward the shield generator steers every alien.
   Pathfinder.cs      A* for colonists.
+  Simulation.Save.cs Writes and reads the whole simulation (versioned binary). Add new state at the end.
+  SaveGames.cs       Save slots on disk: header for the list, gzipped body, autosave rotation.
 src/View/     Godot rendering. Reads the simulation, never changes it.
   WorldLayers.cs     Terrain (one texture + shader), buildings, night, dome, units (MultiMesh).
   OverlayLayers.cs   Power overlay, gather marks and priority overlay, tracers, selection, build cursor.
   GameScreen.cs      Runs the tick loop and handles input.
 src/UI/       Menus and HUD, built in code from one shared theme (Ui.cs).
+  TitleScreen.cs, SaveLoadPanel.cs, SettingsPanel.cs   Title, save/load lists, options.
+src/GameSettings.cs  Player options (user://settings.cfg) and the saves folder.
 tools/SimCheck/  Headless test: map determinism, a base built entirely by hauling (water, repair, gather),
-                 and a 200 colonist / 600 alien stress test.
+                 a 200 colonist / 600 alien stress test,
+                 and save/load round trips (a loaded game must stay identical to the original tick for tick).
 ```
 
 Performance choices, since the game is headed for 200 colonists and big swarms:
@@ -155,8 +170,9 @@ These weren't decided yet, so they're best guesses:
 
 Pass these after `--` on the Godot command line (or in Project Settings > Run > Main Run Args) to skip straight into a game for testing:
 `--autostart --seed=TEXT --demo --run=120 --tool=priority --focus=Farm --speed=3 --skip-to=0.69 --day=4 --zoom=0.5 --select=Smelter --overlay --screenshot=out.png --shot-delay=5`.
+Saves: `--save=NAME` (after setup), `--load=NAME`, `--title=load|settings|delete`, `--pause=menu|save|load|settings`.
 See `src/DevFlags.cs`.
 
 ## Not in this prototype yet
 
-Earth quotas and reputation, research and The A.R.C., mechs, conveyors, buildings that take piped water, Line-Man depot and the train, saves, sound, and real art.
+Mechs, conveyors, buildings that take piped water, research tiers 2 to 5, Line-Man depot and the train, ironman mode, sound, and real art.

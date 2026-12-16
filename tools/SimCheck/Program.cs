@@ -483,5 +483,79 @@ for (int t = 0; t < 600; t++) { stress.Tick(); stress.PendingShots.Clear(); }
 Console.WriteLine($"Stress (200 colonists, 600 aliens, night): {sw.Elapsed.TotalMilliseconds / 600:0.000} ms/tick, {stress.Aliens.Count} aliens left, {stress.Population} colonists left");
 Check(sw.Elapsed.TotalMilliseconds / 600 < 5, "stress tick under 5 ms");
 
+// ---- Save games: a loaded game carries on exactly like the original.
+{
+    byte[] Bytes(Simulation s)
+    {
+        using var ms = new System.IO.MemoryStream();
+        using (var w = new System.IO.BinaryWriter(ms, System.Text.Encoding.UTF8, true)) s.WriteState(w);
+        return ms.ToArray();
+    }
+    Simulation FromBytes(byte[] b)
+    {
+        using var ms = new System.IO.MemoryStream(b);
+        using var r = new System.IO.BinaryReader(ms);
+        return Simulation.ReadState(r);
+    }
+    void RoundTrip(Simulation a, string label, int ticks)
+    {
+        var saved = Bytes(a);
+        var b = FromBytes(saved);
+        Check(saved.AsSpan().SequenceEqual(Bytes(b)), $"save/load {label}: loaded game saves back byte for byte ({saved.Length / 1024} KB raw)");
+        for (int t = 0; t < ticks; t++) { a.Tick(); a.PendingShots.Clear(); b.Tick(); b.PendingShots.Clear(); }
+        var ea = Bytes(a); var eb = Bytes(b);
+        int diff = -1;
+        for (int i = 0; i < Math.Min(ea.Length, eb.Length); i++) if (ea[i] != eb[i]) { diff = i; break; }
+        Check(ea.Length == eb.Length && diff < 0, $"save/load {label}: {ticks / Simulation.TickRate} s later both games are identical" + (diff >= 0 ? $" (first difference at byte {diff})" : ""));
+        Check(a.Population == b.Population && a.Buildings.Count == b.Buildings.Count && a.Day.Day == b.Day.Day, $"save/load {label}: same colonists, buildings and day");
+    }
+
+    RoundTrip(sim, "scripted base", 60 * Simulation.TickRate);
+    RoundTrip(stress, "night raid (200 colonists)", 20 * Simulation.TickRate);
+
+    // Research and Earth state survive a save.
+    var rs = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    rs.GrantTech(Techs.Husbandry);
+    rs.SetResearch(Techs.Smelting2);
+    rs.DebugSetReputation(33);
+    rs.Offers.Add(rs.MakeOffer(1));
+    rs.SetForbidden(Res.Meat, true);
+    rs.PaintPriority((int)rs.Map.CenterX - 3, (int)rs.Map.CenterY + 6, (int)rs.Map.CenterX + 3, (int)rs.Map.CenterY + 8, 9);
+    for (int t = 0; t < 30 * Simulation.TickRate; t++) rs.Tick();
+    var rl = FromBytes(Bytes(rs));
+    Check(rl.IsResearched(Techs.Husbandry) && rl.CurrentResearch == Techs.Smelting2, "save/load keeps research done and in progress");
+    Check(Math.Abs(rl.Reputation - rs.Reputation) < 1e-4 && rl.CurrentQuota?.Number == rs.CurrentQuota?.Number && rl.Offers.Count == rs.Offers.Count, "save/load keeps Earth reputation, quota and offers");
+    Check(rl.IsForbidden(Res.Meat) && rl.Priority.AsSpan().SequenceEqual(rs.Priority), "save/load keeps colony rules and painted priorities");
+    Check(rl.Map.Amount.AsSpan().SequenceEqual(rs.Map.Amount) && rl.Settings.ToExchangeString() == rs.Settings.ToExchangeString(), "save/load keeps the map and its settings");
+    RoundTrip(rs, "research + Earth", 30 * Simulation.TickRate);
+
+    // Save slots on disk: list, newest first, continue, delete, damaged files, autosave rotation.
+    string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "biosave-check-" + Environment.ProcessId);
+    if (System.IO.Directory.Exists(dir)) System.IO.Directory.Delete(dir, true);
+    var slots = new SaveGames(dir);
+    Check(slots.List().Count == 0 && slots.Latest() == null, "no saves yet: nothing to continue");
+    var first = slots.Save(rs, "Before the raid");
+    System.Threading.Thread.Sleep(20);
+    var second = slots.Save(sim, "Big base: day 3?", 100, 120, 1.5f);
+    var listed = slots.List();
+    Check(listed.Count == 2 && listed[0].Name == "Big base: day 3?" && slots.Latest().Path == second.Path, "save list is newest first and Continue picks the newest");
+    Check(System.IO.Path.GetFileName(second.Path) == "Big base_ day 3_.biosave", "save names become safe file names");
+    var (loaded, info) = slots.Load(second.Path);
+    Check(info.Day == sim.Day.Day && info.Population == sim.Population && Math.Abs(info.CameraX - 100) < 1e-3 && Math.Abs(info.Zoom - 1.5f) < 1e-3, "save header has day, colonists and camera");
+    Check(Bytes(loaded).AsSpan().SequenceEqual(Bytes(sim)), "a save loaded from disk matches the game");
+    Console.WriteLine($"  save file size: {new System.IO.FileInfo(second.Path).Length / 1024} KB (gzipped)");
+    System.IO.File.WriteAllBytes(System.IO.Path.Combine(dir, "Broken" + SaveGames.Extension), new byte[] { 1, 2, 3 });
+    var withBroken = slots.List();
+    Check(withBroken.Count == 3 && withBroken.Exists(s => s.Error != null) && slots.Latest()?.Path == second.Path, "a damaged save is listed with an error and skipped by Continue");
+    bool threw = false;
+    try { slots.Load(System.IO.Path.Combine(dir, "Broken" + SaveGames.Extension)); } catch (Exception) { threw = true; }
+    Check(threw, "loading a damaged save fails cleanly");
+    slots.Delete(first.Path);
+    Check(!System.IO.File.Exists(first.Path) && slots.List().Count == 2, "deleting a save removes it");
+    for (int i = 0; i < 5; i++) { slots.Autosave(rs); System.Threading.Thread.Sleep(20); }
+    Check(slots.List().FindAll(s => s.Autosave).Count == SaveGames.AutosaveSlots, "autosaves rotate through 3 slots");
+    System.IO.Directory.Delete(dir, true);
+}
+
 Console.WriteLine(failures == 0 ? "ALL CHECKS PASSED" : $"{failures} CHECK(S) FAILED");
 return failures == 0 ? 0 : 1;
