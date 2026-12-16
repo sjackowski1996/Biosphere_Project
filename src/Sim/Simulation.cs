@@ -195,6 +195,7 @@ public sealed partial class Simulation
         UpdateBuildings();
         UpdateColonists();
         UpdateTurrets();
+        UpdateRaidWaves();
         UpdateAliens();
         Cleanup();
         if (_pendingPiles.Count > 0) FlushPiles();

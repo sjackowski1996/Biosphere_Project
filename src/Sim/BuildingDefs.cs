@@ -28,6 +28,8 @@ public enum BType
     GroceryStore,
     HarvestZone,
     Pile,
+    Kitchen,
+    Stable,
 }
 
 /// <summary>Which occupancy grid a building uses. Pipes sit on their own layer, under other buildings and roads.</summary>
@@ -50,6 +52,14 @@ public enum Placement
     Fertile,       // every tile on fertile soil
 }
 
+public enum FarmStage
+{
+    Tilling,
+    Planting,
+    Growing,
+    Harvesting,
+}
+
 public enum Crop
 {
     Grain,
@@ -64,19 +74,25 @@ public static class Crops
 
     public static Res Output(Crop c) => c switch { Crop.Grain => Res.Grain, Crop.Fruit => Res.Fruit, _ => Res.Vegetables };
 
-    /// <summary>Seconds per harvest.</summary>
-    public static float Cycle(Crop c) => c switch { Crop.Grain => 16f, Crop.Fruit => 12f, _ => 10f };
+    /// <summary>Items per tile in one harvest batch with the field fully staffed while it grew.</summary>
+    public static float BatchPerTile(Crop c) => c switch { Crop.Grain => 9f, Crop.Fruit => 7f, _ => 8f };
 
-    /// <summary>Items per tile per minute with every worker present.</summary>
-    public static float YieldPerTileMinute(Crop c) => c switch { Crop.Grain => 0.6f, Crop.Fruit => 0.4f, _ => 0.5f };
+    // Field work, in worker-seconds per tile: tilling (once), planting and harvesting (every cycle).
+    public const float TillPerTile = 4f, PlantPerTile = 2f, HarvestPerTile = 2f;
+    /// <summary>Growing takes this many in-game days once planted.</summary>
+    public const float GrowDays = 1f;
+    /// <summary>A field that was never staffed while growing still gives this share.</summary>
+    public const float MinQuality = 0.25f;
+
+    public static float Batch(Crop c, int area) => area * BatchPerTile(c);
 
     public static string Name(Crop c) => c.ToString();
 
     public static string Blurb(Crop c) => c switch
     {
-        Crop.Grain => "Highest yield, slow harvests. Staple for later recipes.",
-        Crop.Fruit => "Lower yield, but meals of fruit lift morale a little.",
-        _ => "Balanced yield, quick harvests.",
+        Crop.Grain => "Highest yield. Feeds stables and bakes into bread.",
+        Crop.Fruit => "Lowest yield. Bakes into pie.",
+        _ => "Middle yield. Kitchens jar it.",
     };
 
     // Farm scaling with area (placeholders).
@@ -84,13 +100,21 @@ public static class Crops
     public const float WorkSecondsPerTile = 0.6f;   // build time
     public const int TilesPerWorker = 6;
     public const float UpkeepPerTileMinute = 0.05f; // bio-resin per tile per minute while working
-    public const int BinPerTile = 3;
+    public const int BinPerTile = 10;
     public const int MaxTiles = 200;
 
     public static int Workers(int area) => Math.Max(1, (int)Math.Ceiling(area / (float)TilesPerWorker));
     public static int Cost(int area) => Math.Max(3, (int)Math.Ceiling(area * ResinPerTile));
     public static float UpkeepPerMinute(int area) => area * UpkeepPerTileMinute;
-    public static float OutputPerMinute(Crop c, int area) => area * YieldPerTileMinute(c);
+    public static float UpkeepPerDay(int area, float dayLengthSeconds) => UpkeepPerMinute(area) * dayLengthSeconds / 60f;
+}
+
+/// <summary>Stable numbers (placeholders).</summary>
+public static class Stables
+{
+    public const int GrainPerDay = 30;
+    public const int MeatBatch = 60;
+    public const float MinQuality = 0.25f;
 }
 
 public sealed class Recipe
@@ -187,7 +211,7 @@ public static class BuildingDefs
         {
             Type = BType.Lander, Name = "Colony Lander", Short = "LANDER", Category = "Colony",
             Description = "The ship you arrived in. Small reactor, power coverage, a few bunks, and your first warehouse. Its tanks hold the landing water supply (colonists drink here) until you build wells.",
-            W = 3, H = 3, Buildable = false, MaxHp = 1500, PowerGen = 40, SupplyRadius = 5.5f, WireReach = 9, Beds = 6,
+            W = 3, H = 3, Buildable = false, MaxHp = 1500, PowerGen = 40, SupplyRadius = 6.5f, WireReach = 10, Beds = 6,
             BlocksColonists = true, IsWarehouse = true, StorageCapacity = 1200, Workers = 2, DrinkSource = true,
             RepairCost = new[] { C(Res.Iron, 30), C(Res.Copper, 10) },
         });
@@ -204,6 +228,29 @@ public static class BuildingDefs
             Description = "Its 2 clerks fetch food from warehouses and stock the shelves (40). Colonists eat here, which is good for morale. Eating straight from a warehouse hurts morale.",
             W = 2, H = 2, Cost = new[] { C(Res.Stone, 20), C(Res.Resin, 10) }, BuildWork = 12, MaxHp = 250,
             Workers = 2, IsShop = true, StorageCapacity = 40, BlocksColonists = true,
+        });
+
+        Add(new BuildingDef
+        {
+            Type = BType.Kitchen, Name = "Kitchen", Short = "KTCH", Category = "Colony",
+            Description = "Cooks raw food into prepared food: 2 raw make 1 prepared, which fills three times as much and lifts morale. Raw food is hauled in from warehouses. Needs power and 2 cooks.",
+            W = 2, H = 2, Cost = new[] { C(Res.Stone, 25), C(Res.Iron, 10), C(Res.Copper, 5) }, BuildWork = 14, MaxHp = 250,
+            Workers = 2, PowerUse = 15, StorageCapacity = 20, BlocksColonists = true,
+            Recipes = new[]
+            {
+                new Recipe { Name = "Bread", In = new[] { C(Res.Grain, 2) }, Out = new[] { C(Res.Bread, 1) }, Time = 6 },
+                new Recipe { Name = "Pie", In = new[] { C(Res.Fruit, 2) }, Out = new[] { C(Res.Pie, 1) }, Time = 6 },
+                new Recipe { Name = "Jarred vegetables", In = new[] { C(Res.Vegetables, 2) }, Out = new[] { C(Res.JarredVeg, 1) }, Time = 6 },
+                new Recipe { Name = "Jerky", In = new[] { C(Res.Meat, 2) }, Out = new[] { C(Res.Jerky, 1) }, Time = 6 },
+            },
+        });
+        Add(new BuildingDef
+        {
+            Type = BType.Stable, Name = "Stable", Short = "STBL", Category = "Colony",
+            Description = $"Livestock. Eats {Stables.GrainPerDay} grain a day (hauled in) and gives a batch of up to {Stables.MeatBatch} meat once a day. " +
+                          "Short staff or missing grain shrinks the batch. (Will need tech tier 1 once research exists.)",
+            W = 3, H = 3, Cost = new[] { C(Res.Stone, 30), C(Res.Resin, 20), C(Res.Iron, 10) }, BuildWork = 18, MaxHp = 300,
+            Workers = 2, StorageCapacity = Stables.MeatBatch + 10, Pollution = 0.05f, BlocksColonists = true,
         });
 
         // ------------------------------------------------------------ logistics
@@ -286,7 +333,7 @@ public static class BuildingDefs
         Add(new BuildingDef
         {
             Type = BType.Pipe, Name = "Pipe", Short = "", Category = "Water",
-            Description = "Carries water between pumps, tanks, drink stations and buildings that need water. Runs under buildings and roads. Drag to place a line.",
+            Description = "Carries water between pumps, tanks, drink stations and buildings that need water. Runs underground, under buildings and roads; nobody walks around it. Show it with the pipe overlay (O). Drag to place a line.",
             W = 1, H = 1, Cost = new[] { C(Res.Iron, 1) }, BuildWork = 1f, MaxHp = 60, Layer = BuildLayer.Pipe, Placement = Placement.PipeRule,
             IsFluid = true,
         });
@@ -330,9 +377,9 @@ public static class BuildingDefs
         Add(new BuildingDef
         {
             Type = BType.PowerPole, Name = "Power Pole", Short = "", Category = "Power",
-            Description = "Powers buildings in a 5x5 area and links to poles up to 8 tiles away. Drag to place a line.",
+            Description = "Powers buildings in a 7x7 area and links to poles up to 9 tiles away. While placing, wires show which poles it will link to. Drag to place a line.",
             W = 1, H = 1, Cost = new[] { C(Res.Resin, 1), C(Res.Copper, 1) }, BuildWork = 1.5f, MaxHp = 60,
-            SupplyRadius = 2.5f, WireReach = 8,
+            SupplyRadius = 3.5f, WireReach = 9,
         });
 
         // ------------------------------------------------------------ defense

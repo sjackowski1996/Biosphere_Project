@@ -50,7 +50,7 @@ public partial class Hud : CanvasLayer
     private Label _raidText;
     private PanelContainer _help, _pauseMenu, _gameOver;
     private Label _gameOverText;
-    private Button _powerButton, _draftButton, _planButton, _startAllButton;
+    private Button _powerButton, _pipeButton, _draftButton, _planButton, _startAllButton;
     private readonly List<(Tool tool, Button button)> _toolButtons = new();
     private Label _brushLabel, _morale;
 
@@ -70,6 +70,8 @@ public partial class Hud : CanvasLayer
         BuildLog();
         BuildRaidBanner();
         BuildHints();
+        BuildInspector();
+        BuildRules();
         BuildHelp();
         BuildPauseMenu();
         BuildGameOver();
@@ -117,6 +119,8 @@ public partial class Hud : CanvasLayer
         }
 
         bar.AddChild(new Control { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, MouseFilter = Control.MouseFilterEnum.Ignore });
+        var rules = Ui.Button("Rules (U)", ToggleRules, "Colony rules: choose which food and drink colonists may consume.");
+        bar.AddChild(rules);
         _day = Stat(bar, "Day, phase and time");
         string[] labels = { "II", "1x", "2x", "3x" };
         string[] tips = { "Pause (Space)", "Normal speed (1)", "Double speed (2)", "Triple speed (3)" };
@@ -183,7 +187,15 @@ public partial class Hud : CanvasLayer
             int binned = r == Res.Food ? (int)Math.Floor(ResInfo.TotalEdible(Sim.InBins) + 1e-6) : Sim.InBins.Whole(r);
             string where = r == Res.Water ? "in warehouses and water tanks" : "in warehouses";
             if (r == Res.Food)
-                where += $"\n  rations {Sim.Stock.Whole(Res.Food)} · grain {Sim.Stock.Whole(Res.Grain)} · fruit {Sim.Stock.Whole(Res.Fruit)} · vegetables {Sim.Stock.Whole(Res.Vegetables)}";
+            {
+                where += $"\n  rations {Sim.Stock.Whole(Res.Food)}";
+                where += "\n  raw (hunger only):";
+                foreach (var f in ResInfo.RawFood) where += $" {ResInfo.Name(f).ToLowerInvariant()} {Sim.Stock.Whole(f)} ·";
+                where = where.TrimEnd('·', ' ');
+                where += "\n  prepared (3x filling, morale):";
+                foreach (var f in ResInfo.PreparedFood) where += $" {ResInfo.Name(f).ToLowerInvariant()} {Sim.Stock.Whole(f)} ·";
+                where = where.TrimEnd('·', ' ');
+            }
             string tip = $"{ResInfo.Name(r)}: {amount} {where}\nChange: {(rate >= 0 ? "+" : "")}{rate:0}/min (at 1x)"
                 + (binned > 0 ? $"\n{binned} more in building bins and grocery shelves (not counted)" : "");
             if (chip.TooltipText != tip) chip.TooltipText = tip;
@@ -246,6 +258,9 @@ public partial class Hud : CanvasLayer
         _powerButton = Ui.Button("Power overlay (P)", _game.TogglePowerOverlay, "Show pole coverage and unpowered buildings");
         _powerButton.ToggleMode = true;
         header.AddChild(_powerButton);
+        _pipeButton = Ui.Button("Pipes (O)", _game.TogglePipeOverlay, "Show the underground pipe network");
+        _pipeButton.ToggleMode = true;
+        header.AddChild(_pipeButton);
         _draftButton = Ui.Button("Draft (R)", _game.ToggleDraft, "Draft the selected colonists, or everyone if none are selected. Drafted colonists stop working and fight.");
         header.AddChild(_draftButton);
         vbox.AddChild(header);
@@ -395,7 +410,7 @@ public partial class Hud : CanvasLayer
         {
             var c = crop;
             var b = Ui.Button(Crops.Name(c), () => _game.FarmCrop = c,
-                $"{Crops.Blurb(c)}\n{Crops.YieldPerTileMinute(c):0.##} per tile per minute at full staff, harvest every {Crops.Cycle(c):0} s.");
+                $"{Crops.Blurb(c)}\n{Crops.BatchPerTile(c):0.#} per tile per harvest at full staff. Till, plant, grow for a day, then harvest.");
             b.ToggleMode = true;
             b.CustomMinimumSize = new Vector2(110, 0);
             b.AddThemeColorOverride("font_color", Palette.CropColor(c));
@@ -425,7 +440,7 @@ public partial class Hud : CanvasLayer
         Ui.Set(_farmStats, area == 0
             ? "No tiles painted yet."
             : $"{area} tiles · cost {Crops.Cost(area)} bio-resin · {Crops.Workers(area)} workers\n" +
-              $"Upkeep {Crops.UpkeepPerMinute(area):0.#} bio-resin/min · harvest {Crops.OutputPerMinute(_game.FarmCrop, area):0.#} {ResInfo.Name(res).ToLowerInvariant()}/min at full staff");
+              $"Upkeep {Crops.UpkeepPerMinute(area):0.#} bio-resin/min · {Crops.Batch(_game.FarmCrop, area):0} {ResInfo.Name(res).ToLowerInvariant()} per daily harvest at full staff");
         _farmAccept.Disabled = area == 0;
         string text = _game.PlanMode ? "Plan farm (Enter)" : "Build farm (Enter)";
         if (_farmAccept.Text != text) _farmAccept.Text = text;
@@ -479,6 +494,7 @@ public partial class Hud : CanvasLayer
             if (button.ButtonPressed != active) { button.ToggleMode = true; button.SetPressedNoSignal(active); }
         }
         _powerButton.SetPressedNoSignal(_game.PowerOverlayOn);
+        _pipeButton.SetPressedNoSignal(_game.PipeOverlayOn);
         foreach (var (tool, button) in _toolButtons) button.SetPressedNoSignal(_game.CurrentTool == tool);
         _planButton.SetPressedNoSignal(_game.PlanMode);
         Ui.Set(_brushLabel, _game.PriorityBrush.ToString());
@@ -644,6 +660,13 @@ public partial class Hud : CanvasLayer
             repair = Ui.Button("Repair", () => Sim.SetRepairOrder(b, !b.RepairOrdered), "Order a repair: materials are hauled here, then the crew restores 25% health per step.");
             actions.AddChild(repair);
         }
+        if (def.Beds > 0 && !b.UnderConstruction)
+            actions.AddChild(Ui.Button("Draft residents", () =>
+            {
+                var list = new List<Colonist>();
+                foreach (var c in Sim.Colonists) if (c.Alive && c.Bed == b.Id && !c.Drafted) list.Add(c);
+                Sim.SetDrafted(list, true);
+            }, "Wake everyone who sleeps here and draft them. Press R to release them."));
         if (b.Type == BType.HarvestZone)
             actions.AddChild(Ui.Button("Cancel zone (Del)", _game.DeconstructSelected, "Stop harvesting here. Workers drop what they carry at a warehouse."));
         if (def.Buildable)
@@ -693,20 +716,48 @@ public partial class Hud : CanvasLayer
         sb.Append($"Health {b.Hp:0}/{def.MaxHp:0}");
         if (b.UnderConstruction)
             sb.Append($"\nBuilt {b.BuildProgress / b.BuildWork * 100:0}% · {Sim.WorkersOnSite(b)} building now");
-        if (def.Beds > 0) sb.Append($"\nBeds: {def.Beds}");
+        if (def.Beds > 0)
+        {
+            int residents = 0, inside = 0;
+            foreach (var c in Sim.Colonists)
+            {
+                if (!c.Alive || c.Bed != b.Id) continue;
+                residents++;
+                if (c.Indoors) inside++;
+            }
+            sb.Append($"\nBeds: {residents}/{def.Beds} taken · {inside} asleep inside");
+        }
         if (b.Type == BType.HarvestZone)
         {
+            int fish = Sim.ZoneFishTiles(b);
+            if (fish > 0) sb.Append($"\nFishing: {fish} water tiles · never runs out · about {60f / Simulation.FishSeconds:0} fish (raw meat) per worker per minute");
             var (zk, za) = Sim.ZoneDeposit(b);
-            sb.Append(zk == Deposit.None ? $"\nHand harvest: {b.Area} tiles · deposit used up" : $"\nHand harvest: {b.Area} tiles · {za} {ResInfo.Name(Simulation.DepositToRes(zk)).ToLowerInvariant()} left");
+            if (fish < b.Area) sb.Append(zk == Deposit.None ? $"\nHand harvest: {b.Area - fish} tiles · deposit used up" : $"\nHand harvest: {b.Area} tiles · {za} {ResInfo.Name(Simulation.DepositToRes(zk)).ToLowerInvariant()} left");
             sb.Append($"\nEach worker picks about {60f / Simulation.HandHarvestSeconds:0} per minute and carries {Simulation.HandCarry} to the nearest warehouse.");
             sb.Append("\nUse the worker + / - buttons to staff it (one worker per tile at most).");
+        }
+        if (b.Type == BType.Stable && !b.UnderConstruction)
+        {
+            sb.Append($"\nEats {Stables.GrainPerDay} grain a day · {b.Input.Whole(Res.Grain)} grain on hand");
+            sb.Append($"\nNext batch {b.Progress * 100:0}% · about {Stables.MeatBatch * Simulation.StableQuality(b):0} of {Stables.MeatBatch} meat (hunger or short staff shrinks it)");
         }
         if (def.IsPile) sb.Append("\nLeft on the ground: rots away over time. Gather it or free up warehouse space.");
         if (b.Type == BType.Farm)
         {
             sb.Append($"\nField: {b.Area} tiles · {Crops.Name(b.Crop)}");
-            sb.Append($"\nUpkeep {Crops.UpkeepPerMinute(b.Area):0.#} bio-resin/min · harvest {Crops.OutputPerMinute(b.Crop, b.Area):0.#}/min at full staff");
-            sb.Append($"\nNext harvest {b.Progress * 100:0}%");
+            sb.Append($"\nUpkeep {Crops.UpkeepPerMinute(b.Area):0.#} bio-resin/min, all the time");
+            string stage = b.FarmStage switch
+            {
+                FarmStage.Tilling => "Tilling the soil",
+                FarmStage.Planting => "Planting",
+                FarmStage.Growing => "Growing",
+                _ => "Harvesting",
+            };
+            sb.Append($"\n{stage}: {b.Progress * 100:0}%");
+            if (b.FarmStage == FarmStage.Growing)
+                sb.Append($" · {Sim.Day.DayLengthSeconds * Crops.GrowDays * (1 - b.Progress) / 60f:0.#} min left");
+            if (b.FarmStage is FarmStage.Growing or FarmStage.Harvesting)
+                sb.Append($"\nExpected batch {Crops.Batch(b.Crop, b.Area) * Simulation.FarmQuality(b):0} of {Crops.Batch(b.Crop, b.Area):0} (short staff while growing shrinks it)");
         }
         if (def.PowerUse > 0) sb.Append($"\nPower use: {def.PowerUse:0} kW");
         if (def.IsGenerator)
@@ -992,11 +1043,104 @@ public partial class Hud : CanvasLayer
         Ui.Set(_raidText, $"RAID: {aliens} aliens ({inside} inside the dome) · Shield generator {g.Hp / g.Def.MaxHp * 100:0}%");
     }
 
+    // ================================================================== colony rules
+
+    private PanelContainer _rules;
+    private readonly List<(Res res, Button button)> _ruleButtons = new();
+
+    private void BuildRules()
+    {
+        var v = new VBoxContainer { CustomMinimumSize = new Vector2(460, 0) };
+        v.AddThemeConstantOverride("separation", 6);
+        v.AddChild(Ui.Label("Colony rules", Ui.TitleFont, Palette.Accent));
+        var help = Ui.Label("Lit = colonists may consume it. Click to forbid (greyed out). Forbidden items are still produced and stored, just not eaten or drunk.", Ui.SmallFont, Palette.TextDim);
+        help.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        help.CustomMinimumSize = new Vector2(440, 0);
+        v.AddChild(help);
+        void Group(string title, IEnumerable<Res> items)
+        {
+            v.AddChild(Ui.Label(title, Ui.SmallFont, Palette.TextDim));
+            var grid = new GridContainer { Columns = 3 };
+            grid.AddThemeConstantOverride("h_separation", 6);
+            grid.AddThemeConstantOverride("v_separation", 6);
+            foreach (var res in items)
+            {
+                var r = res;
+                var b = Ui.Button(r == Res.Food ? "Lander rations" : ResInfo.Name(r), () => Sim.SetForbidden(r, !Sim.IsForbidden(r)));
+                b.ToggleMode = true;
+                b.CustomMinimumSize = new Vector2(140, 0);
+                grid.AddChild(b);
+                _ruleButtons.Add((r, b));
+            }
+            v.AddChild(grid);
+        }
+        Group("Drink", new[] { Res.Water });
+        Group("Rations and raw food (hunger only)", new[] { Res.Food, Res.Grain, Res.Fruit, Res.Vegetables, Res.Meat });
+        Group("Prepared food (3x filling, lifts morale)", ResInfo.PreparedFood);
+        v.AddChild(Ui.Button("Close (U)", ToggleRules));
+        _rules = CenterPanel(v);
+        RefreshRules();
+    }
+
+    public void ToggleRules()
+    {
+        _rules.Visible = !_rules.Visible;
+        RefreshRules();
+    }
+
+    private void RefreshRules()
+    {
+        foreach (var (r, b) in _ruleButtons)
+        {
+            bool allowed = !Sim.IsForbidden(r);
+            b.SetPressedNoSignal(allowed);
+            b.Modulate = allowed ? Colors.White : new Color(1, 1, 1, 0.4f);
+            b.TooltipText = allowed ? $"{ResInfo.Name(r)}: allowed. Click to forbid." : $"{ResInfo.Name(r)}: forbidden. Click to allow.";
+        }
+    }
+
+    // ================================================================== tile inspector (hold right-click)
+
+    private PanelContainer _inspector;
+    private Label _inspectorText;
+    private (int x, int y)? _inspected;
+    private float _inspectorAge;
+
+    private void BuildInspector()
+    {
+        _inspectorText = Ui.Label("", Ui.SmallFont);
+        _inspector = Ui.Panel(_inspectorText);
+        _inspector.MouseFilter = Control.MouseFilterEnum.Ignore;
+        _inspector.Visible = false;
+        _root.AddChild(_inspector);
+    }
+
+    public void UpdateInspector((int x, int y)? tile)
+    {
+        if (tile is not { } t) { _inspector.Visible = false; _inspected = null; return; }
+        _inspectorAge -= (float)GetProcessDeltaTime();
+        if (_inspected != t || _inspectorAge <= 0)
+        {
+            _inspected = t;
+            _inspectorAge = 0.25f;
+            Ui.Set(_inspectorText, Sim.DescribeTile(t.x, t.y));
+            _inspector.ResetSize();
+        }
+        var mouse = GetViewport().GetMousePosition();
+        var size = _inspector.Size;
+        var screen = GetViewport().GetVisibleRect().Size;
+        var pos = mouse + new Vector2(18, 18);
+        if (pos.X + size.X > screen.X) pos.X = mouse.X - size.X - 12;
+        if (pos.Y + size.Y > screen.Y) pos.Y = mouse.Y - size.Y - 12;
+        _inspector.Position = pos;
+        _inspector.Visible = true;
+    }
+
     // ================================================================== hints, help, menus
 
     private void BuildHints()
     {
-        var l = Ui.Label("LMB select / place · drag box-select · RMB send / cancel · G gather · C clear gather · Q priority · F farm · V plan · J start job · E repair · M harvest · Z cancel · Tab staffing · R draft · B build · P power · Space pause · 1-3 speed · F1 help",
+        var l = Ui.Label("G gather · Q priority · F farm · M harvest · Z cancel · V plan · J start · E repair · Tab staff · U rules · O pipes · P power · Ctrl+C/V copy · hold RMB inspect · R draft · F1 help",
             Ui.SmallFont, Palette.TextDim);
         l.AddThemeColorOverride("font_outline_color", Colors.Black);
         l.AddThemeConstantOverride("outline_size", 4);
@@ -1037,18 +1181,22 @@ public partial class Hud : CanvasLayer
             "Before you have powered harvesters and drills, use Harvest by hand (M) on deposits: one colonist per tile, carrying 10 at a time. " +
             "Cancel orders (Z) removes harvest zones, gather marks, plans, sites, upgrades and repairs under the box. Tab shows staffing on every building. " +
             "When warehouses are full, items are dropped on the ground and rot away over time.\n\n" +
-            "Food: farms need fertile soil (dark loam, thickest by water). Colonists can eat straight from a warehouse, but it hurts morale. " +
-            "A Grocery Store's clerks stock it from the warehouses, and eating there lifts morale, which speeds up work and walking.\n\n" +
+            "Food: farms need fertile soil (dark loam, thickest by water). A field is tilled, planted, grows for a day, then gives one big harvest; " +
+            "short staff while it grows shrinks the batch. Fish from the shore with Harvest by hand (M) on water: slow, but it never runs out. " +
+            "Stables turn grain into a daily batch of meat. Raw food only fills hunger; a Kitchen cooks 2 raw into 1 prepared food (bread, pie, jars, jerky) " +
+            "that fills 3x as much and lifts morale. Colonists can eat straight from a warehouse, but it hurts morale; a Grocery Store's clerks stock it " +
+            "and eating there lifts morale, which speeds up work and walking. Colony rules (U) forbid any food or drink.\n\n" +
             "Water: colonists can't walk on water. Early on, build a well near water and staff it; colonists drink from it. " +
             "Later, put a pump on the shore (or at the end of a road built out over the water), pipe it to a water tank and to " +
-            "drink stations. Colonists walk to drink stations to drink.\n\n" +
-            "Dusk: the top bar warns how many aliens are coming. Colonists head to bed.\n\n" +
-            "Night: the shield's weak spots (orange) open and aliens pour through toward the shield generator. " +
+            "drink stations. Colonists walk to drink stations to drink; tank water alone can't be drunk. Pipes run underground: show them with O.\n\n" +
+            "Dusk: the top bar warns how many aliens are coming. Colonists head to bed and sleep inside (draft them with R, or from a habitat's panel).\n\n" +
+            "Night: the shield's weak spots (orange) open and aliens come in waves through the first half of the night toward the shield generator. " +
             "Turrets fire on their own. Press R to draft colonists, select them (drag a box) and right-click to place them. " +
             "They shoot anything within 7 tiles. Walls make aliens stop and chew.\n\n" +
             "Dawn: the weak spots seal and aliens outside retreat. Release your soldiers (R) so they get back to work. " +
             "Colonists can never cross the shield.\n\n" +
             "Pollution from mines, smelters and burners makes raids bigger.\n\n" +
+            "Hold right-click on any tile to see what's there: soil, deposits, pipes, items on the ground. Ctrl+C on a building copies it, Ctrl+V places another.\n\n" +
             "Camera: WASD/arrows to pan (Shift for fast), mouse wheel to zoom, middle mouse to drag, H to jump home.",
             Ui.FontSize);
         text.AutowrapMode = TextServer.AutowrapMode.WordSmart;
@@ -1111,6 +1259,7 @@ public partial class Hud : CanvasLayer
         RefreshInfoPanel();
         RefreshLog();
         RefreshRaidBanner();
+        if (_rules.Visible) RefreshRules();
 
         if (Sim.IsGameOver && !_gameOver.Visible)
         {

@@ -11,8 +11,42 @@ public sealed partial class Simulation
 
     // ------------------------------------------------------------------ aliens
 
+    // Tonight's raid arrives in waves spread over the first half of the night.
+    private int _raidTotal, _raidSpawned, _raidBrutes, _raidWaves, _raidWave;
+    public const float RaidSpawnWindow = 0.5f;   // share of the night by which every alien is out
+
     private void SpawnRaid(int size)
     {
+        _raidTotal = size;
+        _raidSpawned = 0;
+        _raidBrutes = Day.Day >= Rules.GraceDays + 3 ? size / 8 : 0;
+        _raidWaves = Math.Clamp(size / 3, 1, 8);
+        _raidWave = 0;
+        RaidLeftToSpawn = size;
+        UpdateRaidWaves();
+    }
+
+    /// <summary>Aliens of tonight's raid that haven't come out of the hives yet.</summary>
+    public int RaidLeftToSpawn { get; private set; }
+
+    private void UpdateRaidWaves()
+    {
+        if (_raidSpawned >= _raidTotal) return;
+        if (Day.Phase != DayPhase.Night) { _raidTotal = _raidSpawned = 0; RaidLeftToSpawn = 0; return; }
+        float p = (Day.TimeOfDay - Day.NightStart) / Math.Max(1e-4f, 1f - Day.NightStart);
+        // Wave k (0-based) comes out at k/waves of the spawn window.
+        while (_raidWave < _raidWaves && p >= RaidSpawnWindow * _raidWave / _raidWaves)
+        {
+            int target = (int)MathF.Round(_raidTotal * (float)(_raidWave + 1) / _raidWaves);
+            SpawnWave(target - _raidSpawned, _raidWave == 0);
+            _raidWave++;
+        }
+        RaidLeftToSpawn = _raidTotal - _raidSpawned;
+    }
+
+    private void SpawnWave(int count, bool first)
+    {
+        if (count <= 0) return;
         // Hives that can actually reach the dome tonight.
         var hives = new List<Hive>();
         foreach (var h in Map.Hives)
@@ -20,26 +54,29 @@ public sealed partial class Simulation
             int i = Map.Idx(h.X, h.Y);
             if (Flow.Dist[i] != FlowField.Unreachable) hives.Add(h);
         }
-        if (hives.Count == 0) return;
+        if (hives.Count == 0) { _raidSpawned += count; return; }
 
-        // Pick a weak spot, attack from the hives closest to it.
+        // Each wave picks a weak spot and comes from the hives closest to it.
         var spot = Map.WeakSpots[_rng.Range(0, Map.WeakSpots.Count)];
         hives.Sort((a, b) => Dist2(a.X, a.Y, spot.CenterX, spot.CenterY).CompareTo(Dist2(b.X, b.Y, spot.CenterX, spot.CenterY)));
-        int used = Math.Min(hives.Count, 1 + size / 15);
-        int brutes = Day.Day >= Rules.GraceDays + 3 ? size / 8 : 0;
+        int used = Math.Min(hives.Count, 1 + count / 15);
 
-        for (int n = 0; n < size; n++)
+        for (int n = 0; n < count; n++)
         {
             var h = hives[n % used];
             float x = h.X + 0.5f + _rng.Range(-2f, 2f), y = h.Y + 0.5f + _rng.Range(-2f, 2f);
             int t = TileOf(x, y);
             if (t < 0 || !Map.Walkable(t)) { x = h.X + 0.5f; y = h.Y + 0.5f; }
-            SpawnAlien(n < brutes ? AlienKind.Brute : AlienKind.Skitter, x, y);
+            bool brute = _raidBrutes > 0 && (_raidSpawned % 8 == 0);
+            if (brute) _raidBrutes--;
+            SpawnAlien(brute ? AlienKind.Brute : AlienKind.Skitter, x, y);
+            _raidSpawned++;
         }
 
-        var first = hives[0];
-        AddEvent(EventLevel.Danger,
-            $"Night raid! {size} aliens are coming from the {Compass(first.X - Map.CenterX, first.Y - Map.CenterY)}.",
+        var dir = Compass(hives[0].X - Map.CenterX, hives[0].Y - Map.CenterY);
+        AddEvent(first ? EventLevel.Danger : EventLevel.Warning,
+            first ? $"Night raid! {_raidTotal} aliens are coming in waves. The first {count} come from the {dir}."
+                  : $"Another wave: {count} aliens from the {dir}.",
             spot.CenterX, spot.CenterY);
     }
 
@@ -129,7 +166,7 @@ public sealed partial class Simulation
             {
                 foreach (var c in Colonists)
                 {
-                    if (!c.Alive) continue;
+                    if (!c.Alive || c.Indoors) continue;
                     float d = Dist2(a.X, a.Y, c.X, c.Y);
                     if (d < best) { best = d; prey = c; }
                 }

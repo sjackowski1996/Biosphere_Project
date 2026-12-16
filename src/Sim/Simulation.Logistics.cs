@@ -12,7 +12,26 @@ namespace Biosphere.Sim;
 public sealed partial class Simulation
 {
     public const int CarryCapacity = 15;
-    private const float GroceryMorale = 0.12f, WarehouseMorale = -0.05f, FruitMorale = 0.03f;
+    private const float GroceryMorale = 0.12f, WarehouseMorale = -0.05f, PreparedMorale = 0.06f;
+
+    /// <summary>Colony rules: consumables colonists may not eat or drink. They are still produced and stored.</summary>
+    public readonly bool[] Forbidden = new bool[(int)Res.Count];
+
+    public void SetForbidden(Res r, bool forbidden) { Forbidden[(int)r] = forbidden; _boardTimer = 0; }
+    public bool IsForbidden(Res r) => Forbidden[(int)r];
+
+    /// <summary>The food a place should hand out: allowed prepared food first, otherwise whatever allowed food it has most of.</summary>
+    private Res BestFoodAt(Func<Res, double> amount)
+    {
+        Res best = Res.Count;
+        double most = 0;
+        foreach (var r in ResInfo.PreparedFood)
+            if (!IsForbidden(r) && amount(r) >= 1 && amount(r) > most) { most = amount(r); best = r; }
+        if (best != Res.Count) return best;
+        foreach (var r in ResInfo.Edible)
+            if (!IsForbidden(r) && !ResInfo.IsPrepared(r) && amount(r) >= 1 && amount(r) > most) { most = amount(r); best = r; }
+        return best;
+    }
 
     /// <summary>Work and walking speed from morale: 0.85x at 0, 1.15x at 1.</summary>
     public static float MoraleFactor(Colonist c) => 0.85f + 0.3f * c.Morale;
@@ -123,6 +142,12 @@ public sealed partial class Simulation
             yield return new Cost(Res.Resin, Math.Max(3, (int)Math.Ceiling(Crops.UpkeepPerMinute(b.Area) * 3)));
             yield break;
         }
+        if (b.Type == BType.Stable)
+        {
+            // Half a day of feed on hand.
+            yield return new Cost(Res.Grain, Stables.GrainPerDay / 2);
+            yield break;
+        }
         var r = b.CurrentRecipe;
         if (r == null) yield break;
         foreach (var c in r.In) yield return new Cost(c.Res, c.Amount * 3);
@@ -180,9 +205,8 @@ public sealed partial class Simulation
             {
                 int need = (int)Math.Floor(b.Capacity - b.Store.Total() - b.StoreIncoming.Total());
                 // Stock whatever food the warehouses have most of.
-                var stockRes = Res.Food;
-                foreach (var r in ResInfo.Edible) if (Stock[r] > Stock[stockRes]) stockRes = r;
-                if (need > 0 && b.Store.Total() + b.StoreIncoming.Total() <= b.Capacity * 0.67)
+                var stockRes = BestFoodAt(r => Stock[r]);
+                if (need > 0 && stockRes != Res.Count && b.Store.Total() + b.StoreIncoming.Total() <= b.Capacity * 0.67)
                     _offers.Add(new Offer { Kind = JobKind.Haul, Target = b.Id, Res = stockRes, Amount = need, Slot = Slot.Store, Priority = prio, Restock = true, X = b.CenterX, Y = b.CenterY });
             }
 
@@ -403,8 +427,9 @@ public sealed partial class Simulation
                 target.Store.Add(j.Res, -got);
                 if (eat && got > 0)
                 {
-                    c.Food = Math.Min(1f, c.Food + 0.5f * got);
-                    float boost = (target.Def.IsShop ? GroceryMorale : WarehouseMorale) + (j.Res == Res.Fruit ? FruitMorale : 0f);
+                    c.Food = Math.Min(1f, c.Food + ResInfo.FoodValue(j.Res) * got);
+                    // Raw food only fills hunger; prepared food also lifts morale. Where you eat matters too.
+                    float boost = (target.Def.IsShop ? GroceryMorale : WarehouseMorale) + (ResInfo.IsPrepared(j.Res) ? PreparedMorale : 0f);
                     c.Morale = Math.Clamp(c.Morale + boost, 0f, 1f);
                 }
                 else c.Water = Math.Min(1f, c.Water + 0.5f * got);
@@ -495,10 +520,11 @@ public sealed partial class Simulation
             var have = Res.Water;
             if (food)
             {
-                double most = 0;
-                foreach (var r in ResInfo.Edible)
-                    if (Available(b, r) > most) { most = Available(b, r); have = r; }
+                var place = b;
+                have = BestFoodAt(r => Available(place, r));
+                if (have == Res.Count) continue;
             }
+            else if (IsForbidden(Res.Water)) return false;
             if (Available(b, have) < 1) continue;
             float d = Dist2(c.X, c.Y, b.CenterX, b.CenterY);
             // A stocked grocery store always wins over a warehouse (warehouse meals hurt morale).
@@ -507,7 +533,8 @@ public sealed partial class Simulation
         }
         if (best == null) return false;
         float level = food ? c.Food : c.Water;
-        int amount = Math.Clamp((int)Math.Ceiling((0.95f - level) / 0.5f), 1, 2);
+        float per = food ? ResInfo.FoodValue(res) : 0.5f;
+        int amount = Math.Clamp((int)Math.Ceiling((0.95f - level) / per), 1, 2);
         amount = Math.Min(amount, (int)Math.Floor(Available(best, res) + 1e-6));
         if (amount <= 0) return false;
         best.Reserved.Add(res, amount);

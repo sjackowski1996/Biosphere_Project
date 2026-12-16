@@ -24,7 +24,7 @@ You can also build from a terminal with `dotnet build`.
 
 - **New Biosphere screen:** seed (any text or number), difficulty preset, and Factorio-style sliders for map size, dome size, terrain roughness, water, fertile soil, frequency, patch size and richness of each resource (stone, iron, copper, xeno-crystal, bio-resin), starting area richness, hive density and distance, starting crew and day length. A live preview redraws as you move sliders. The **map string** packs the seed and every slider into one line you can share.
 - **The Biosphere:** a circular dome with the shield generator in the middle, 2 to 5 weak spots in the shield (by difficulty), alien hives outside, richer deposits outside the dome.
-- **Building:** habitat, grocery store, warehouse, road, farm, mine, resin harvester, smelter (recipes, upgrades to level 3, xeno-crystal at level 3), well, water pump, pipe, water tank, drink station, biomass burner, solar panel, battery, power pole, stone wall, gun turret. Walls, poles, roads and pipes drag out in lines.
+- **Building:** habitat, grocery store, warehouse, road, farm, mine, resin harvester, smelter (recipes, upgrades to level 3, xeno-crystal at level 3), well, water pump, pipe, water tank, drink station, biomass burner, solar panel, battery, power pole (7x7 coverage, 9-tile wires), stone wall, gun turret, kitchen, stable. Walls, poles, roads and pipes drag out in lines.
 - **Logistics:** every item is somewhere physical. Production buildings fill a small output bin; the top bar counts only what is in warehouses (and water in tanks). The **Gather** tool (G) marks tiles or a building so the crew hauls its bin to the nearest warehouse with space (a standing order, like Song of Syx). Warehouses can be staffed: their workers gather from bins within 40 tiles, limited to what the warehouse accepts. Haulers also deliver recipe inputs and burner fuel from warehouses.
 - **Orders panel** (bottom right) holds every player order: Gather, Clear gather, Priority brush, Planning mode, Start Job, Start all plans, Repair, Harvest by hand, Cancel orders, and the staffing overlay.
 - **Harvest by hand** (M): drag over bio-resin, stone, iron or copper deposits before you have powered harvesters or drills. Each tile gets one colonist, who picks 1 item about every 12 s (a full drill is 1 per 3 s), carries up to 10, then takes them to the nearest warehouse that accepts them and comes back. Click the zone to add or remove workers. Worker mechs will carry 100 at drill speed once they exist.
@@ -37,6 +37,16 @@ You can also build from a terminal with `dotnet build`.
 - **Food and morale:** colonists eat any food: lander rations, grain, fruit or vegetables (the top bar's Food is the total; the tooltip splits it). Colonists can eat straight from a warehouse, but that lowers morale. A **Grocery Store**'s clerks fetch food from warehouses to its shelves, and colonists prefer eating there, which raises morale. Morale scales work and walking speed (0.85x to 1.15x).
 - **Priorities:** paint 1 to 10 on tiles with the **Priority** brush (Q, number keys pick the value), like Oxygen Not Included. One job board serves hauling, construction, upgrades and repair, and colonists take the highest priority first, then the nearest. The shield generator starts at 9.
 - **Water:** colonists can't walk on water. Wells (near water, staffed) are the early source and colonists drink from them. Pumps go on the shore or next to a road built out over the water, and pipes carry the water to tanks (counted in the top bar), drink stations (where colonists walk to drink) and buildings.
+- **Fishing:** Harvest by hand on shore water. Colonists fish from the bank, about 3 fish (raw meat) a minute each, and it never runs out.
+- **Food chain:** raw food (grain, fruit, vegetables, meat) only fills hunger. A **Kitchen** (power, 2 cooks) turns 2 raw into 1 prepared food: bread, pie, jarred vegetables or jerky. Prepared food fills 3x as much and lifts morale. A **Stable** eats 30 grain a day and gives a batch of up to 60 meat once a day (it will need tech tier 1 once research exists).
+- **Farm cycle:** a field is tilled once, then planted, grows for one in-game day and is harvested as one batch. Field work goes at the speed of the workers present, and short staff while it grows shrinks the batch. Bio-resin upkeep runs all the time.
+- **Colony rules** (U, or Rules in the top bar): click any food or drink to forbid it. It's still produced and stored, just not consumed.
+- **Pipes are underground:** nobody walks around them and you can build on top. They show with the pipe overlay (O), while placing water buildings, or with a water building selected.
+- **Sleeping indoors:** colonists with a bed sleep inside their habitat (or the lander) at night: hidden, and out of the aliens' reach. Draft them with R or with Draft residents in the habitat's panel.
+- **Raid waves:** a raid comes out in waves across the first half of the night, each wave from a random weak spot.
+- **Tile inspector:** hold right-click on a tile to see its soil, deposit, building, pipe, zone and anything on the ground. A quick right-click still sends soldiers.
+- **Copy:** Ctrl+C on a selected building, Ctrl+V to start placing another (a farm keeps its crop).
+- **Range rings:** a selected turret or colonist shows its weapon range. Placing a power pole shows the wires it will make.
 - **Aliens ignore floors:** roads, farms, harvest zones and plans are walked over, never attacked.
 - **The shield:** colonists can never cross it. Mechs will be able to once they exist.
 - **Power:** Factorio-style poles with coverage areas and wires, separate networks, batteries, solar that follows daylight, burners that only burn fuel when needed.
@@ -70,7 +80,11 @@ You can also build from a terminal with `dotnet build`.
 | V | Planning mode on/off (place outlines only) |
 | J / N | Start Job on plans (drag or click) / start all plans |
 | E | Repair order (drag or click damaged buildings) |
-| M | Harvest by hand (drag over deposits) |
+| M | Harvest by hand (drag over deposits, or shore water to fish) |
+| U | Colony rules |
+| O | Pipe overlay |
+| Ctrl+C / Ctrl+V | Copy the selected building / place a copy |
+| Hold right-click | Inspect a tile |
 | Z | Cancel orders (drag) |
 | Tab | Staffing overlay |
 | Right click | Send selected colonists there (drafts them), or cancel building |
@@ -127,7 +141,7 @@ These weren't decided yet, so they're best guesses:
 - **Day length:** 12 minutes at 1x (slider 2 to 30).
 - **Raids:** first raid on night 2 (Standard), 3 weak spots, size grows about 2 aliens a day plus pollution. Brutes join 3 days after the first raid. See `DifficultyRules.cs`.
 - **Starting kit:** the lander (40 kW reactor, power coverage, 6 bunks, and the first warehouse holding the starting supplies), one gun turret by the generator, and a small pond near the start.
-- **Eating:** a stocked grocery store first, otherwise the nearest warehouse with food (+12% / -5% morale per meal). Colonists top up food and water before bed. Drinking: wells, drink stations or the lander's water.
+- **Eating:** a stocked grocery store first, otherwise the nearest warehouse with food (+12% / -5% morale per meal), preferring prepared food (+6% morale, 3x as filling). Colonists top up food and water before bed. Drinking: wells, drink stations or the lander's water.
 - **Carrying:** 15 items per trip. Default crew is 4 colonists.
 - **Needs:** a colonist eats about 3 food and drinks about 4 water per 12-minute day.
 - **Speed:** the game drops to 1x when a raid starts.

@@ -252,6 +252,78 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     Check(pile != null && (!pile.Alive || pile.Store.Total() < before), "ground piles decay");
 }
 
+// ---- Playtest 2: thirst loop, fishing, food chain, rules, raid waves, sleeping indoors.
+{
+    // Regression: with nothing to drink, thirsty colonists used to drop and re-take jobs every tick
+    // (jittering in place), so pipe sites never got built.
+    var p = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    int px = (int)p.Map.CenterX, py = (int)p.Map.CenterY;
+    p.Lander.Store[Res.Water] = 0;
+    int pipes = 0;
+    for (int d = -12; d <= 12; d++) if (p.Place(BType.Pipe, px + d, py + 6) != null) pipes++;
+    foreach (var c in p.Colonists) c.Water = 0.2f;
+    for (int t = 0; t < 120 * Simulation.TickRate; t++) p.Tick();
+    int laid = p.Buildings.Count(b => b != null && b.Type == BType.Pipe && !b.UnderConstruction);
+    Check(laid == pipes, $"thirsty colonists with nothing to drink keep working ({laid}/{pipes} pipes laid)");
+    Check(p.Events.Any(e => e.Text.StartsWith("Colonists are thirsty")), "warns when there is nothing to drink");
+    Check(p.ColonistPassable(p.Map.Idx(px, py + 6)), "pipes never block walking");
+
+    // Fishing: a harvest order on shore water brings in raw meat, forever.
+    var f = new Simulation(new MapSettings { Seed = "suits" });
+    Building fish = null;
+    for (float r = 3; r < 60 && fish == null; r += 1)
+    for (float a = 0; a < MathF.Tau && fish == null; a += 0.05f)
+    {
+        int x = (int)(f.Map.CenterX + MathF.Cos(a) * r), y = (int)(f.Map.CenterY + MathF.Sin(a) * r);
+        if (f.Map.InBounds(x, y) && f.Map.IsWater(f.Map.Idx(x, y)) && f.CanHarvestTile(x, y)) fish = f.OrderHarvest(x, y, x, y);
+    }
+    Check(fish != null, "harvest order works on water by the shore (fishing)");
+    for (int t = 0; t < 240 * Simulation.TickRate; t++) f.Tick();
+    Console.WriteLine($"  fish in 4 min: {f.Stock[Res.Meat]:0}");
+    Check(f.Stock[Res.Meat] > 0 && fish.Alive, "fishing delivers raw meat and the zone never runs out");
+
+    // Kitchen: 2 grain -> 1 bread, powered by the lander.
+    var k = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    Building kitchen = null;
+    for (float r = 3; r < 12 && kitchen == null; r += 1)
+    for (float a = 0; a < MathF.Tau && kitchen == null; a += 0.2f)
+    {
+        int x = (int)(k.Lander.CenterX + MathF.Cos(a) * r), y = (int)(k.Lander.CenterY + MathF.Sin(a) * r);
+        if (k.CanPlace(BType.Kitchen, x, y, out _)) kitchen = k.Place(BType.Kitchen, x, y);
+    }
+    var stable = k.Place(BType.Stable, (int)k.Map.CenterX - 14, (int)k.Map.CenterY - 2) ?? k.Place(BType.Stable, (int)k.Map.CenterX + 12, (int)k.Map.CenterY + 2);
+    k.Lander.Store.Add(Res.Grain, 120);
+    k.SetForbidden(Res.Food, true);
+    foreach (var c in k.Colonists) c.Food = 0.3f;
+    double rations0 = k.Stock[Res.Food];
+    for (int t = 0; t < 300 * Simulation.TickRate; t++) k.Tick();
+    Check(kitchen != null && kitchen.Network >= 0, "place a powered kitchen");
+    double bread = k.Stock[Res.Bread] + (kitchen?.Store[Res.Bread] ?? 0) + k.Buildings.Where(b => b != null && b.Def.IsShop).Sum(b => b.Store[Res.Bread]);
+    Console.WriteLine($"  kitchen: {bread:0} bread left after colonists ate; rations {rations0:0} -> {k.Stock[Res.Food]:0}");
+    Check(k.Stock[Res.Grain] < 120 - 10, "the kitchen turned grain into bread");
+    Check(k.Stock[Res.Food] >= rations0 - 0.01, "forbidden rations are left alone");
+    Check(k.Colonists.All(c => c.Food > 0), "colonists ate allowed food instead");
+    Check(stable != null, "place a stable");
+    if (stable != null)
+    {
+        stable.Progress = 0.999f;
+        stable.Input.Add(Res.Grain, 10);
+        for (int t = 0; t < 2 * Simulation.TickRate; t++) k.Tick();
+        Check(stable.Store[Res.Meat] + k.Stock[Res.Meat] > 0, "the stable gives a batch of meat once its day is up");
+    }
+
+    // Raids come in waves over the first half of the night; colonists sleep inside.
+    var ni = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    ni.Day.Day = 6;
+    ni.Day.TimeOfDay = ni.Day.NightStart - 0.002f;
+    for (int t = 0; t < 4 * Simulation.TickRate; t++) ni.Tick();
+    int raidSize = ni.NextRaidSize;
+    Check(raidSize > 3 && ni.Aliens.Count > 0 && ni.Aliens.Count < raidSize, $"raid starts with a first wave ({ni.Aliens.Count} of {raidSize})");
+    while (ni.Day.Phase == DayPhase.Night && (ni.Day.TimeOfDay - ni.Day.NightStart) / (1 - ni.Day.NightStart) < Simulation.RaidSpawnWindow + 0.02f) ni.Tick();
+    Check(ni.RaidLeftToSpawn == 0, "the whole raid is out by half way through the night");
+    Check(ni.Colonists.Any(c => c.Indoors), $"colonists sleep inside ({ni.Colonists.Count(c => c.Indoors)} indoors)");
+}
+
 // ---- Stress test: 200 colonists, 600 aliens.
 var stress = new Simulation(new MapSettings { Seed = "stress", StartingCrew = 200, Difficulty = Difficulty.Deathworld });
 for (int i = 0; i < 40; i++)

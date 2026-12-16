@@ -158,6 +158,7 @@ public partial class GameScreen : Node2D
         _wasRaid = raid;
 
         PruneSelection();
+        if (_rightHeld && Time.GetTicksMsec() - _rightDownAt > InspectHoldMs) InspectTile = MouseTile();
 
         float alpha = (float)(_accumulator / Simulation.Dt);
         _buildings.Refresh(dt);
@@ -178,6 +179,7 @@ public partial class GameScreen : Node2D
 
         if (BuildType != null) UpdateGhost();
         _hud.Refresh(dt);
+        _hud.UpdateInspector(InspectTile);
     }
 
     private void PruneSelection()
@@ -197,6 +199,21 @@ public partial class GameScreen : Node2D
     public void TogglePause() => SetSpeed(Speed == 0 ? _speedBeforePause : 0);
 
     public void TogglePowerOverlay() => SetPowerOverlay(!PowerOverlayOn);
+
+    /// <summary>Pipes are underground: shown only with the pipe overlay, while placing water buildings, or with a water building selected.</summary>
+    public bool PipeOverlayOn { get; private set; }
+
+    /// <summary>Tile being inspected while the right mouse button is held, or null.</summary>
+    public (int x, int y)? InspectTile { get; private set; }
+    public void DevInspect(int x, int y) => InspectTile = (x, y);
+    public void DevRules() => _hud.ToggleRules();
+    private bool _rightHeld;
+    private ulong _rightDownAt;
+    private const ulong InspectHoldMs = 250;
+    public void TogglePipeOverlay() => PipeOverlayOn = !PipeOverlayOn;
+    public bool PipesVisible => PipeOverlayOn
+        || (BuildType is BType bt && BuildingDefs.Get(bt).Category == "Water")
+        || (SelectedBuilding != null && SelectedBuilding.Alive && SelectedBuilding.Def.IsFluid);
 
     public void SetPowerOverlay(bool on)
     {
@@ -235,6 +252,29 @@ public partial class GameScreen : Node2D
     public void SetPriorityBrush(int value) => PriorityBrush = Math.Clamp(value, 1, 10);
 
     public void TogglePlanMode() => PlanMode = !PlanMode;
+
+    private BType? _copiedType;
+    private Crop _copiedCrop;
+
+    public void CopySelected()
+    {
+        var b = SelectedBuilding;
+        if (b == null || !b.Alive || !b.Def.Buildable) return;
+        _copiedType = b.Type;
+        _copiedCrop = b.Crop;
+        Sim.AddEvent(EventLevel.Info, b.Type == BType.Farm ? $"Copied: farm ({Crops.Name(b.Crop)}). Ctrl+V to paint one." : $"Copied: {b.Def.Name}. Ctrl+V to place.");
+    }
+
+    public void PasteCopied()
+    {
+        if (_copiedType is not BType t) return;
+        if (t == BType.Farm)
+        {
+            BeginFarmPaint();
+            FarmCrop = _copiedCrop;
+        }
+        else BeginBuild(t);
+    }
 
     public void BeginFarmPaint()
     {
@@ -320,7 +360,18 @@ public partial class GameScreen : Node2D
         if (e is InputEventMouseButton mb)
         {
             if (mb.ButtonIndex == MouseButton.Left) OnLeft(mb.Pressed);
-            else if (mb.ButtonIndex == MouseButton.Right && mb.Pressed) OnRight();
+            else if (mb.ButtonIndex == MouseButton.Right)
+            {
+                // A quick right-click acts as before; holding it inspects the tile under the mouse.
+                if (mb.Pressed) { _rightHeld = true; _rightDownAt = Time.GetTicksMsec(); }
+                else if (_rightHeld)
+                {
+                    _rightHeld = false;
+                    bool wasInspecting = InspectTile != null;
+                    InspectTile = null;
+                    if (!wasInspecting) OnRight();
+                }
+            }
             GetViewport().SetInputAsHandled();
         }
         else if (e is InputEventMouseMotion && _leftDown && IsMarkTool)
@@ -350,6 +401,9 @@ public partial class GameScreen : Node2D
             SetPriorityBrush(v == 0 ? 10 : v);
             return true;
         }
+        // Ctrl+C copies the selected building's type (and a farm's crop); Ctrl+V starts placing it.
+        if (key.CtrlPressed && key.Keycode == Key.C) { CopySelected(); return true; }
+        if (key.CtrlPressed && key.Keycode == Key.V) { PasteCopied(); return true; }
         switch (key.Keycode)
         {
             case Key.G: SetTool(Tool.Gather); return true;
@@ -383,6 +437,8 @@ public partial class GameScreen : Node2D
             case Key.Key2: SetSpeed(2); return true;
             case Key.Key3: SetSpeed(3); return true;
             case Key.P: TogglePowerOverlay(); return true;
+            case Key.O: TogglePipeOverlay(); return true;
+            case Key.U: _hud.ToggleRules(); return true;
             case Key.R: ToggleDraft(); return true;
             case Key.B: _hud.ToggleBuildMenu(); return true;
             case Key.F1: _hud.ToggleHelp(); return true;
@@ -443,7 +499,7 @@ public partial class GameScreen : Node2D
         }
         Building clicked = null;
         if ((!Marqueeing || rect.Size == Vector2I.One) && CurrentTool is not (Tool.Harvest or Tool.Cancel))
-            clicked = Sim.BuildingAtTile(end.x, end.y) ?? Sim.PipeAtTile(end.x, end.y);
+            clicked = Sim.BuildingAtTile(end.x, end.y) ?? (PipesVisible ? Sim.PipeAtTile(end.x, end.y) : null);
         Marqueeing = false;
         if (clicked != null)
             rect = new Rect2I(clicked.X, clicked.Y, clicked.W, clicked.H);
@@ -527,6 +583,7 @@ public partial class GameScreen : Node2D
         float bestD = 0.7f * 0.7f;
         foreach (var c in Sim.Colonists)
         {
+            if (!c.Alive || c.Indoors) continue;
             float d = (c.X - p.X) * (c.X - p.X) + (c.Y - p.Y) * (c.Y - p.Y);
             if (d < bestD) { bestD = d; best = c; }
         }
@@ -538,7 +595,7 @@ public partial class GameScreen : Node2D
             return;
         }
         var (tx, ty) = MouseTile();
-        SelectedBuilding = Sim.BuildingAtTile(tx, ty) ?? Sim.PileAtTile(tx, ty) ?? Sim.ZoneAtTile(tx, ty) ?? Sim.PipeAtTile(tx, ty);
+        SelectedBuilding = Sim.BuildingAtTile(tx, ty) ?? Sim.PileAtTile(tx, ty) ?? Sim.ZoneAtTile(tx, ty) ?? (PipesVisible ? Sim.PipeAtTile(tx, ty) : null);
     }
 
     private void SelectInBox(Rect2 worldRect)
@@ -547,7 +604,7 @@ public partial class GameScreen : Node2D
         SelectedColonists.Clear();
         const float T = Palette.TileSize;
         foreach (var c in Sim.Colonists)
-            if (worldRect.HasPoint(new Vector2(c.X * T, c.Y * T))) SelectedColonists.Add(c);
+            if (c.Alive && !c.Indoors && worldRect.HasPoint(new Vector2(c.X * T, c.Y * T))) SelectedColonists.Add(c);
     }
 
     // ------------------------------------------------------------------ build cursor

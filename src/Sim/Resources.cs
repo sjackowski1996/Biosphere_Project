@@ -20,6 +20,11 @@ public enum Res
     Grain,
     Fruit,
     Vegetables,
+    Meat,
+    Bread,
+    Pie,
+    JarredVeg,
+    Jerky,
     Count,
 }
 
@@ -29,7 +34,8 @@ public static class ResInfo
     {
         "Food", "Water", "Stone", "Iron ore", "Copper ore", "Xeno-crystal", "Bio-resin",
         "Refined stone", "Refined iron", "Refined copper", "Refined xeno-crystal", "Alien remains",
-        "Grain", "Fruit", "Vegetables",
+        "Grain", "Fruit", "Vegetables", "Meat",
+        "Bread", "Pie", "Jarred vegetables", "Jerky",
     };
 
     /// <summary>Short labels for the top bar.</summary>
@@ -37,15 +43,22 @@ public static class ResInfo
     {
         "Food", "Water", "Stone", "Iron", "Copper", "Xeno", "Resin",
         "R.Stone", "R.Iron", "R.Copper", "R.Xeno", "Remains",
-        "Grain", "Fruit", "Veg",
+        "Grain", "Fruit", "Veg", "Meat",
+        "Bread", "Pie", "Jars", "Jerky",
     };
 
     public static string Name(Res r) => Names[(int)r];
 
-    /// <summary>Everything colonists can eat: packaged rations ("Food") and the three crops.</summary>
-    public static readonly Res[] Edible = { Res.Food, Res.Grain, Res.Fruit, Res.Vegetables };
+    /// <summary>Everything colonists can eat: lander rations ("Food"), raw food and prepared food.</summary>
+    public static readonly Res[] Edible = { Res.Food, Res.Grain, Res.Fruit, Res.Vegetables, Res.Meat, Res.Bread, Res.Pie, Res.JarredVeg, Res.Jerky };
+    public static readonly Res[] RawFood = { Res.Grain, Res.Fruit, Res.Vegetables, Res.Meat };
+    public static readonly Res[] PreparedFood = { Res.Bread, Res.Pie, Res.JarredVeg, Res.Jerky };
 
-    public static bool IsEdible(Res r) => r is Res.Food or Res.Grain or Res.Fruit or Res.Vegetables;
+    public static bool IsEdible(Res r) => Array.IndexOf(Edible, r) >= 0;
+    public static bool IsPrepared(Res r) => r is Res.Bread or Res.Pie or Res.JarredVeg or Res.Jerky;
+
+    /// <summary>Hunger filled by one item (1 = a full stomach). Prepared food fills three times as much as raw.</summary>
+    public static float FoodValue(Res r) => IsPrepared(r) ? 1.5f : 0.5f;
 
     public static double TotalEdible(Inventory inv)
     {

@@ -51,6 +51,7 @@ public partial class BuildingLayer : Node2D
     private GameScreen _game;
     private int _seenVersion = -1, _seenVisual = -1;
     private float _throttle;
+    private bool _seenPipes;
 
     public void Init(GameScreen game) => _game = game;
 
@@ -59,8 +60,9 @@ public partial class BuildingLayer : Node2D
         var sim = _game.Sim;
         _throttle -= delta;
         // Bins and sites fill without a version bump, so also redraw a few times a second.
-        if (sim.BuildingsVersion != _seenVersion || _throttle <= 0)
+        if (sim.BuildingsVersion != _seenVersion || _throttle <= 0 || _game.PipesVisible != _seenPipes)
         {
+            _seenPipes = _game.PipesVisible;
             _seenVersion = sim.BuildingsVersion;
             _seenVisual = sim.BuildingsVisualVersion;
             _throttle = 0.3f;
@@ -100,19 +102,6 @@ public partial class BuildingLayer : Node2D
             if (water)
                 for (int k = 1; k < 4; k++) DrawLine(new Vector2(rect.Position.X, rect.Position.Y + k * 4), new Vector2(rect.End.X, rect.Position.Y + k * 4), c.Darkened(0.4f), 1f);
             else DrawRect(rect, c.Darkened(0.2f), false, 1f);
-        }
-
-        // Pipes: a segment toward each connected neighbour.
-        foreach (var b in sim.Buildings)
-        {
-            if (b == null || !b.Alive || b.Def.Type != BType.Pipe || b.Planned) continue;
-            var center = new Vector2((b.X + 0.5f) * T, (b.Y + 0.5f) * T);
-            var c = b.UnderConstruction ? new Color(PipeColor, 0.4f) : PipeColor;
-            DrawCircle(center, 2.5f, c);
-            if (FluidAt(b.X + 1, b.Y)) DrawLine(center, center + new Vector2(T / 2, 0), c, 3f);
-            if (FluidAt(b.X - 1, b.Y)) DrawLine(center, center - new Vector2(T / 2, 0), c, 3f);
-            if (FluidAt(b.X, b.Y + 1)) DrawLine(center, center + new Vector2(0, T / 2), c, 3f);
-            if (FluidAt(b.X, b.Y - 1)) DrawLine(center, center - new Vector2(0, T / 2), c, 3f);
         }
 
         // Wires, under the poles.
@@ -255,6 +244,27 @@ public partial class BuildingLayer : Node2D
                 DrawRect(new Rect2(bar.Position, new Vector2(bar.Size.X * f, 3)), f > 0.5f ? Palette.Good : f > 0.25f ? Palette.Warn : Palette.Bad);
             }
         }
+
+        // Pipes run underground: only drawn with the pipe overlay (O) or while placing water buildings.
+        if (_game.PipesVisible) DrawPipes(sim);
+    }
+
+    private void DrawPipes(Simulation sim)
+    {
+        const float T = Palette.TileSize;
+        // Pipes: a segment toward each connected neighbour.
+        foreach (var b in sim.Buildings)
+        {
+            if (b == null || !b.Alive || b.Def.Type != BType.Pipe || b.Planned) continue;
+            var center = new Vector2((b.X + 0.5f) * T, (b.Y + 0.5f) * T);
+            var c = b.UnderConstruction ? new Color(PipeColor, 0.45f) : new Color(PipeColor, 0.9f);
+            DrawCircle(center, 2.5f, c);
+            if (FluidAt(b.X + 1, b.Y)) DrawLine(center, center + new Vector2(T / 2, 0), c, 3f);
+            if (FluidAt(b.X - 1, b.Y)) DrawLine(center, center - new Vector2(T / 2, 0), c, 3f);
+            if (FluidAt(b.X, b.Y + 1)) DrawLine(center, center + new Vector2(0, T / 2), c, 3f);
+            if (FluidAt(b.X, b.Y - 1)) DrawLine(center, center - new Vector2(0, T / 2), c, 3f);
+        }
+
     }
 
     /// <summary>
@@ -280,7 +290,9 @@ public partial class BuildingLayer : Node2D
                 continue;
             }
             DrawRect(r, b.UnderConstruction ? new Color(soil, 0.5f) : soil);
-            var rowColor = b.UnderConstruction ? new Color(crop, 0.25f) : crop.Darkened(0.15f);
+            // Bare while tilled and planted, greening up as it grows, full colour when ripe.
+            float ripe = b.FarmStage switch { FarmStage.Tilling => 0f, FarmStage.Planting => 0.12f, FarmStage.Growing => 0.2f + 0.8f * b.Progress, _ => 1f };
+            var rowColor = b.UnderConstruction ? new Color(crop, 0.25f) : new Color(crop.Darkened(0.15f), ripe);
             if (b.Crop == Crop.Fruit)
             {
                 DrawCircle(r.Position + new Vector2(5, 5), 2.5f, rowColor);
@@ -530,7 +542,7 @@ public partial class UnitRenderer : Node2D
             var color = c.Drafted ? Palette.Soldier : c.State == ColonistState.Sleeping ? Palette.ColonistSleeping : Palette.Colonist;
             // Carriers take on the colour of their load so hauling routes read at a glance.
             if (c.CarryAmount > 0 && !c.Drafted) color = color.Lerp(Palette.ResColor(c.CarryRes), 0.6f);
-            float size = Mathf.Max(c.Drafted ? 12f : 10f, minWorld);
+            float size = c.Indoors ? 0f : Mathf.Max(c.Drafted ? 12f : 10f, minWorld);
             Write(_colonistBuf, i, x, y, size, color);
         }
         Upload(_colonists.Multimesh, _colonistBuf, n);

@@ -14,7 +14,8 @@ public sealed partial class Simulation
     private const float RestGainBed = 1f / (0.28f * ReferenceDaySeconds);
     private const float StarveDamage = 100f / 240f;
     private const float HungryAt = 0.4f;
-    private const float SoldierRange = 7f, SoldierDamage = 7f, SoldierCooldown = 0.7f;
+    public const float SoldierRange = 7f;
+    private const float SoldierDamage = 7f, SoldierCooldown = 0.7f;
 
     // ------------------------------------------------------------------ orders from the player
 
@@ -67,6 +68,7 @@ public sealed partial class Simulation
             if (!c.Alive) continue;
             c.PrevX = c.X;
             c.PrevY = c.Y;
+            c.Indoors = false;
             UpdateNeeds(c);
             if (!c.Alive) continue;
 
@@ -101,15 +103,34 @@ public sealed partial class Simulation
             if (c.Job == null || (c.Job.Kind == JobKind.Haul && c.Job.Stage == 0) || c.Job.Kind is JobKind.Build or JobKind.Upgrade or JobKind.Repair)
             {
                 bool thirsty = c.Water < HungryAt, hungry = c.Food < HungryAt;
-                if (thirsty || hungry)
+                if ((thirsty || hungry) && c.NeedRetryTimer <= 0)
                 {
+                    // Only drop the current job once food or water has actually been found.
+                    // (Aborting first made thirsty colonists drop and re-take jobs forever
+                    // when nothing drinkable existed, so they jittered on the spot.)
                     var old = c.Job;
-                    if (old != null) AbortJob(c);
-                    if (!(thirsty && TryClaimConsume(c, food: false)) && !(hungry && TryClaimConsume(c, food: true)))
+                    c.Job = null;
+                    bool claimed = (thirsty && TryClaimConsume(c, food: false)) || (hungry && TryClaimConsume(c, food: true));
+                    if (claimed)
                     {
-                        // Nothing to eat or drink anywhere; carry on working.
+                        var consume = c.Job;
+                        c.Job = old;
+                        if (old != null) AbortJob(c);
+                        c.Job = consume;
+                        c.Path.Clear();
+                        c.PathIndex = 0;
+                        c.PathGoal = -1;
+                    }
+                    else
+                    {
+                        // Nothing to eat or drink anywhere: keep working and look again shortly.
+                        c.Job = old;
+                        c.NeedRetryTimer = 3f;
+                        WarnNoSupply(thirsty && !HasDrinkable() ? "Colonists are thirsty and have nothing to drink. Water tanks only feed drink stations: put a drink station on the pipes, or build a well."
+                                                               : "Colonists are hungry and there is no food in storage.");
                     }
                 }
+                c.NeedRetryTimer -= Dt;
             }
 
             // 3. A job in progress.
@@ -186,6 +207,22 @@ public sealed partial class Simulation
         }
     }
 
+    private float _lastSupplyWarning = -999f;
+
+    private void WarnNoSupply(string text)
+    {
+        if (Time - _lastSupplyWarning < 45f) return;
+        _lastSupplyWarning = Time;
+        AddEvent(EventLevel.Warning, text);
+    }
+
+    private bool HasDrinkable()
+    {
+        foreach (var b in Buildings)
+            if (b != null && b.Operational && b.Def.DrinkSource && Available(b, Res.Water) >= 1) return true;
+        return false;
+    }
+
     private void KillColonist(Colonist c, string how)
     {
         if (!c.Alive) return;
@@ -206,7 +243,9 @@ public sealed partial class Simulation
             }
         }
         c.State = ColonistState.Sleeping;
-        c.Activity = bed != null ? "Sleeping" : "Sleeping rough (no bed)";
+        // In bed means inside the building: hidden from view and from aliens.
+        c.Indoors = bed != null && bed.Operational;
+        c.Activity = c.Indoors ? $"Asleep inside the {bed.Def.Name.ToLowerInvariant()}" : "Sleeping rough (no bed)";
     }
 
     private void DoWork(Colonist c, Building work)

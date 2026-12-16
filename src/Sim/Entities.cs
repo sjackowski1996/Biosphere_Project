@@ -47,7 +47,9 @@ public sealed class Building
     public int DesiredWorkers;
     public int WorkersPresent;
     public int RecipeIndex;
-    public float Progress; // 0..1 of the current cycle
+    public float Progress; // 0..1 of the current cycle (farms: of the current stage)
+    public FarmStage FarmStage;
+    public float StaffSum, StaffTime;  // farms and stables: average staffing over the growing period
     public BuildingStatus Status;
     public bool Paused;
 
@@ -200,6 +202,9 @@ public sealed class Colonist
     public readonly List<int> Path = new();
     public int PathIndex;
     public int PathGoal = -1;
+    public float NeedRetryTimer;
+    /// <summary>Asleep inside a habitat (or the lander): hidden, and aliens can't reach them.</summary>
+    public bool Indoors;
     public float RepathTimer;
 
     public bool Moving => PathIndex < Path.Count;

@@ -235,34 +235,117 @@ public sealed partial class Simulation
     {
         if (b == null || b.Type != BType.Farm || b.Crop == crop) return;
         b.Crop = crop;
+        // Whatever was in the ground is lost; the tilled field is replanted.
+        if (b.FarmStage != FarmStage.Tilling) b.FarmStage = FarmStage.Planting;
         b.Progress = 0;
+        b.StaffSum = b.StaffTime = 0;
         BuildingsVisualVersion++;
     }
 
     /// <summary>Farm work: grows the crop while staffed and fed bio-resin upkeep.</summary>
+    /// <summary>
+    /// Farm cycle: till (once), plant, grow for a day, harvest one big batch, replant.
+    /// Field work goes at the speed of the workers present; the batch shrinks with how
+    /// short-staffed the field was while it grew. Bio-resin upkeep runs the whole time.
+    /// </summary>
     private void FarmTick(Building b)
     {
-        BuildingStatus status = BuildingStatus.Ok;
         float staffing = b.MaxWorkers > 0 ? Math.Min(1f, b.WorkersPresent / (float)b.MaxWorkers) : 1f;
-        float cycle = Crops.Cycle(b.Crop);
-        float harvest = Crops.OutputPerMinute(b.Crop, b.Area) * cycle / 60f; // at full staff
-        float upkeep = Crops.UpkeepPerMinute(b.Area) / 60f * Dt * staffing;
+        float upkeep = Crops.UpkeepPerMinute(b.Area) / 60f * Dt;
+        float batch = Crops.Batch(b.Crop, b.Area) * FarmQuality(b);
 
+        BuildingStatus status = BuildingStatus.Ok;
         if (b.Paused) status = BuildingStatus.Idle;
-        else if (b.Store.Total() + b.StoreIncoming.Total() + harvest > b.Capacity) status = BuildingStatus.OutputFull;
-        else if (staffing <= 0) status = BuildingStatus.NoWorkers;
         else if (b.Input[Res.Resin] < upkeep) status = BuildingStatus.MissingInput;
+        else if (b.FarmStage == FarmStage.Harvesting && b.Store.Total() + b.StoreIncoming.Total() + batch > b.Capacity) status = BuildingStatus.OutputFull;
+        else if (b.FarmStage != FarmStage.Growing && b.WorkersPresent <= 0) status = BuildingStatus.NoWorkers;
         SetStatus(b, status);
-        if (status != BuildingStatus.Ok) return;
+        if (status is BuildingStatus.Idle or BuildingStatus.MissingInput) return;
 
         b.Input[Res.Resin] -= upkeep;
-        b.Progress += Dt * staffing / cycle;
-        Pollution += b.Def.Pollution * b.Area / 9f * staffing * Dt;
+        Pollution += b.Def.Pollution * b.Area / 9f * Dt;
+        if (status != BuildingStatus.Ok) return;
+
+        if (b.FarmStage == FarmStage.Growing)
+        {
+            b.StaffSum += staffing * Dt;
+            b.StaffTime += Dt;
+            b.Progress += Dt / (Crops.GrowDays * Day.DayLengthSeconds);
+            if (b.Progress < 1f) return;
+            b.Progress = 0f;
+            b.FarmStage = FarmStage.Harvesting;
+            BuildingsVisualVersion++;
+            return;
+        }
+
+        float perTile = b.FarmStage switch { FarmStage.Tilling => Crops.TillPerTile, FarmStage.Planting => Crops.PlantPerTile, _ => Crops.HarvestPerTile };
+        b.Progress += Dt * b.WorkersPresent * MoraleFactorAt(b) / (perTile * b.Area);
         if (b.Progress < 1f) return;
         b.Progress = 0f;
-        // Partly staffed farms grow slower (above), so every harvest is a full one.
-        b.Store.Add(Crops.Output(b.Crop), harvest);
+        switch (b.FarmStage)
+        {
+            case FarmStage.Tilling:
+                b.FarmStage = FarmStage.Planting;
+                break;
+            case FarmStage.Planting:
+                b.FarmStage = FarmStage.Growing;
+                b.StaffSum = b.StaffTime = 0;
+                break;
+            case FarmStage.Harvesting:
+                b.Store.Add(Crops.Output(b.Crop), batch);
+                AddEvent(EventLevel.Good, $"{Crops.Name(b.Crop)} harvested: {batch:0} from a {b.Area}-tile field.", b.CenterX, b.CenterY);
+                b.FarmStage = FarmStage.Planting;
+                break;
+        }
         BuildingsVisualVersion++;
+    }
+
+    /// <summary>
+    /// Stable: livestock eat grain all day; once a day the batch of meat goes into the bin.
+    /// The batch scales with how well fed and how well staffed the stable was.
+    /// </summary>
+    private void StableTick(Building b)
+    {
+        float staffing = b.MaxWorkers > 0 ? Math.Min(1f, b.WorkersPresent / (float)b.MaxWorkers) : 1f;
+        float day = Day.DayLengthSeconds;
+        float feed = Stables.GrainPerDay / day * Dt;
+        if (b.Paused) { SetStatus(b, BuildingStatus.Idle); return; }
+
+        bool fed = b.Input[Res.Grain] >= feed;
+        if (fed) b.Input[Res.Grain] -= feed;
+        // Hungry or unattended animals still age a day, but count against the batch.
+        b.StaffSum += (fed ? staffing : 0f) * Dt;
+        b.StaffTime += Dt;
+        Pollution += b.Def.Pollution * Dt;
+
+        if (b.Progress < 1f)
+        {
+            b.Progress = Math.Min(1f, b.Progress + Dt / day);
+            SetStatus(b, !fed ? BuildingStatus.MissingInput : staffing <= 0 ? BuildingStatus.NoWorkers : BuildingStatus.Ok);
+            return;
+        }
+        float batch = Stables.MeatBatch * StableQuality(b);
+        if (b.Store.Total() + b.StoreIncoming.Total() + batch > b.Capacity) { SetStatus(b, BuildingStatus.OutputFull); return; }
+        b.Store.Add(Res.Meat, batch);
+        AddEvent(EventLevel.Good, $"Stable: {batch:0} meat ready.", b.CenterX, b.CenterY);
+        b.Progress = 0;
+        b.StaffSum = b.StaffTime = 0;
+        BuildingsVisualVersion++;
+    }
+
+    public static float StableQuality(Building b) =>
+        b.StaffTime <= 0 ? 1f : Math.Max(Stables.MinQuality, b.StaffSum / b.StaffTime);
+
+    /// <summary>Share of a full batch the field will give: its average staffing while it grew.</summary>
+    public static float FarmQuality(Building b) =>
+        b.StaffTime <= 0 ? 1f : Math.Max(Crops.MinQuality, b.StaffSum / b.StaffTime);
+
+    private float MoraleFactorAt(Building b)
+    {
+        float sum = 0; int n = 0;
+        foreach (var c in Colonists)
+            if (c.Alive && c.Workplace == b.Id) { sum += MoraleFactor(c); n++; }
+        return n == 0 ? 1f : sum / n;
     }
 
     /// <summary>Start Job order: turns plans in a tile rectangle into real construction sites.</summary>
@@ -647,6 +730,7 @@ public sealed partial class Simulation
                 continue;
             }
             if (b.Type == BType.Farm) { FarmTick(b); continue; }
+            if (b.Type == BType.Stable) { StableTick(b); continue; }
             if (b.Def.IsPile) { PileTick(b); continue; }
             if (b.Type == BType.HarvestZone) { ZoneTick(b); continue; }
             if (b.Def.Recipes == null) continue;

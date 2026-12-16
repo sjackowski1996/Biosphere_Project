@@ -23,6 +23,11 @@ namespace Biosphere;
 ///   --focus=TYPE           centre the camera on the first building of a type
 ///   --harvest              order a hand-harvest zone on the nearest deposit (before --run)
 ///   --staffing             turn on the Tab staffing overlay
+///   --pipes                turn on the pipe overlay
+///   --inspect              show the hold-right-click tile info on the first harvest zone
+///   --rules                open the colony rules panel
+///   --fish                 order a fishing zone on the nearest shore water (before --run)
+///   --food                 add a powered kitchen and a stable near the lander (before --run)
 /// </summary>
 public static class DevFlags
 {
@@ -45,6 +50,8 @@ public static class DevFlags
             if (args.TryGetValue("speed", out var sp)) game.SetSpeed(int.Parse(sp));
             if (args.ContainsKey("demo")) DemoBase(game.Sim);
             if (args.ContainsKey("harvest")) DemoHarvest(game.Sim);
+            if (args.ContainsKey("fish")) DemoFish(game.Sim);
+            if (args.ContainsKey("food")) DemoFood(game.Sim);
             if (args.TryGetValue("run", out var run))
             {
                 int ticks = (int)(float.Parse(run, System.Globalization.CultureInfo.InvariantCulture) * Simulation.TickRate);
@@ -73,6 +80,11 @@ public static class DevFlags
                 foreach (var b in game.Sim.Buildings)
                     if (b != null && b.Type == focusType) { game.JumpTo(b.CenterX, b.CenterY); break; }
             if (args.ContainsKey("staffing")) game.ToggleStaffOverlay();
+            if (args.ContainsKey("pipes")) game.TogglePipeOverlay();
+            if (args.ContainsKey("inspect"))
+                foreach (var b in game.Sim.Buildings)
+                    if (b != null && b.Alive && b.Type == BType.HarvestZone) { var (ix, iy) = b.Anchor; game.DevInspect(ix, iy); break; }
+            if (args.ContainsKey("rules")) game.CallDeferred(View.GameScreen.MethodName.DevRules);
             if (args.ContainsKey("overlay")) game.CallDeferred(View.GameScreen.MethodName.TogglePowerOverlay);
             if (args.TryGetValue("select", out var sel) && Enum.TryParse<BType>(sel, true, out var selType))
                 foreach (var b in game.Sim.Buildings)
@@ -237,5 +249,36 @@ public static class DevFlags
             sim.OrderHarvest(cx + dx - 2, cy + dy - 1, cx + dx + 2, cy + dy + 1);
             return;
         }
+    }
+
+    private static void DemoFish(Simulation sim)
+    {
+        for (float r = 3; r < 60; r += 1)
+        for (float a = 0; a < MathF.Tau; a += 0.05f)
+        {
+            int x = (int)(sim.Map.CenterX + MathF.Cos(a) * r), y = (int)(sim.Map.CenterY + MathF.Sin(a) * r);
+            if (!sim.Map.InBounds(x, y) || !sim.Map.IsWater(sim.Map.Idx(x, y)) || !sim.CanHarvestTile(x, y)) continue;
+            sim.OrderHarvest(x - 2, y - 2, x + 2, y + 2);
+            return;
+        }
+    }
+
+    private static void DemoFood(Simulation sim)
+    {
+        var l = sim.Lander;
+        bool kitchen = false;
+        for (float r = 3; r < 12 && !kitchen; r += 1)
+        for (float a = 0; a < MathF.Tau && !kitchen; a += 0.2f)
+        {
+            int x = (int)(l.CenterX + MathF.Cos(a) * r), y = (int)(l.CenterY + MathF.Sin(a) * r);
+            if (sim.CanPlace(BType.Kitchen, x, y, out _)) kitchen = sim.Place(BType.Kitchen, x, y) != null;
+        }
+        for (float r = 8; r < 30; r += 1)
+        {
+            int x = (int)(l.CenterX - r), y = (int)l.CenterY + 4;
+            if (sim.CanPlace(BType.Stable, x, y, out _)) { sim.Place(BType.Stable, x, y); break; }
+        }
+        l.Store.Add(Res.Grain, 80);
+        l.Store.Add(Res.Meat, 20);
     }
 }

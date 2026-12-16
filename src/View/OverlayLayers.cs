@@ -133,6 +133,8 @@ public partial class FxLayer : Node2D
             if (!c.Alive) continue;
             var p = new Vector2(c.X * T, c.Y * T);
             DrawArc(p, 9, 0, Mathf.Tau, 16, c.Drafted ? Palette.Soldier : Colors.White, 1.5f, true);
+            // Weapon range, so choke points can be laid out without counting tiles.
+            DrawArc(p, Simulation.SoldierRange * T, 0, Mathf.Tau, 48, new Color(c.Drafted ? Palette.Soldier : Colors.White, c.Drafted ? 0.45f : 0.2f), 1f, true);
             if (c.Drafted && c.HasOrder)
                 DrawDashedLine(p, new Vector2(c.OrderX * T, c.OrderY * T), new Color(Palette.Soldier, 0.5f), 1f, 4f);
         }
@@ -229,6 +231,7 @@ public partial class FxLayer : Node2D
         if (_game.BuildType is BType bt)
         {
             var def = BuildingDefs.Get(bt);
+            if (def.IsPole) DrawWirePreview(sim, def);
             foreach (var (x, y) in _game.GhostPositions())
             {
                 bool ok = sim.CanPlace(bt, x, y, out string reason);
@@ -259,6 +262,39 @@ public partial class FxLayer : Node2D
     private int[] _assigned = System.Array.Empty<int>();
 
     /// <summary>Tab overlay: assigned / max workers on every workplace. Red = nobody, amber = short.</summary>
+    /// <summary>Wires the pole(s) being placed would make: to existing poles and to each other. No line = out of reach.</summary>
+    private void DrawWirePreview(Simulation sim, BuildingDef def)
+    {
+        const float T = Palette.TileSize;
+        var ghosts = _game.GhostPositions();
+        var wire = new Color(Palette.Power, 0.85f);
+        for (int g = 0; g < ghosts.Count; g++)
+        {
+            var (x, y) = ghosts[g];
+            if (!sim.CanPlace(def.Type, x, y, out _)) continue;
+            var a = new Vector2(x + def.W / 2f, y + def.H / 2f);
+            bool linked = false;
+            foreach (var b in sim.Buildings)
+            {
+                if (b == null || !b.Alive || !b.Def.IsPole) continue;
+                float reach = System.Math.Min(def.WireReach, b.Def.WireReach);
+                var c = new Vector2(b.CenterX, b.CenterY);
+                if (a.DistanceSquaredTo(c) > reach * reach) continue;
+                DrawLine(a * T, c * T, wire, 2f);
+                linked = true;
+            }
+            for (int h = 0; h < g; h++)
+            {
+                var o = new Vector2(ghosts[h].x + def.W / 2f, ghosts[h].y + def.H / 2f);
+                if (a.DistanceSquaredTo(o) > def.WireReach * def.WireReach) continue;
+                DrawLine(a * T, o * T, wire, 2f);
+                linked = true;
+            }
+            if (!linked && _game.GhostSingle)
+                DrawString(ThemeDB.FallbackFont, new Vector2(x * T - 60, (y + def.H) * T + 26), "No pole in reach", HorizontalAlignment.Center, def.W * T + 120, 12, Palette.Warn);
+        }
+    }
+
     private void DrawStaffing(Simulation sim, Font font)
     {
         const float T = Palette.TileSize;

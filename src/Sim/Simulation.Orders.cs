@@ -21,13 +21,49 @@ public sealed partial class Simulation
 
     // ------------------------------------------------------------------ harvest zones
 
-    /// <summary>Tiles a harvest order can cover: a deposit inside the dome, not under a building or another zone.</summary>
+    public const float FishSeconds = 20f;             // per fish, per colonist: slow but never runs out
+
+    /// <summary>Tiles a harvest order can cover: a deposit, or open water by the shore (fishing), inside the dome, not under a building or another zone.</summary>
     public bool CanHarvestTile(int tx, int ty)
     {
         if (!Map.InBounds(tx, ty)) return false;
         int i = Map.Idx(tx, ty);
-        return Map.InDome[i] && Map.Deposit[i] != Deposit.None && Map.Amount[i] > 0 && Map.Walkable(i)
-               && BuildingAt[i] == 0 && ZoneAt[i] == 0;
+        if (!Map.InDome[i] || BuildingAt[i] != 0 || ZoneAt[i] != 0) return false;
+        return IsFishTile(i) || (Map.Deposit[i] != Deposit.None && Map.Amount[i] > 0 && Map.Walkable(i));
+    }
+
+    /// <summary>Open water with a walkable bank next to it: colonists fish from the shore.</summary>
+    public bool IsFishTile(int i) => Map.IsWater(i) && !Map.Bridged[i] && ShoreSpot(i, -1, -1) >= 0;
+
+    /// <summary>Whether a zone tile still gives anything: fish always, deposits until dug out.</summary>
+    public bool Harvestable(int i) => Map.IsWater(i) ? !Map.Bridged[i] : Map.Deposit[i] != Deposit.None && Map.Amount[i] > 0;
+
+    public Res HarvestRes(int i) => Map.IsWater(i) ? Res.Meat : Map.Deposit[i] == Deposit.None ? Res.Count : DepositToRes(Map.Deposit[i]);
+
+    /// <summary>The walkable tile beside a fishing tile to stand on (closest to x,y), or -1.</summary>
+    private int ShoreSpot(int i, float x, float y)
+    {
+        int tx = i % Map.W, ty = i / Map.W, best = -1;
+        float bestD = float.MaxValue;
+        for (int dy = -1; dy <= 1; dy++)
+        for (int dx = -1; dx <= 1; dx++)
+        {
+            if (dx == 0 && dy == 0) continue;
+            int nx = tx + dx, ny = ty + dy;
+            if (!Map.InBounds(nx, ny)) continue;
+            int n = Map.Idx(nx, ny);
+            if (!ColonistPassable(n)) continue;
+            float d = x < 0 ? (dx * dx + dy * dy) : Dist2(x, y, nx + 0.5f, ny + 0.5f);
+            if (d < bestD) { bestD = d; best = n; }
+        }
+        return best;
+    }
+
+    public int ZoneFishTiles(Building z)
+    {
+        int n = 0;
+        ForFootprint(z, i => { if (Map.IsWater(i)) n++; });
+        return n;
     }
 
     /// <summary>Main deposit kind in a zone and the total amount left on its tiles.</summary>
@@ -134,7 +170,7 @@ public sealed partial class Simulation
     private void ZoneTick(Building z)
     {
         bool any = false;
-        ForFootprint(z, i => any |= Map.Amount[i] > 0 && Map.Deposit[i] != Deposit.None);
+        ForFootprint(z, i => any |= Harvestable(i));
         if (!any)
         {
             AddEvent(EventLevel.Info, "A harvest zone is worked out.", z.CenterX, z.CenterY);
@@ -151,11 +187,10 @@ public sealed partial class Simulation
     /// </summary>
     private void DoHarvest(Colonist c, Building z)
     {
-        bool tileOk = c.HarvestTile >= 0 && ZoneAt[c.HarvestTile] == z.Id + 1 && Map.Amount[c.HarvestTile] > 0
-                      && Map.Deposit[c.HarvestTile] != Deposit.None;
+        bool tileOk = c.HarvestTile >= 0 && ZoneAt[c.HarvestTile] == z.Id + 1 && Harvestable(c.HarvestTile);
         if (!tileOk) c.HarvestTile = PickHarvestTile(c, z);
 
-        Res tileRes = c.HarvestTile >= 0 ? DepositToRes(Map.Deposit[c.HarvestTile]) : Res.Count;
+        Res tileRes = c.HarvestTile >= 0 ? HarvestRes(c.HarvestTile) : Res.Count;
         if (c.CarryAmount > 0 && (c.CarryAmount >= HandCarry || c.HarvestTile < 0 || tileRes != c.CarryRes))
         {
             DeliverHarvest(c);
@@ -168,20 +203,23 @@ public sealed partial class Simulation
             return;
         }
 
-        int tx = c.HarvestTile % Map.W, ty = c.HarvestTile / Map.W;
-        if (!MoveTowardPoint(c, tx + 0.5f, ty + 0.5f, 6_000_000 + c.HarvestTile))
+        bool fishing = Map.IsWater(c.HarvestTile);
+        int spot = fishing ? ShoreSpot(c.HarvestTile, c.X, c.Y) : c.HarvestTile;
+        if (spot < 0) { c.HarvestTile = -1; return; }
+        int tx = spot % Map.W, ty = spot / Map.W;
+        if (!MoveTowardPoint(c, tx + 0.5f, ty + 0.5f, 6_000_000 + spot))
         {
             c.State = ColonistState.Idle;
-            c.Activity = "Walking to the harvest zone";
+            c.Activity = fishing ? "Walking to the fishing spot" : "Walking to the harvest zone";
             return;
         }
         z.WorkersPresent++;
         c.State = ColonistState.Working;
-        c.Activity = $"Harvesting {ResInfo.Name(tileRes).ToLowerInvariant()} by hand ({c.CarryAmount}/{HandCarry})";
-        c.HarvestProgress += Dt * MoraleFactor(c) * (c.Rest < 0.2f ? 0.6f : 1f) / HandHarvestSeconds;
+        c.Activity = fishing ? $"Fishing from the shore ({c.CarryAmount}/{HandCarry})" : $"Harvesting {ResInfo.Name(tileRes).ToLowerInvariant()} by hand ({c.CarryAmount}/{HandCarry})";
+        c.HarvestProgress += Dt * MoraleFactor(c) * (c.Rest < 0.2f ? 0.6f : 1f) / (fishing ? FishSeconds : HandHarvestSeconds);
         if (c.HarvestProgress < 1f) return;
         c.HarvestProgress = 0f;
-        int got = Map.TakeFromDeposit(c.HarvestTile, 1);
+        int got = fishing ? 1 : Map.TakeFromDeposit(c.HarvestTile, 1);
         if (got <= 0) { c.HarvestTile = -1; return; }
         c.CarryRes = tileRes;
         c.CarryAmount += got;
@@ -194,7 +232,7 @@ public sealed partial class Simulation
         float bestScore = float.MaxValue;
         ForFootprint(z, i =>
         {
-            if (Map.Amount[i] <= 0 || Map.Deposit[i] == Deposit.None) return;
+            if (!Harvestable(i)) return;
             bool taken = false;
             foreach (var o in Colonists)
                 if (o != c && o.Alive && o.HarvestTile == i) { taken = true; break; }
@@ -337,5 +375,55 @@ public sealed partial class Simulation
             RemoveBuilding(p);
             BuildingsVisualVersion++;
         }
+    }
+}
+
+public sealed partial class Simulation
+{
+    /// <summary>Plain-text description of one tile for the hold-right-click inspector.</summary>
+    public string DescribeTile(int tx, int ty)
+    {
+        if (!Map.InBounds(tx, ty)) return "Off the map";
+        int i = Map.Idx(tx, ty);
+        var sb = new System.Text.StringBuilder();
+        string ground = Map.Terrain[i] switch
+        {
+            Terrain.Water => Map.Bridged[i] ? "Water (bridged by a road)" : "Water",
+            Terrain.Rock => "Rock (can't build or walk)",
+            Terrain.Sand => "Sand",
+            Terrain.Moss => "Moss",
+            _ => "Ground",
+        };
+        sb.Append(ground);
+        if (Map.Fertile[i] && Map.IsLand(i)) sb.Append(" · fertile soil (farms)");
+        sb.Append(Map.InDome[i] ? "" : " · outside the shield");
+        sb.Append($"\nTile {tx}, {ty}");
+        if (Map.Deposit[i] != Deposit.None && Map.Amount[i] > 0)
+            sb.Append($"\nDeposit: {Map.Amount[i]} {ResInfo.Name(DepositToRes(Map.Deposit[i])).ToLowerInvariant()}");
+        if (BuildingAtTile(tx, ty) is { } b)
+        {
+            string state = b.Planned ? " (plan)" : b.UnderConstruction ? " (construction site)" : "";
+            sb.Append($"\nBuilding: {(b.Type == BType.Farm ? $"{Crops.Name(b.Crop)} farm" : b.Def.Name)}{state}");
+        }
+        if (PipeAtTile(tx, ty) is { } p) sb.Append(p.UnderConstruction ? "\nPipe underground (being laid)" : "\nPipe underground");
+        if (ZoneAtTile(tx, ty) is { } z) sb.Append(Map.IsWater(i) ? $"\nFishing zone ({WorkersAssigned(z)} workers): raw meat, never runs out" : $"\nHand-harvest zone ({WorkersAssigned(z)} workers)");
+        if (PileAtTile(tx, ty) is { } pile)
+        {
+            sb.Append("\nOn the ground:");
+            for (int r = 0; r < (int)Res.Count; r++)
+            {
+                int n = pile.Store.Whole((Res)r);
+                if (n > 0) sb.Append($"\n  {n} {ResInfo.Name((Res)r).ToLowerInvariant()}");
+            }
+        }
+        int people = 0;
+        foreach (var c in Colonists)
+            if (c.Alive && !c.Indoors && (int)MathF.Floor(c.X) == tx && (int)MathF.Floor(c.Y) == ty) people++;
+        if (people > 0) sb.Append($"\n{people} colonist{(people > 1 ? "s" : "")} here");
+        int aliens = 0;
+        foreach (var a in Aliens)
+            if (a.Alive && (int)MathF.Floor(a.X) == tx && (int)MathF.Floor(a.Y) == ty) aliens++;
+        if (aliens > 0) sb.Append($"\n{aliens} alien{(aliens > 1 ? "s" : "")} here");
+        return sb.ToString();
     }
 }
