@@ -1,0 +1,284 @@
+using System;
+using System.Collections.Generic;
+using Biosphere.Sim;
+using Godot;
+
+namespace Biosphere;
+
+/// <summary>
+/// Optional command-line switches for testing, passed after "--":
+///   --autostart            skip the menu with default settings
+///   --seed=TEXT            seed for --autostart
+///   --overlay              turn on the power overlay
+///   --select=TYPE          select the first building of a type (e.g. Smelter)
+///   --zoom=F               camera zoom (1 = 16 px per tile)
+///   --speed=N              start at speed N (0-3)
+///   --skip-to=FRACTION     jump the clock to a time of day (0.69 = just before night)
+///   --day=N                set the day counter (raids start on day 2 on Standard)
+///   --screenshot=PATH      save a PNG after --shot-delay seconds, then quit
+///   --shot-delay=SECONDS   default 3
+///   --menu-shot            take the screenshot on the menu instead
+///   --run=SECONDS          fast-forward the simulation before showing it
+///   --tool=gather|priority select a map tool (priority also paints a demo patch)
+///   --focus=TYPE           centre the camera on the first building of a type
+///   --harvest              order a hand-harvest zone on the nearest deposit (before --run)
+///   --staffing             turn on the Tab staffing overlay
+///   --pipes                turn on the pipe overlay
+///   --inspect              show the hold-right-click tile info on the first harvest zone
+///   --rules                open the colony rules panel
+///   --fish                 order a fishing zone on the nearest shore water (before --run)
+///   --food                 add a powered kitchen and a stable near the lander (before --run)
+/// </summary>
+public static class DevFlags
+{
+    public static void Apply(Main main)
+    {
+        var args = new Dictionary<string, string>();
+        foreach (string a in OS.GetCmdlineUserArgs())
+        {
+            string s = a.TrimStart('-');
+            int eq = s.IndexOf('=');
+            if (eq < 0) args[s] = "";
+            else args[s[..eq]] = s[(eq + 1)..];
+        }
+        if (args.Count == 0) return;
+
+        if (args.ContainsKey("autostart") && !args.ContainsKey("menu-shot"))
+        {
+            var settings = MapSettings.FromPreset(Difficulty.Standard, args.TryGetValue("seed", out var seed) ? seed : "suits");
+            var game = main.StartGameNow(settings);
+            if (args.TryGetValue("speed", out var sp)) game.SetSpeed(int.Parse(sp));
+            if (args.ContainsKey("demo")) DemoBase(game.Sim);
+            if (args.ContainsKey("harvest")) DemoHarvest(game.Sim);
+            if (args.ContainsKey("fish")) DemoFish(game.Sim);
+            if (args.ContainsKey("food")) DemoFood(game.Sim);
+            if (args.TryGetValue("run", out var run))
+            {
+                int ticks = (int)(float.Parse(run, System.Globalization.CultureInfo.InvariantCulture) * Simulation.TickRate);
+                for (int i = 0; i < ticks && !game.Sim.IsGameOver; i++) { game.Sim.Tick(); game.Sim.PendingShots.Clear(); }
+            }
+            if (args.TryGetValue("skip-to", out var t)) game.Sim.Day.TimeOfDay = float.Parse(t, System.Globalization.CultureInfo.InvariantCulture);
+            if (args.TryGetValue("day", out var day)) game.Sim.Day.Day = int.Parse(day);
+            if (args.TryGetValue("tool", out var tool))
+            {
+                if (tool == "priority")
+                {
+                    game.SetTool(View.Tool.Priority);
+                    int cx = (int)game.Sim.Map.CenterX, cy = (int)game.Sim.Map.CenterY;
+                    game.Sim.PaintPriority(cx - 14, cy + 3, cx - 6, cy + 9, 8);
+                    game.Sim.PaintPriority(cx + 6, cy - 10, cx + 12, cy - 5, 2);
+                }
+                else if (tool == "gather") game.SetTool(View.Tool.Gather);
+                else if (tool == "farm")
+                {
+                    game.BeginFarmPaint();
+                    game.FarmCrop = Crop.Fruit;
+                    foreach (int i in FertileBlob(game.Sim, 16, 18)) game.FarmTiles.Add(i);
+                }
+            }
+            if (args.TryGetValue("focus", out var focus) && Enum.TryParse<BType>(focus, true, out var focusType))
+                foreach (var b in game.Sim.Buildings)
+                    if (b != null && b.Type == focusType) { game.JumpTo(b.CenterX, b.CenterY); break; }
+            if (args.ContainsKey("staffing")) game.ToggleStaffOverlay();
+            if (args.ContainsKey("pipes")) game.TogglePipeOverlay();
+            if (args.ContainsKey("inspect"))
+                foreach (var b in game.Sim.Buildings)
+                    if (b != null && b.Alive && b.Type == BType.HarvestZone) { var (ix, iy) = b.Anchor; game.DevInspect(ix, iy); break; }
+            if (args.ContainsKey("rules")) game.CallDeferred(View.GameScreen.MethodName.DevRules);
+            if (args.ContainsKey("overlay")) game.CallDeferred(View.GameScreen.MethodName.TogglePowerOverlay);
+            if (args.TryGetValue("select", out var sel) && Enum.TryParse<BType>(sel, true, out var selType))
+                foreach (var b in game.Sim.Buildings)
+                    if (b != null && b.Type == selType) { game.SelectBuilding(b); break; }
+            if (args.TryGetValue("zoom", out var z))
+            {
+                var cam = game.GetNode<Godot.Camera2D>("Camera");
+                float zf = float.Parse(z, System.Globalization.CultureInfo.InvariantCulture);
+                cam.Zoom = new Vector2(zf, zf);
+            }
+        }
+
+        if (args.TryGetValue("screenshot", out var path))
+        {
+            float delay = args.TryGetValue("shot-delay", out var d) ? float.Parse(d, System.Globalization.CultureInfo.InvariantCulture) : 3f;
+            var timer = main.GetTree().CreateTimer(delay);
+            timer.Timeout += () =>
+            {
+                var img = main.GetViewport().GetTexture().GetImage();
+                img.SavePng(path);
+                if (main.GetNodeOrNull<View.GameScreen>("Game") is { } g)
+                    foreach (var a in g.Sim.Aliens) GD.Print($"alien {a.Kind} at {a.X:0.0},{a.Y:0.0} hp {a.Hp:0}");
+                GD.Print($"Saved screenshot to {path}");
+                main.GetTree().Quit();
+            };
+        }
+    }
+
+    /// <summary>Places a few buildings around the start so screenshots show something.</summary>
+    private static void DemoBase(Simulation sim)
+    {
+        void Near(BType type, float minR)
+        {
+            for (float r = minR; r < 40; r += 1)
+            for (float a = 0; a < MathF.Tau; a += 0.2f)
+            {
+                int x = (int)(sim.Map.CenterX + MathF.Cos(a) * r), y = (int)(sim.Map.CenterY + MathF.Sin(a) * r);
+                if (sim.Place(type, x, y) != null) return;
+            }
+        }
+        Building NearB(BType type, float minR)
+        {
+            for (float r = minR; r < 45; r += 1)
+            for (float a = 0; a < MathF.Tau; a += 0.1f)
+            {
+                int x = (int)(sim.Map.CenterX + MathF.Cos(a) * r), y = (int)(sim.Map.CenterY + MathF.Sin(a) * r);
+                if (sim.CanPlace(type, x, y, out _)) return sim.Place(type, x, y);
+            }
+            return null;
+        }
+        NearB(BType.Well, 4);
+        var warehouse = NearB(BType.Warehouse, 6);
+        Near(BType.Habitat, 6);
+        NearB(BType.GroceryStore, 5);
+        var farm = NearB(BType.Farm, 8);
+        var mine = NearB(BType.Mine, 5);
+        var smelter = NearB(BType.Smelter, 4);
+        var resin = NearB(BType.ResinHarvester, 5);
+        // A painted grain field in an irregular shape.
+        var grain = sim.PlaceFarm(FertileBlob(sim, 22, 6), Crop.Grain);
+        foreach (var b in new[] { farm, mine, smelter, resin, grain })
+            if (b != null) sim.SetBuildingGather(b, true);
+        for (int i = 0; i < 6; i++) Near(BType.Wall, 9);
+
+        // Water: a pump on the shore, a drink station on a pipe beside it, and a tank further in.
+        Building pump = null;
+        for (int y = 2; y < sim.Map.H - 2 && pump == null; y++)
+        for (int x = 2; x < sim.Map.W - 2 && pump == null; x++)
+        {
+            if (Math.Abs(x - sim.Map.CenterX) + Math.Abs(y - sim.Map.CenterY) > 40) continue;
+            if (!sim.CanPlace(BType.WaterPump, x, y, out _)) continue;
+            foreach (var (dx, dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+            {
+                int lx = x + dx, ly = y + dy, px = lx + dx, py = ly + dy;
+                int tx = lx + 2 * dx - (dx < 0 ? 1 : 0), ty = ly + 2 * dy - (dy < 0 ? 1 : 0);
+                if (!sim.CanPlace(BType.Pipe, lx, ly, out _) || !sim.CanPlace(BType.DrinkStation, lx, ly, out _)) continue;
+                if (!sim.CanPlace(BType.Pipe, px, py, out _) || !sim.CanPlace(BType.WaterTank, tx, ty, out _)) continue;
+                pump = sim.Place(BType.WaterPump, x, y);
+                sim.Place(BType.Pipe, lx, ly);
+                sim.Place(BType.DrinkStation, lx, ly);
+                sim.Place(BType.Pipe, px, py);
+                sim.Place(BType.WaterTank, tx, ty);
+                break;
+            }
+        }
+        // A short pier out over the water next to the pump.
+        if (pump != null)
+            foreach (var (dx, dy) in new[] { (0, 1), (0, -1), (1, 0), (-1, 0) })
+            {
+                int i = sim.Map.Idx(pump.X + dx, pump.Y + dy);
+                if (sim.Map.IsWater(i) && sim.CanPlace(BType.Road, pump.X + dx, pump.Y + dy, out _)) { sim.Place(BType.Road, pump.X + dx, pump.Y + dy); break; }
+            }
+        ConnectPower(sim, smelter);
+        ConnectPower(sim, pump);
+        sim.DamageBuilding(sim.ShieldGenerator, 2500);
+        sim.SetRepairOrder(sim.ShieldGenerator, true);
+        // A planned expansion: outlines only until Start Job.
+        for (int k = 0; k < 2; k++)
+            for (float r = 13; r < 40; r += 1)
+            {
+                int x = (int)sim.Map.CenterX - (int)r, y = (int)sim.Map.CenterY + 4 + k * 4;
+                if (sim.Place(BType.Habitat, x, y, plan: true) != null) break;
+            }
+    }
+
+    /// <summary>Fertile free tiles spreading out from the first one found past a radius.</summary>
+    private static List<int> FertileBlob(Simulation sim, int count, float minR)
+    {
+        var result = new List<int>();
+        int seed = -1;
+        for (float r = minR; r < 45 && seed < 0; r += 1)
+        for (float a = 0; a < MathF.Tau && seed < 0; a += 0.05f)
+        {
+            int x = (int)(sim.Map.CenterX + MathF.Cos(a) * r), y = (int)(sim.Map.CenterY + MathF.Sin(a) * r);
+            if (sim.CanFarmTile(x, y, out _)) seed = sim.Map.Idx(x, y);
+        }
+        if (seed < 0) return result;
+        var queue = new Queue<int>();
+        queue.Enqueue(seed);
+        var seen = new HashSet<int> { seed };
+        while (queue.Count > 0 && result.Count < count)
+        {
+            int i = queue.Dequeue();
+            int x = i % sim.Map.W, y = i / sim.Map.W;
+            if (!sim.CanFarmTile(x, y, out _)) continue;
+            result.Add(i);
+            foreach (var (dx, dy) in new[] { (1, 0), (0, 1), (-1, 0), (0, -1) })
+            {
+                int n = sim.Map.Idx(x + dx, y + dy);
+                if (seen.Add(n)) queue.Enqueue(n);
+            }
+        }
+        return result;
+    }
+
+    private static void ConnectPower(Simulation sim, Building b)
+    {
+        if (b == null) return;
+        float x0 = sim.Lander.CenterX, y0 = sim.Lander.CenterY, x1 = b.CenterX, y1 = b.CenterY;
+        float len = MathF.Sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
+        int steps = (int)MathF.Ceiling(len / 5f);
+        for (int k = 1; k <= steps; k++)
+        {
+            float f = k / (float)steps;
+            int px = (int)(x0 + (x1 - x0) * f), py = (int)(y0 + (y1 - y0) * f);
+            bool placed = false;
+            for (int r = 0; r < 4 && !placed; r++)
+            for (int dy = -r; dy <= r && !placed; dy++)
+            for (int dx = -r; dx <= r && !placed; dx++)
+                placed = sim.Place(BType.PowerPole, px + dx, py + dy) != null;
+        }
+    }
+
+    private static void DemoHarvest(Simulation sim)
+    {
+        int cx = (int)sim.Map.CenterX, cy = (int)sim.Map.CenterY;
+        for (int r = 4; r < 40; r++)
+        for (int dy = -r; dy <= r; dy++)
+        for (int dx = -r; dx <= r; dx++)
+        {
+            if (Math.Max(Math.Abs(dx), Math.Abs(dy)) != r || !sim.CanHarvestTile(cx + dx, cy + dy)) continue;
+            sim.OrderHarvest(cx + dx - 2, cy + dy - 1, cx + dx + 2, cy + dy + 1);
+            return;
+        }
+    }
+
+    private static void DemoFish(Simulation sim)
+    {
+        for (float r = 3; r < 60; r += 1)
+        for (float a = 0; a < MathF.Tau; a += 0.05f)
+        {
+            int x = (int)(sim.Map.CenterX + MathF.Cos(a) * r), y = (int)(sim.Map.CenterY + MathF.Sin(a) * r);
+            if (!sim.Map.InBounds(x, y) || !sim.Map.IsWater(sim.Map.Idx(x, y)) || !sim.CanHarvestTile(x, y)) continue;
+            sim.OrderHarvest(x - 2, y - 2, x + 2, y + 2);
+            return;
+        }
+    }
+
+    private static void DemoFood(Simulation sim)
+    {
+        var l = sim.Lander;
+        bool kitchen = false;
+        for (float r = 3; r < 12 && !kitchen; r += 1)
+        for (float a = 0; a < MathF.Tau && !kitchen; a += 0.2f)
+        {
+            int x = (int)(l.CenterX + MathF.Cos(a) * r), y = (int)(l.CenterY + MathF.Sin(a) * r);
+            if (sim.CanPlace(BType.Kitchen, x, y, out _)) kitchen = sim.Place(BType.Kitchen, x, y) != null;
+        }
+        for (float r = 8; r < 30; r += 1)
+        {
+            int x = (int)(l.CenterX - r), y = (int)l.CenterY + 4;
+            if (sim.CanPlace(BType.Stable, x, y, out _)) { sim.Place(BType.Stable, x, y); break; }
+        }
+        l.Store.Add(Res.Grain, 80);
+        l.Store.Add(Res.Meat, 20);
+    }
+}

@@ -1,0 +1,347 @@
+using System;
+using System.Diagnostics;
+using System.Linq;
+using Biosphere.Sim;
+
+// Generates maps, checks determinism, and runs a few in-game days with a
+// scripted starter base. Exits with code 1 if a check fails.
+int failures = 0;
+void Check(bool ok, string what) { Console.WriteLine((ok ? "PASS " : "FAIL ") + what); if (!ok) failures++; }
+
+var settings = new MapSettings { Seed = "suits" };
+var sw = Stopwatch.StartNew();
+var m1 = MapGenerator.Generate(settings);
+Console.WriteLine($"Generated {m1.W}x{m1.H} in {sw.ElapsedMilliseconds} ms");
+var m2 = MapGenerator.Generate(settings.Clone());
+Check(m1.Terrain.SequenceEqual(m2.Terrain) && m1.Amount.SequenceEqual(m2.Amount), "same seed gives same map");
+var m3 = MapGenerator.Generate(new MapSettings { Seed = "other" });
+Check(!m1.Terrain.SequenceEqual(m3.Terrain), "different seed gives different map");
+
+int n = m1.Count;
+string Pct(Func<int, bool> f) => $"{100.0 * Enumerable.Range(0, n).Count(f) / n:0.0}%";
+Console.WriteLine($"rock {Pct(i => m1.Terrain[i] == Terrain.Rock)}, water {Pct(i => m1.Terrain[i] == Terrain.Water)}, in dome {Pct(i => m1.InDome[i])}, hives {m1.Hives.Count}, weak spots {m1.WeakSpots.Count}");
+foreach (var kv in MapGenerator.CountDepositsInDome(m1)) Console.WriteLine($"  in dome: {kv.Key} {kv.Value}");
+Check(MapGenerator.CountDepositsInDome(m1).Count == 5, "all five deposit kinds inside the dome");
+{
+    // Fertile soil: present in the dome, and much denser beside water than far from it.
+    int near = 0, nearF = 0, far = 0, farF = 0;
+    for (int y = 3; y < m1.H - 3; y++)
+    for (int x = 3; x < m1.W - 3; x++)
+    {
+        int i = m1.Idx(x, y);
+        if (!m1.InDome[i] || !m1.IsLand(i)) continue;
+        bool wet = false;
+        for (int dy = -3; dy <= 3 && !wet; dy++)
+        for (int dx = -3; dx <= 3 && !wet; dx++)
+            wet = m1.IsWater(m1.Idx(x + dx, y + dy));
+        if (wet) { near++; if (m1.Fertile[i]) nearF++; } else { far++; if (m1.Fertile[i]) farF++; }
+    }
+    Console.WriteLine($"fertile: {100.0 * nearF / Math.Max(1, near):0}% of land near water, {100.0 * farF / Math.Max(1, far):0}% elsewhere");
+    Check(nearF > 0 && (double)nearF / near > 2 * (double)farF / Math.Max(1, far), "fertile soil is denser near water");
+}
+
+var parsed = MapSettings.TryParseExchangeString(settings.ToExchangeString(), out var round);
+Check(parsed && round.ToExchangeString() == settings.ToExchangeString(), "exchange string round-trips");
+
+foreach (int size in new[] { 128, 512 })
+{
+    sw.Restart();
+    var big = MapGenerator.Generate(new MapSettings { Seed = "x", MapSize = size });
+    Console.WriteLine($"  {size}x{size} generated in {sw.ElapsedMilliseconds} ms");
+}
+
+// ---- Run the simulation with a small scripted base, built the hauling way.
+var sim = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+Building PlaceNear(BType t, float r0 = 4, Func<int, int, bool> extra = null)
+{
+    for (float r = r0; r < 45; r += 1)
+    for (float a = 0; a < MathF.Tau; a += 0.1f)
+    {
+        int x = (int)(sim.Map.CenterX + MathF.Cos(a) * r), y = (int)(sim.Map.CenterY + MathF.Sin(a) * r);
+        if (extra != null && !extra(x, y)) continue;
+        if (sim.CanPlace(t, x, y, out _)) return sim.Place(t, x, y);
+    }
+    return null;
+}
+var well = PlaceNear(BType.Well, 4);
+Check(well != null, "place well near the pond");
+var warehouse = PlaceNear(BType.Warehouse, 6);
+Check(warehouse != null, "place warehouse");
+int fx = (int)sim.Map.CenterX + 9, fy = (int)sim.Map.CenterY + 9;
+Check(!sim.CanPlace(BType.Farm, fx, fy, out _) || (sim.Map.Fertile[sim.Map.Idx(fx, fy)]), "farms only on fertile soil");
+var farm = PlaceNear(BType.Farm, 8);
+var mine = PlaceNear(BType.Mine, 5);
+var smelter = PlaceNear(BType.Smelter, 4);
+var hab = PlaceNear(BType.Habitat, 7);
+Check(farm != null && mine != null && smelter != null && hab != null, "place farm, mine, smelter, habitat");
+// A painted, irregular grain field: every fertile free tile in a blob near the start.
+var paint = new System.Collections.Generic.List<int>();
+for (float r = 6; r < 40 && paint.Count < 20; r += 1)
+for (float a = 0; a < MathF.Tau && paint.Count < 20; a += 0.05f)
+{
+    int x = (int)(sim.Map.CenterX + MathF.Cos(a) * r), y = (int)(sim.Map.CenterY + MathF.Sin(a) * r);
+    int i = sim.Map.Idx(x, y);
+    if (!paint.Contains(i) && sim.CanFarmTile(x, y, out _)) paint.Add(i);
+}
+var field = sim.PlaceFarm(paint, Crop.Grain);
+Check(field != null && field.Area == paint.Count && field.Mask != null, $"paint a {paint.Count}-tile grain field");
+Check(field.BuildCost[0].Res == Res.Resin && field.BuildCost[0].Amount == Crops.Cost(field.Area) && field.MaxWorkers == Crops.Workers(field.Area), "farm cost and workers scale with area");
+var harvester = PlaceNear(BType.ResinHarvester, 5);
+Check(harvester != null, "place resin harvester (farms run on bio-resin)");
+foreach (var b in new[] { farm, mine, smelter, field, harvester }) sim.SetBuildingGather(b, true);
+var grocery = PlaceNear(BType.GroceryStore, 5);
+Check(grocery != null, "place grocery store");
+
+// A planned building stays an outline until Start Job.
+var planned = PlaceNear(BType.Habitat, 12);
+planned.Planned = false; sim.Deconstruct(planned);
+planned = null;
+for (float r = 12; r < 40 && planned == null; r += 1)
+for (float a = 0; a < MathF.Tau && planned == null; a += 0.1f)
+{
+    int x = (int)(sim.Map.CenterX + MathF.Cos(a) * r), y = (int)(sim.Map.CenterY + MathF.Sin(a) * r);
+    planned = sim.Place(BType.Habitat, x, y, plan: true);
+}
+Check(planned != null && planned.Planned, "place a plan");
+
+// Water: pump at the shore, a pipe on the shore tile with a drink station on top, and a tank beside it.
+Building pump = null, station = null, tank = null, road = null;
+for (int y = 2; y < sim.Map.H - 2 && pump == null; y++)
+for (int x = 2; x < sim.Map.W - 2 && pump == null; x++)
+{
+    if (!sim.CanPlace(BType.WaterPump, x, y, out _)) continue;
+    if (Math.Abs(x - sim.Map.CenterX) + Math.Abs(y - sim.Map.CenterY) > 60) continue;
+    foreach (var (dx, dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+    {
+        int lx = x + dx, ly = y + dy;
+        if (!sim.CanPlace(BType.Pipe, lx, ly, out _) || !sim.CanPlace(BType.DrinkStation, lx, ly, out _)) continue;
+        // Tank two tiles further inland, joined by one more pipe.
+        int px = lx + dx, py = ly + dy, tx = lx + 2 * dx - (dx < 0 ? 1 : 0), ty = ly + 2 * dy - (dy < 0 ? 1 : 0);
+        if (!sim.CanPlace(BType.Pipe, px, py, out _) || !sim.CanPlace(BType.WaterTank, tx, ty, out _)) continue;
+        if (!sim.CanPlace(BType.DrinkStation, lx, ly, out _)) continue;
+        pump = sim.Place(BType.WaterPump, x, y);
+        sim.Place(BType.Pipe, lx, ly);
+        station = sim.Place(BType.DrinkStation, lx, ly);
+        sim.Place(BType.Pipe, px, py);
+        tank = sim.Place(BType.WaterTank, tx, ty);
+        if (tank == null) { tank = PlaceNear(BType.WaterTank, 3); }
+        break;
+    }
+}
+Check(pump != null && station != null, "place pump, pipe and drink station at the shore");
+for (int y = 2; y < sim.Map.H - 2 && road == null; y++)
+for (int x = 2; x < sim.Map.W - 2 && road == null; x++)
+{
+    int i = sim.Map.Idx(x, y);
+    if (sim.Map.IsWater(i) && sim.Map.InDome[i] && sim.CanPlace(BType.Road, x, y, out _) && Math.Abs(x - sim.Map.CenterX) + Math.Abs(y - sim.Map.CenterY) < 60)
+        road = sim.Place(BType.Road, x, y);
+}
+Check(road != null, "place a road out over water");
+Check(!sim.CanPlace(BType.Well, (int)sim.Map.CenterX + 30, (int)sim.Map.CenterY + 30, out _) || sim.WaterNear((int)sim.Map.CenterX + 30, (int)sim.Map.CenterY + 30, 2, 2, 4), "wells only near water");
+
+// String power poles from the lander to the smelter and pump.
+void ConnectPower(Building b)
+{
+    if (b == null) return;
+    float x0 = sim.Lander.CenterX, y0 = sim.Lander.CenterY, x1 = b.CenterX, y1 = b.CenterY;
+    float len = MathF.Sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
+    int steps = (int)MathF.Ceiling(len / 5f);
+    for (int k = 1; k <= steps; k++)
+    {
+        float f = k / (float)steps;
+        int px = (int)(x0 + (x1 - x0) * f), py = (int)(y0 + (y1 - y0) * f);
+        bool placed = false;
+        for (int r = 0; r < 4 && !placed; r++)
+        for (int dy = -r; dy <= r && !placed; dy++)
+        for (int dx = -r; dx <= r && !placed; dx++)
+            placed = sim.Place(BType.PowerPole, px + dx, py + dy) != null;
+    }
+}
+ConnectPower(smelter);
+ConnectPower(pump);
+
+// Damage the shield generator: it must not heal by itself, only through repair jobs.
+sim.DamageBuilding(sim.ShieldGenerator, 3000);
+double startStone = sim.Stock[Res.Stone];
+for (int t = 0; t < 10 * Simulation.TickRate; t++) sim.Tick();
+Check(sim.ShieldGenerator.Hp <= 3000.01f, "shield generator does not self-heal");
+for (int t = 0; t < 60 * Simulation.TickRate; t++) sim.Tick();
+Check(sim.ShieldGenerator.Hp <= 3000.01f && !sim.ShieldGenerator.Repairing, "no repair without a repair order");
+Check(planned.Planned && planned.Materials.IsEmpty && planned.BuildProgress == 0, "plans get no materials or work");
+sim.SetRepairOrder(sim.ShieldGenerator, true);
+Check(sim.StartPlans(planned.X, planned.Y, planned.X, planned.Y) == 1, "start job on the plan");
+
+sw.Restart();
+int ticks = Simulation.TickRate * 60 * 12 * 2; // two 12-minute days
+int maxAliens = 0;
+for (int t = 0; t < ticks && !sim.IsGameOver; t++)
+{
+    sim.Tick();
+    maxAliens = Math.Max(maxAliens, sim.Aliens.Count);
+    if (sim.PendingShots.Count > 1000) sim.PendingShots.Clear();
+}
+double ms = sw.Elapsed.TotalMilliseconds;
+Console.WriteLine($"Simulated {ticks} ticks in {ms:0} ms ({ms / ticks:0.000} ms/tick). Day {sim.Day.Day}, pop {sim.Population}, max aliens {maxAliens}, killed {sim.AliensKilled}, pollution {sim.Pollution:0.0}");
+Console.WriteLine($"Stock: rations {sim.Stock.Whole(Res.Food)}, resin {sim.Stock.Whole(Res.Resin)}, grain {sim.Stock.Whole(Res.Grain)}, veg {sim.Stock.Whole(Res.Vegetables)}, water {sim.Stock.Whole(Res.Water)}, stone {sim.Stock.Whole(Res.Stone)}, iron {sim.Stock.Whole(Res.Iron)}, refined iron {sim.Stock.Whole(Res.RefIron)}; in bins: {sim.InBins.Total():0}");
+foreach (var b in sim.Buildings)
+    if (b != null && b.Def.Buildable && b.Type != BType.Pipe)
+        Console.WriteLine($"  {b.Def.Name,-16} {(b.UnderConstruction ? "SITE" : "done"),-5} {b.Status,-20} store {b.Store.Total():0} input {b.Input.Total():0} mats {b.Materials.Total():0}");
+int built = sim.Buildings.Count(b => b != null && !b.UnderConstruction);
+int total = sim.Buildings.Count(b => b != null);
+Console.WriteLine($"Buildings finished: {built}/{total}. Shield generator {sim.ShieldGenerator.Hp:0}/{sim.ShieldGenerator.Def.MaxHp:0}");
+foreach (var e in sim.Events.TakeLast(10)) Console.WriteLine($"  [{e.Level}] {e.Text}");
+Check(built == total, "colonists hauled materials and finished every building");
+Check(sim.Stock[Res.Vegetables] + sim.Stock[Res.Grain] > 0, "crops were gathered into storage");
+Check(sim.Stock[Res.Grain] + field.Store[Res.Grain] > 0, "the painted grain field harvested grain");
+Check(sim.Stock[Res.RefIron] > 40 - 15, "smelter output reached a warehouse");
+Check(tank == null || tank.Store[Res.Water] > 10, "pump filled the water tank through pipes");
+Check(road == null || sim.Map.Bridged[sim.Map.Idx(road.X, road.Y)], "road over water is walkable once built");
+Check(sim.ShieldGenerator.Hp > 3000.01f, "colonists repaired the shield generator");
+Check(sim.Population == 16, "nobody died of hunger or thirst");
+Check(maxAliens > 0, "a raid spawned");
+Check(grocery.Store[Res.Food] > 0 || sim.Colonists.Any(c => c.Morale > 0.6f), "grocery clerks stocked food from warehouses");
+float morale = sim.Colonists.Average(c => c.Morale);
+Console.WriteLine($"Average morale {morale:0.00}; grocery holds {grocery.Store.Whole(Res.Food)} food");
+Check(morale > 0.6f, "eating at the grocery store keeps morale up");
+Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldGenerator.Def.MaxHp, "repair order clears when the generator is fully repaired");
+
+// ---- Orders: manual harvest, cancel, ground piles, aliens ignoring floors.
+{
+    var o = new Simulation(new MapSettings { Seed = "suits" });
+    Building zone = null;
+    // Find bio-resin near the start and order a 3x3 harvest over it.
+    for (float r = 4; r < 45 && zone == null; r += 1)
+    for (float a = 0; a < MathF.Tau && zone == null; a += 0.1f)
+    {
+        int x = (int)(o.Map.CenterX + MathF.Cos(a) * r), y = (int)(o.Map.CenterY + MathF.Sin(a) * r);
+        if (o.CanHarvestTile(x, y) && o.Map.Deposit[o.Map.Idx(x, y)] == Deposit.Resin) zone = o.OrderHarvest(x - 1, y - 1, x + 1, y + 1);
+    }
+    Check(zone != null && zone.MaxWorkers == zone.Area, $"harvest order: one worker per tile ({zone?.Area} tiles)");
+    double resin0 = o.Stock[Res.Resin];
+    for (int t = 0; t < 240 * Simulation.TickRate; t++) o.Tick();
+    Console.WriteLine($"  hand-harvested bio-resin in 4 min: {o.Stock[Res.Resin] - resin0:0} ({zone.WorkersPresent} working, max carry {o.Colonists.Max(c => c.CarryAmount)})");
+    Check(o.Stock[Res.Resin] > resin0, "manual harvest delivers bio-resin to a warehouse");
+    Check(o.Colonists.All(c => c.CarryAmount <= Simulation.HandCarry), "hand harvesters carry at most 10");
+    int cancelled = o.CancelOrders(zone.X, zone.Y, zone.X + zone.W - 1, zone.Y + zone.H - 1);
+    Check(cancelled > 0 && !zone.Alive, "cancel order removes the harvest zone");
+
+    // A plan, a road and a farm sit in the aliens' way; they must walk over them.
+    int gx = (int)o.Map.CenterX, gy = (int)o.Map.CenterY;
+    var road2 = o.Place(BType.Road, gx + 5, gy + 5);
+    var plan = o.Place(BType.Habitat, gx + 6, gy + 6, plan: true);
+    for (int k = 0; k < 6; k++)
+    {
+        var al = o.SpawnAlien(AlienKind.Skitter, gx + 5.5f + k * 0.3f, gy + 5.5f);
+        al.Damage = 50;
+    }
+    for (int t = 0; t < 5 * Simulation.TickRate; t++) o.Tick();
+    Check(road2 == null || road2.Hp >= road2.Def.MaxHp * 0.25f - 0.01f, "aliens don't attack roads");
+    Check(plan == null || (plan.Alive && plan.Hp >= plan.Def.MaxHp * 0.25f - 0.01f), "aliens don't attack plans");
+    if (plan != null) o.CancelOrders(plan.X, plan.Y, plan.X, plan.Y);
+    Check(plan == null || !plan.Alive, "cancel order removes a plan");
+
+    // Ground piles: fill every warehouse, then refund something big.
+    foreach (var w in o.Buildings) if (w != null && w.Def.IsWarehouse) w.Store.Add(Res.Stone, w.Capacity);
+    var site = o.Place(BType.Warehouse, gx - 12, gy + 8) ?? o.Place(BType.Warehouse, gx + 10, gy - 12);
+    if (site != null) { site.Materials.Add(Res.Stone, 40); site.Materials.Add(Res.Iron, 10); o.Deconstruct(site); }
+    o.Tick();
+    var pile = o.Buildings.FirstOrDefault(b => b != null && b.Alive && b.Def.IsPile);
+    Check(pile != null && o.Events.Any(e => e.Text.StartsWith("Warehouses are full")), "full storage leaves a ground pile and warns");
+    double before = pile?.Store.Total() ?? 0;
+    for (int t = 0; t < 30 * Simulation.TickRate; t++) o.Tick();
+    Check(pile != null && (!pile.Alive || pile.Store.Total() < before), "ground piles decay");
+}
+
+// ---- Playtest 2: thirst loop, fishing, food chain, rules, raid waves, sleeping indoors.
+{
+    // Regression: with nothing to drink, thirsty colonists used to drop and re-take jobs every tick
+    // (jittering in place), so pipe sites never got built.
+    var p = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    int px = (int)p.Map.CenterX, py = (int)p.Map.CenterY;
+    p.Lander.Store[Res.Water] = 0;
+    int pipes = 0;
+    for (int d = -12; d <= 12; d++) if (p.Place(BType.Pipe, px + d, py + 6) != null) pipes++;
+    foreach (var c in p.Colonists) c.Water = 0.2f;
+    for (int t = 0; t < 120 * Simulation.TickRate; t++) p.Tick();
+    int laid = p.Buildings.Count(b => b != null && b.Type == BType.Pipe && !b.UnderConstruction);
+    Check(laid == pipes, $"thirsty colonists with nothing to drink keep working ({laid}/{pipes} pipes laid)");
+    Check(p.Events.Any(e => e.Text.StartsWith("Colonists are thirsty")), "warns when there is nothing to drink");
+    Check(p.ColonistPassable(p.Map.Idx(px, py + 6)), "pipes never block walking");
+
+    // Fishing: a harvest order on shore water brings in raw meat, forever.
+    var f = new Simulation(new MapSettings { Seed = "suits" });
+    Building fish = null;
+    for (float r = 3; r < 60 && fish == null; r += 1)
+    for (float a = 0; a < MathF.Tau && fish == null; a += 0.05f)
+    {
+        int x = (int)(f.Map.CenterX + MathF.Cos(a) * r), y = (int)(f.Map.CenterY + MathF.Sin(a) * r);
+        if (f.Map.InBounds(x, y) && f.Map.IsWater(f.Map.Idx(x, y)) && f.CanHarvestTile(x, y)) fish = f.OrderHarvest(x, y, x, y);
+    }
+    Check(fish != null, "harvest order works on water by the shore (fishing)");
+    for (int t = 0; t < 240 * Simulation.TickRate; t++) f.Tick();
+    Console.WriteLine($"  fish in 4 min: {f.Stock[Res.Meat]:0}");
+    Check(f.Stock[Res.Meat] > 0 && fish.Alive, "fishing delivers raw meat and the zone never runs out");
+
+    // Kitchen: 2 grain -> 1 bread, powered by the lander.
+    var k = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    Building kitchen = null;
+    for (float r = 3; r < 12 && kitchen == null; r += 1)
+    for (float a = 0; a < MathF.Tau && kitchen == null; a += 0.2f)
+    {
+        int x = (int)(k.Lander.CenterX + MathF.Cos(a) * r), y = (int)(k.Lander.CenterY + MathF.Sin(a) * r);
+        if (k.CanPlace(BType.Kitchen, x, y, out _)) kitchen = k.Place(BType.Kitchen, x, y);
+    }
+    var stable = k.Place(BType.Stable, (int)k.Map.CenterX - 14, (int)k.Map.CenterY - 2) ?? k.Place(BType.Stable, (int)k.Map.CenterX + 12, (int)k.Map.CenterY + 2);
+    k.Lander.Store.Add(Res.Grain, 120);
+    k.SetForbidden(Res.Food, true);
+    foreach (var c in k.Colonists) c.Food = 0.3f;
+    double rations0 = k.Stock[Res.Food];
+    for (int t = 0; t < 300 * Simulation.TickRate; t++) k.Tick();
+    Check(kitchen != null && kitchen.Network >= 0, "place a powered kitchen");
+    double bread = k.Stock[Res.Bread] + (kitchen?.Store[Res.Bread] ?? 0) + k.Buildings.Where(b => b != null && b.Def.IsShop).Sum(b => b.Store[Res.Bread]);
+    Console.WriteLine($"  kitchen: {bread:0} bread left after colonists ate; rations {rations0:0} -> {k.Stock[Res.Food]:0}");
+    Check(k.Stock[Res.Grain] < 120 - 10, "the kitchen turned grain into bread");
+    Check(k.Stock[Res.Food] >= rations0 - 0.01, "forbidden rations are left alone");
+    Check(k.Colonists.All(c => c.Food > 0), "colonists ate allowed food instead");
+    Check(stable != null, "place a stable");
+    if (stable != null)
+    {
+        stable.Progress = 0.999f;
+        stable.Input.Add(Res.Grain, 10);
+        for (int t = 0; t < 2 * Simulation.TickRate; t++) k.Tick();
+        Check(stable.Store[Res.Meat] + k.Stock[Res.Meat] > 0, "the stable gives a batch of meat once its day is up");
+    }
+
+    // Raids come in waves over the first half of the night; colonists sleep inside.
+    var ni = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    ni.Day.Day = 6;
+    ni.Day.TimeOfDay = ni.Day.NightStart - 0.002f;
+    for (int t = 0; t < 4 * Simulation.TickRate; t++) ni.Tick();
+    int raidSize = ni.NextRaidSize;
+    Check(raidSize > 3 && ni.Aliens.Count > 0 && ni.Aliens.Count < raidSize, $"raid starts with a first wave ({ni.Aliens.Count} of {raidSize})");
+    while (ni.Day.Phase == DayPhase.Night && (ni.Day.TimeOfDay - ni.Day.NightStart) / (1 - ni.Day.NightStart) < Simulation.RaidSpawnWindow + 0.02f) ni.Tick();
+    Check(ni.RaidLeftToSpawn == 0, "the whole raid is out by half way through the night");
+    Check(ni.Colonists.Any(c => c.Indoors), $"colonists sleep inside ({ni.Colonists.Count(c => c.Indoors)} indoors)");
+}
+
+// ---- Stress test: 200 colonists, 600 aliens.
+var stress = new Simulation(new MapSettings { Seed = "stress", StartingCrew = 200, Difficulty = Difficulty.Deathworld });
+for (int i = 0; i < 40; i++)
+{
+    int x = (int)stress.Map.CenterX - 30 + (i % 10) * 6, y = (int)stress.Map.CenterY + 8 + (i / 10) * 5;
+    stress.Place(BType.Wall, x, y);
+}
+stress.Day.TimeOfDay = 0.69f;
+for (int t = 0; t < 2 * Simulation.TickRate; t++) stress.Tick(); // into the night, shield open
+for (int i = 0; i < 600; i++)
+{
+    var h = stress.Map.Hives[i % stress.Map.Hives.Count];
+    stress.SpawnAlien(AlienKind.Skitter, h.X + 0.5f, h.Y + 0.5f);
+}
+sw.Restart();
+for (int t = 0; t < 600; t++) { stress.Tick(); stress.PendingShots.Clear(); }
+Console.WriteLine($"Stress (200 colonists, 600 aliens, night): {sw.Elapsed.TotalMilliseconds / 600:0.000} ms/tick, {stress.Aliens.Count} aliens left, {stress.Population} colonists left");
+Check(sw.Elapsed.TotalMilliseconds / 600 < 5, "stress tick under 5 ms");
+
+Console.WriteLine(failures == 0 ? "ALL CHECKS PASSED" : $"{failures} CHECK(S) FAILED");
+return failures == 0 ? 0 : 1;

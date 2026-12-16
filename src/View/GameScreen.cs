@@ -1,0 +1,646 @@
+using System;
+using System.Collections.Generic;
+using Biosphere.Sim;
+using Biosphere.UI;
+using Godot;
+
+namespace Biosphere.View;
+
+/// <summary>What a left click does on the map.</summary>
+public enum Tool
+{
+    Select,
+    Build,
+    Gather,     // mark tiles or a building: haul its items to storage
+    Ungather,   // clear gather marks
+    Priority,   // paint job priority 1-10
+    StartJob,   // turn plans into construction sites
+    Repair,     // order repairs on damaged buildings
+    FarmPaint,  // paint farm tiles, pick a crop, then accept
+    Harvest,    // manual harvest zone over deposits
+    Cancel,     // cancel any order in a box
+}
+
+/// <summary>
+/// One running Biosphere. Owns the <see cref="Simulation"/>, steps it on a
+/// fixed tick, and routes input. Rendering nodes only read the simulation.
+/// </summary>
+public partial class GameScreen : Node2D
+{
+    public Simulation Sim { get; private set; }
+    public event Action ExitToMenu;
+    public event Action<MapSettings> Restart;
+
+    // Speed: 0 = paused, otherwise ticks-per-second multiplier.
+    public int Speed { get; private set; } = 1;
+    private int _speedBeforePause = 1;
+    private double _accumulator;
+    private bool _wasRaid;
+
+    // Rendering
+    private TerrainView _terrain;
+    private BuildingLayer _buildings;
+    private PowerOverlay _power;
+    private NightLayer _night;
+    private DomeLayer _dome;
+    private UnitRenderer _units;
+    private FxLayer _fx;
+    private GameCamera _camera;
+    private Hud _hud;
+    private float _terrainFlush;
+
+    // Interaction state (read by the overlay and HUD)
+    public Building SelectedBuilding { get; private set; }
+    public readonly List<Colonist> SelectedColonists = new();
+    public BType? BuildType { get; private set; }
+    public Tool CurrentTool { get; private set; } = Tool.Select;
+    public int PriorityBrush { get; private set; } = 7;
+    /// <summary>When on, placing a building only leaves a plan outline.</summary>
+    public bool PlanMode { get; private set; }
+    /// <summary>Tiles painted for the next farm, waiting for the player to accept.</summary>
+    public readonly HashSet<int> FarmTiles = new();
+    public Crop FarmCrop { get; set; } = Crop.Vegetables;
+    public bool FarmErasing { get; private set; }
+    /// <summary>Tab: show assigned/max workers on every building.</summary>
+    public bool StaffOverlay { get; private set; }
+
+    public void ToggleStaffOverlay() => StaffOverlay = !StaffOverlay;
+    /// <summary>Tile rectangle being dragged by a gather or priority tool.</summary>
+    public bool Marqueeing { get; private set; }
+    public Rect2I MarqueeTiles { get; private set; }
+    private MarksLayer _marks;
+    public bool PowerOverlayOn { get; private set; }
+    public bool BoxSelecting { get; private set; }
+    public Rect2 BoxRect { get; private set; }
+    public bool GhostSingle { get; private set; } = true;
+    public Vector2 LastOrderPos { get; private set; }
+    public float LastOrderTime { get; private set; } = -1;
+
+    private Vector2 _pressWorld;
+    private bool _leftDown;
+    private (int x, int y) _dragStartTile;
+    private readonly List<(int x, int y)> _ghost = new();
+
+    public void Init(MapSettings settings)
+    {
+        Sim = new Simulation(settings);
+    }
+
+    public override void _Ready()
+    {
+        _terrain = new TerrainView { Name = "Terrain", ZIndex = 0 };
+        _terrain.Init(Sim.Map);
+        AddChild(_terrain);
+
+        _buildings = new BuildingLayer { Name = "Buildings", ZIndex = 1 };
+        _buildings.Init(this);
+        AddChild(_buildings);
+
+        _marks = new MarksLayer { Name = "Marks", ZIndex = 2 };
+        _marks.Init(this);
+        AddChild(_marks);
+
+        _power = new PowerOverlay { Name = "PowerOverlay", ZIndex = 2, Visible = false };
+        _power.Init(this);
+        AddChild(_power);
+
+        _night = new NightLayer { Name = "Night", ZIndex = 3 };
+        _night.Init(this);
+        AddChild(_night);
+
+        _dome = new DomeLayer { Name = "Dome", ZIndex = 4 };
+        _dome.Init(this);
+        AddChild(_dome);
+
+        _units = new UnitRenderer { Name = "Units", ZIndex = 5 };
+        _units.Init(this);
+        AddChild(_units);
+
+        _fx = new FxLayer { Name = "Fx", ZIndex = 6 };
+        _fx.Init(this);
+        AddChild(_fx);
+
+        const float T = Palette.TileSize;
+        _camera = new GameCamera
+        {
+            Name = "Camera",
+            Bounds = new Rect2(0, 0, Sim.Map.W * T, Sim.Map.H * T),
+        };
+        AddChild(_camera);
+        _camera.MakeCurrent();
+        _camera.CenterOn(new Vector2(Sim.Map.CenterX * T, Sim.Map.CenterY * T));
+
+        _hud = new Hud();
+        _hud.Init(this);
+        AddChild(_hud);
+    }
+
+    public override void _Process(double delta)
+    {
+        float dt = (float)delta;
+        if (Speed > 0 && !Sim.IsGameOver)
+        {
+            _accumulator += delta * Speed;
+            int maxSteps = Speed * 4; // don't spiral if a frame was slow
+            int steps = 0;
+            while (_accumulator >= Simulation.Dt && steps < maxSteps)
+            {
+                Sim.Tick();
+                _accumulator -= Simulation.Dt;
+                steps++;
+            }
+            if (steps == maxSteps) _accumulator = 0;
+        }
+
+        // Drop to 1x when a raid starts so the player can react (design doc option).
+        bool raid = Sim.Aliens.Count > 0;
+        if (raid && !_wasRaid && Speed > 1) SetSpeed(1);
+        _wasRaid = raid;
+
+        PruneSelection();
+        if (_rightHeld && Time.GetTicksMsec() - _rightDownAt > InspectHoldMs) InspectTile = MouseTile();
+
+        float alpha = (float)(_accumulator / Simulation.Dt);
+        _buildings.Refresh(dt);
+        _night.Refresh();
+        _dome.Refresh(dt);
+        _units.Refresh(Mathf.Clamp(alpha, 0, 1), _camera.Zoom.X);
+        _fx.Refresh(dt);
+        _marks.Refresh();
+        if (_power.Visible) _power.Refresh(dt);
+        _terrain.SetZoom(_camera.Zoom.X);
+
+        _terrainFlush -= dt;
+        if (_terrainFlush <= 0)
+        {
+            _terrainFlush = 0.5f;
+            _terrain.FlushDirtyTiles();
+        }
+
+        if (BuildType != null) UpdateGhost();
+        _hud.Refresh(dt);
+        _hud.UpdateInspector(InspectTile);
+    }
+
+    private void PruneSelection()
+    {
+        if (SelectedBuilding != null && !SelectedBuilding.Alive) SelectedBuilding = null;
+        SelectedColonists.RemoveAll(c => !c.Alive);
+    }
+
+    // ------------------------------------------------------------------ commands from the HUD
+
+    public void SetSpeed(int speed)
+    {
+        Speed = Math.Clamp(speed, 0, 3);
+        if (Speed > 0) _speedBeforePause = Speed;
+    }
+
+    public void TogglePause() => SetSpeed(Speed == 0 ? _speedBeforePause : 0);
+
+    public void TogglePowerOverlay() => SetPowerOverlay(!PowerOverlayOn);
+
+    /// <summary>Pipes are underground: shown only with the pipe overlay, while placing water buildings, or with a water building selected.</summary>
+    public bool PipeOverlayOn { get; private set; }
+
+    /// <summary>Tile being inspected while the right mouse button is held, or null.</summary>
+    public (int x, int y)? InspectTile { get; private set; }
+    public void DevInspect(int x, int y) => InspectTile = (x, y);
+    public void DevRules() => _hud.ToggleRules();
+    private bool _rightHeld;
+    private ulong _rightDownAt;
+    private const ulong InspectHoldMs = 250;
+    public void TogglePipeOverlay() => PipeOverlayOn = !PipeOverlayOn;
+    public bool PipesVisible => PipeOverlayOn
+        || (BuildType is BType bt && BuildingDefs.Get(bt).Category == "Water")
+        || (SelectedBuilding != null && SelectedBuilding.Alive && SelectedBuilding.Def.IsFluid);
+
+    public void SetPowerOverlay(bool on)
+    {
+        PowerOverlayOn = on;
+        _power.Visible = on || (BuildType is BType bt && BuildingDefs.Get(bt).Category == "Power");
+        if (_power.Visible) _power.QueueRedraw();
+    }
+
+    public void BeginBuild(BType type)
+    {
+        CurrentTool = Tool.Build;
+        BuildType = type;
+        SelectedBuilding = null;
+        SelectedColonists.Clear();
+        SetPowerOverlay(PowerOverlayOn);
+    }
+
+    public void CancelBuild()
+    {
+        if (CurrentTool == Tool.Build) CurrentTool = Tool.Select;
+        BuildType = null;
+        _ghost.Clear();
+        SetPowerOverlay(PowerOverlayOn);
+    }
+
+    /// <summary>Picks a map tool (gather, ungather, priority). Picking the active one again returns to select.</summary>
+    public void SetTool(Tool tool)
+    {
+        if (BuildType != null) CancelBuild();
+        CurrentTool = CurrentTool == tool ? Tool.Select : tool;
+        Marqueeing = false;
+        if (CurrentTool != Tool.FarmPaint) FarmTiles.Clear();
+        if (CurrentTool != Tool.Select) { SelectedColonists.Clear(); }
+    }
+
+    public void SetPriorityBrush(int value) => PriorityBrush = Math.Clamp(value, 1, 10);
+
+    public void TogglePlanMode() => PlanMode = !PlanMode;
+
+    private BType? _copiedType;
+    private Crop _copiedCrop;
+
+    public void CopySelected()
+    {
+        var b = SelectedBuilding;
+        if (b == null || !b.Alive || !b.Def.Buildable) return;
+        _copiedType = b.Type;
+        _copiedCrop = b.Crop;
+        Sim.AddEvent(EventLevel.Info, b.Type == BType.Farm ? $"Copied: farm ({Crops.Name(b.Crop)}). Ctrl+V to paint one." : $"Copied: {b.Def.Name}. Ctrl+V to place.");
+    }
+
+    public void PasteCopied()
+    {
+        if (_copiedType is not BType t) return;
+        if (t == BType.Farm)
+        {
+            BeginFarmPaint();
+            FarmCrop = _copiedCrop;
+        }
+        else BeginBuild(t);
+    }
+
+    public void BeginFarmPaint()
+    {
+        if (BuildType != null) CancelBuild();
+        CurrentTool = Tool.FarmPaint;
+        SelectedBuilding = null;
+        SelectedColonists.Clear();
+    }
+
+    public void ClearFarmTiles() => FarmTiles.Clear();
+
+    /// <summary>Builds (or plans) a farm on the painted tiles with the chosen crop.</summary>
+    public void AcceptFarm()
+    {
+        if (FarmTiles.Count == 0) return;
+        var b = Sim.PlaceFarm(FarmTiles, FarmCrop, PlanMode);
+        if (b != null) FarmTiles.Clear();
+    }
+
+    public void StartAllPlans()
+    {
+        int n = Sim.StartAllPlans();
+        if (n > 0) Sim.AddEvent(EventLevel.Info, $"Started {n} planned building{(n == 1 ? "" : "s")}.");
+    }
+
+    public void SelectBuilding(Building b)
+    {
+        SelectedBuilding = b;
+        SelectedColonists.Clear();
+    }
+
+    public void ClearSelection()
+    {
+        SelectedBuilding = null;
+        SelectedColonists.Clear();
+    }
+
+    public void ToggleDraft()
+    {
+        if (SelectedColonists.Count > 0)
+        {
+            bool anyUndrafted = SelectedColonists.Exists(c => !c.Drafted);
+            Sim.SetDrafted(SelectedColonists, anyUndrafted);
+            return;
+        }
+        // Nothing selected: draft everyone, or send everyone back to work.
+        bool anyDrafted = Sim.Colonists.Exists(c => c.Drafted);
+        Sim.SetDrafted(Sim.Colonists, !anyDrafted);
+        if (!anyDrafted)
+        {
+            SelectedBuilding = null;
+            SelectedColonists.AddRange(Sim.Colonists);
+        }
+    }
+
+    public void DeconstructSelected()
+    {
+        if (SelectedBuilding == null) return;
+        Sim.Deconstruct(SelectedBuilding);
+        SelectedBuilding = null;
+    }
+
+    public void JumpTo(float tileX, float tileY)
+    {
+        _camera.CenterOn(new Vector2(tileX * Palette.TileSize, tileY * Palette.TileSize));
+    }
+
+    public void RequestExitToMenu() => ExitToMenu?.Invoke();
+    public void RequestRestart() => Restart?.Invoke(Sim.Settings);
+
+    // ------------------------------------------------------------------ input
+
+    public override void _UnhandledInput(InputEvent e)
+    {
+        if (_camera.HandleInput(e)) { GetViewport().SetInputAsHandled(); return; }
+
+        if (e is InputEventKey { Pressed: true, Echo: false } key)
+        {
+            if (HandleKey(key)) GetViewport().SetInputAsHandled();
+            return;
+        }
+
+        if (e is InputEventMouseButton mb)
+        {
+            if (mb.ButtonIndex == MouseButton.Left) OnLeft(mb.Pressed);
+            else if (mb.ButtonIndex == MouseButton.Right)
+            {
+                // A quick right-click acts as before; holding it inspects the tile under the mouse.
+                if (mb.Pressed) { _rightHeld = true; _rightDownAt = Time.GetTicksMsec(); }
+                else if (_rightHeld)
+                {
+                    _rightHeld = false;
+                    bool wasInspecting = InspectTile != null;
+                    InspectTile = null;
+                    if (!wasInspecting) OnRight();
+                }
+            }
+            GetViewport().SetInputAsHandled();
+        }
+        else if (e is InputEventMouseMotion && _leftDown && IsMarkTool)
+        {
+            Marqueeing = true;
+            MarqueeTiles = TileRect(TileOf(_pressWorld), MouseTile());
+        }
+        else if (e is InputEventMouseMotion && _leftDown && BuildType == null)
+        {
+            var now = GetGlobalMousePosition();
+            if (BoxSelecting || now.DistanceTo(_pressWorld) * _camera.Zoom.X > 6)
+            {
+                BoxSelecting = true;
+                BoxRect = new Rect2(_pressWorld, now - _pressWorld).Abs();
+            }
+        }
+    }
+
+    private bool IsMarkTool => CurrentTool is Tool.Gather or Tool.Ungather or Tool.Priority or Tool.StartJob or Tool.Repair or Tool.FarmPaint or Tool.Harvest or Tool.Cancel;
+
+    private bool HandleKey(InputEventKey key)
+    {
+        // With the priority brush active, number keys pick the brush value (0 = 10), like Oxygen Not Included.
+        if (CurrentTool == Tool.Priority && key.Keycode >= Key.Key0 && key.Keycode <= Key.Key9)
+        {
+            int v = (int)(key.Keycode - Key.Key0);
+            SetPriorityBrush(v == 0 ? 10 : v);
+            return true;
+        }
+        // Ctrl+C copies the selected building's type (and a farm's crop); Ctrl+V starts placing it.
+        if (key.CtrlPressed && key.Keycode == Key.C) { CopySelected(); return true; }
+        if (key.CtrlPressed && key.Keycode == Key.V) { PasteCopied(); return true; }
+        switch (key.Keycode)
+        {
+            case Key.G: SetTool(Tool.Gather); return true;
+            case Key.C: SetTool(Tool.Ungather); return true;
+            case Key.Q: SetTool(Tool.Priority); return true;
+            case Key.J: SetTool(Tool.StartJob); return true;
+            case Key.M: SetTool(Tool.Harvest); return true;
+            case Key.Z: SetTool(Tool.Cancel); return true;
+            case Key.Tab: ToggleStaffOverlay(); return true;
+            case Key.F:
+                if (CurrentTool == Tool.FarmPaint) { FarmTiles.Clear(); CurrentTool = Tool.Select; } else BeginFarmPaint();
+                return true;
+            case Key.Enter:
+            case Key.KpEnter:
+                if (CurrentTool == Tool.FarmPaint) { AcceptFarm(); return true; }
+                return false;
+            case Key.Backspace:
+                if (CurrentTool == Tool.FarmPaint) { ClearFarmTiles(); return true; }
+                return false;
+            case Key.E: SetTool(Tool.Repair); return true;
+            case Key.V: TogglePlanMode(); return true;
+            case Key.N: StartAllPlans(); return true;
+            case Key.Equal:
+            case Key.KpAdd:
+                SetPriorityBrush(PriorityBrush + 1); return true;
+            case Key.Minus:
+            case Key.KpSubtract:
+                SetPriorityBrush(PriorityBrush - 1); return true;
+            case Key.Space: TogglePause(); return true;
+            case Key.Key1: SetSpeed(1); return true;
+            case Key.Key2: SetSpeed(2); return true;
+            case Key.Key3: SetSpeed(3); return true;
+            case Key.P: TogglePowerOverlay(); return true;
+            case Key.O: TogglePipeOverlay(); return true;
+            case Key.U: _hud.ToggleRules(); return true;
+            case Key.R: ToggleDraft(); return true;
+            case Key.B: _hud.ToggleBuildMenu(); return true;
+            case Key.F1: _hud.ToggleHelp(); return true;
+            case Key.Delete:
+            case Key.X:
+                DeconstructSelected();
+                return true;
+            case Key.Escape:
+                if (CurrentTool == Tool.FarmPaint) { FarmTiles.Clear(); CurrentTool = Tool.Select; }
+                else if (BuildType != null) CancelBuild();
+                else if (CurrentTool != Tool.Select) CurrentTool = Tool.Select;
+                else if (SelectedBuilding != null || SelectedColonists.Count > 0) ClearSelection();
+                else _hud.TogglePauseMenu();
+                return true;
+            case Key.Home:
+            case Key.H:
+                JumpTo(Sim.Map.CenterX, Sim.Map.CenterY);
+                return true;
+        }
+        return false;
+    }
+
+    private (int x, int y) MouseTile() => TileOf(GetGlobalMousePosition());
+
+    private static (int x, int y) TileOf(Vector2 world)
+    {
+        var p = world / Palette.TileSize;
+        return ((int)MathF.Floor(p.X), (int)MathF.Floor(p.Y));
+    }
+
+    private static Rect2I TileRect((int x, int y) a, (int x, int y) b)
+    {
+        int x0 = Math.Min(a.x, b.x), y0 = Math.Min(a.y, b.y);
+        return new Rect2I(x0, y0, Math.Abs(a.x - b.x) + 1, Math.Abs(a.y - b.y) + 1);
+    }
+
+    /// <summary>
+    /// Applies a gather or priority tool. A drag paints every tile in the box;
+    /// a click on a building covers its whole footprint (and its pipe, if any).
+    /// </summary>
+    private void ApplyMarkTool()
+    {
+        var start = TileOf(_pressWorld);
+        var end = MouseTile();
+        var rect = TileRect(start, end);
+        if (CurrentTool == Tool.FarmPaint)
+        {
+            Marqueeing = false;
+            for (int y = rect.Position.Y; y < rect.End.Y; y++)
+            for (int x = rect.Position.X; x < rect.End.X; x++)
+            {
+                if (!Sim.Map.InBounds(x, y)) continue;
+                int i = Sim.Map.Idx(x, y);
+                if (FarmErasing) FarmTiles.Remove(i);
+                else if (FarmTiles.Count < Crops.MaxTiles && Sim.CanFarmTile(x, y, out _)) FarmTiles.Add(i);
+            }
+            return;
+        }
+        Building clicked = null;
+        if ((!Marqueeing || rect.Size == Vector2I.One) && CurrentTool is not (Tool.Harvest or Tool.Cancel))
+            clicked = Sim.BuildingAtTile(end.x, end.y) ?? (PipesVisible ? Sim.PipeAtTile(end.x, end.y) : null);
+        Marqueeing = false;
+        if (clicked != null)
+            rect = new Rect2I(clicked.X, clicked.Y, clicked.W, clicked.H);
+        int x1 = rect.Position.X + rect.Size.X - 1, y1 = rect.Position.Y + rect.Size.Y - 1;
+        switch (CurrentTool)
+        {
+            case Tool.Gather: Sim.SetGatherMark(rect.Position.X, rect.Position.Y, x1, y1, true); break;
+            case Tool.Ungather: Sim.SetGatherMark(rect.Position.X, rect.Position.Y, x1, y1, false); break;
+            case Tool.Priority: Sim.PaintPriority(rect.Position.X, rect.Position.Y, x1, y1, PriorityBrush); break;
+            case Tool.StartJob: Sim.StartPlans(rect.Position.X, rect.Position.Y, x1, y1); break;
+            case Tool.Repair: Sim.OrderRepair(rect.Position.X, rect.Position.Y, x1, y1, true); break;
+            case Tool.Cancel: Sim.CancelOrders(rect.Position.X, rect.Position.Y, x1, y1); break;
+            case Tool.Harvest:
+            {
+                var zone = Sim.OrderHarvest(rect.Position.X, rect.Position.Y, x1, y1);
+                // A click on an existing zone selects it so its workers can be adjusted.
+                if (zone == null && Sim.ZoneAtTile(end.x, end.y) is { } existing) { CurrentTool = Tool.Select; SelectBuilding(existing); }
+                break;
+            }
+        }
+    }
+
+    private void OnLeft(bool pressed)
+    {
+        if (pressed)
+        {
+            _leftDown = true;
+            _pressWorld = GetGlobalMousePosition();
+            FarmErasing = Input.IsKeyPressed(Key.Shift);
+            MarqueeTiles = TileRect(MouseTile(), MouseTile());
+            if (BuildType != null)
+            {
+                _dragStartTile = GhostOrigin(MouseTile());
+                UpdateGhost();
+            }
+            return;
+        }
+
+        // Release
+        if (!_leftDown) return;
+        _leftDown = false;
+        if (IsMarkTool) { ApplyMarkTool(); return; }
+        if (BuildType is BType bt)
+        {
+            foreach (var (x, y) in _ghost) Sim.Place(bt, x, y, PlanMode);
+            UpdateGhost();
+            return;
+        }
+
+        if (BoxSelecting)
+        {
+            BoxSelecting = false;
+            SelectInBox(BoxRect);
+            return;
+        }
+        ClickSelect();
+    }
+
+    private void OnRight()
+    {
+        if (BuildType != null) { CancelBuild(); return; }
+        if (IsMarkTool) { CurrentTool = Tool.Select; Marqueeing = false; FarmTiles.Clear(); return; }
+        if (SelectedColonists.Count > 0)
+        {
+            // Right-click drafts the selected colonists and sends them there.
+            var undrafted = SelectedColonists.FindAll(c => !c.Drafted);
+            if (undrafted.Count > 0) Sim.SetDrafted(undrafted, true);
+            var p = GetGlobalMousePosition() / Palette.TileSize;
+            Sim.OrderMove(SelectedColonists, p.X, p.Y);
+            LastOrderPos = GetGlobalMousePosition();
+            LastOrderTime = _fx.Now;
+            return;
+        }
+        ClearSelection();
+    }
+
+    private void ClickSelect()
+    {
+        var p = GetGlobalMousePosition() / Palette.TileSize;
+        Colonist best = null;
+        float bestD = 0.7f * 0.7f;
+        foreach (var c in Sim.Colonists)
+        {
+            if (!c.Alive || c.Indoors) continue;
+            float d = (c.X - p.X) * (c.X - p.X) + (c.Y - p.Y) * (c.Y - p.Y);
+            if (d < bestD) { bestD = d; best = c; }
+        }
+        SelectedColonists.Clear();
+        SelectedBuilding = null;
+        if (best != null)
+        {
+            SelectedColonists.Add(best);
+            return;
+        }
+        var (tx, ty) = MouseTile();
+        SelectedBuilding = Sim.BuildingAtTile(tx, ty) ?? Sim.PileAtTile(tx, ty) ?? Sim.ZoneAtTile(tx, ty) ?? (PipesVisible ? Sim.PipeAtTile(tx, ty) : null);
+    }
+
+    private void SelectInBox(Rect2 worldRect)
+    {
+        SelectedBuilding = null;
+        SelectedColonists.Clear();
+        const float T = Palette.TileSize;
+        foreach (var c in Sim.Colonists)
+            if (c.Alive && !c.Indoors && worldRect.HasPoint(new Vector2(c.X * T, c.Y * T))) SelectedColonists.Add(c);
+    }
+
+    // ------------------------------------------------------------------ build cursor
+
+    private (int x, int y) GhostOrigin((int x, int y) tile)
+    {
+        var def = BuildingDefs.Get(BuildType!.Value);
+        return (tile.x - (def.W - 1) / 2, tile.y - (def.H - 1) / 2);
+    }
+
+    /// <summary>Walls, roads and pipes drag out a straight line; power poles drag out a line spaced to stay connected.</summary>
+    private void UpdateGhost()
+    {
+        _ghost.Clear();
+        if (BuildType is not BType bt) return;
+        var def = BuildingDefs.Get(bt);
+        var end = GhostOrigin(MouseTile());
+        bool draggable = bt is BType.Wall or BType.PowerPole or BType.Road or BType.Pipe;
+        if (!_leftDown || !draggable)
+        {
+            _ghost.Add(end);
+            GhostSingle = true;
+            return;
+        }
+        GhostSingle = false;
+        var start = _dragStartTile;
+        int dx = end.x - start.x, dy = end.y - start.y;
+        bool horizontal = Math.Abs(dx) >= Math.Abs(dy);
+        int len = horizontal ? Math.Abs(dx) : Math.Abs(dy);
+        int dir = Math.Sign(horizontal ? dx : dy);
+        int step = bt == BType.PowerPole ? (int)def.WireReach - 1 : 1;
+        for (int k = 0; k <= len; k += step)
+            _ghost.Add(horizontal ? (start.x + k * dir, start.y) : (start.x, start.y + k * dir));
+        if (bt == BType.PowerPole && len % step != 0)
+            _ghost.Add(horizontal ? (start.x + len * dir, start.y) : (start.x, start.y + len * dir));
+    }
+
+    public IReadOnlyList<(int x, int y)> GhostPositions() => _ghost;
+}
