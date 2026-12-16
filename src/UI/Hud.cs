@@ -22,14 +22,6 @@ public partial class Hud : CanvasLayer
     private Control _root;
     private float _timer;
 
-    // Top bar
-    private readonly Dictionary<Res, Label> _resLabels = new();
-    private readonly double[] _resHistory = new double[(int)Res.Count];
-    private float _rateTimer;
-    private readonly double[] _resRates = new double[(int)Res.Count];
-    private Label _pop, _power, _battery, _pollution, _day, _raid, _builders, _jobs;
-    private readonly Button[] _speedButtons = new Button[4];
-
     // Build menu
     private PanelContainer _buildPanel;
     private readonly List<(BuildingDef def, Button button)> _buildButtons = new();
@@ -52,7 +44,7 @@ public partial class Hud : CanvasLayer
     private Label _gameOverText;
     private Button _powerButton, _pipeButton, _draftButton, _planButton, _startAllButton;
     private readonly List<(Tool tool, Button button)> _toolButtons = new();
-    private Label _brushLabel, _morale;
+    private Label _brushLabel;
 
     public void Init(GameScreen game) => _game = game;
 
@@ -63,8 +55,8 @@ public partial class Hud : CanvasLayer
         AddChild(_root);
 
         BuildTopBar();
-        BuildBuildMenu();
-        BuildOrdersPanel();
+        BuildStockColumn();
+        BuildDock();
         BuildFarmPanel();
         BuildInfoPanel();
         BuildLog();
@@ -74,211 +66,45 @@ public partial class Hud : CanvasLayer
         BuildRules();
         BuildResearch();
         BuildEarth();
+        BuildResWindow();
+        BuildDetailWindow();
+        BuildLimitsWindow();
         BuildHelp();
         BuildPauseMenu();
         BuildGameOver();
-        for (int i = 0; i < _resHistory.Length; i++) _resHistory[i] = (Res)i == Res.Food ? ResInfo.TotalEdible(Sim.Stock) : Sim.Stock[(Res)i];
         Refresh(RefreshInterval);
     }
 
-    // ================================================================== top bar
-
-    private void BuildTopBar()
-    {
-        // Row 1: stockpile on the left, clock and speed on the right.
-        // Row 2: colony vitals. Two short rows read faster than one long one.
-        var rows = new VBoxContainer();
-        rows.AddThemeConstantOverride("separation", 4);
-        var bar = new HBoxContainer();
-        bar.AddThemeConstantOverride("separation", 12);
-        var vitals = new HBoxContainer();
-        vitals.AddThemeConstantOverride("separation", 16);
-        rows.AddChild(bar);
-        rows.AddChild(vitals);
-        var panel = Ui.Panel(rows);
-        _root.AddChild(panel);
-        panel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.TopWide);
-        panel.OffsetLeft = 6;
-        panel.OffsetRight = -6;
-        panel.OffsetTop = 6;
-
-        // Resources, grouped raw | refined | remains so the bar reads like the production chain.
-        Res[] order = { Res.Food, Res.Water, Res.Stone, Res.Iron, Res.Copper, Res.Xeno, Res.Resin, Res.RefStone, Res.RefIron, Res.RefCopper, Res.RefXeno, Res.AlienRemains, Res.Blueprints };
-        foreach (var r in order)
-        {
-            if (r == Res.RefStone || r == Res.AlienRemains || r == Res.Blueprints) bar.AddChild(new VSeparator());
-            var chip = new HBoxContainer { TooltipText = ResInfo.Name(r), MouseFilter = Control.MouseFilterEnum.Stop };
-            chip.AddThemeConstantOverride("separation", 4);
-            chip.AddChild(Ui.Swatch(Palette.ResColor(r), 10));
-            var name = Ui.Label(ResInfo.Short[(int)r], Ui.SmallFont, Palette.TextDim);
-            name.MouseFilter = Control.MouseFilterEnum.Pass;
-            chip.AddChild(name);
-            var value = Ui.Label("0", Ui.FontSize);
-            value.MouseFilter = Control.MouseFilterEnum.Pass;
-            chip.AddChild(value);
-            _resLabels[r] = value;
-            bar.AddChild(chip);
-        }
-
-        bar.AddChild(new Control { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, MouseFilter = Control.MouseFilterEnum.Ignore });
-        var rules = Ui.Button("Rules (U)", ToggleRules, "Colony rules: choose which food and drink colonists may consume.");
-        bar.AddChild(rules);
-        bar.AddChild(Ui.Button("Research (T)", ToggleResearch, "Research: pick techs for the A.R.C. to study."));
-        bar.AddChild(Ui.Button("Earth (K)", ToggleEarth, "Earth: reputation, the current quota, the launch pad and special offers."));
-        _day = Stat(bar, "Day, phase and time");
-        string[] labels = { "II", "1x", "2x", "3x" };
-        string[] tips = { "Pause (Space)", "Normal speed (1)", "Double speed (2)", "Triple speed (3)" };
-        for (int i = 0; i < 4; i++)
-        {
-            int speed = i;
-            var b = Ui.Button(labels[i], () => _game.SetSpeed(speed), tips[i]);
-            b.ToggleMode = true;
-            b.CustomMinimumSize = new Vector2(36, 0);
-            _speedButtons[i] = b;
-            bar.AddChild(b);
-        }
-
-        _pop = Stat(vitals, "Colonists alive / beds");
-        var crew = new HBoxContainer();
-        crew.AddThemeConstantOverride("separation", 2);
-        _builders = Stat(crew, "Crew: colonists kept free of workplaces to haul, build, upgrade and repair");
-        var bMinus = Ui.Button("-", () => Sim.Crew = Math.Max(0, Sim.Crew - 1), "Smaller crew");
-        var bPlus = Ui.Button("+", () => Sim.Crew = Math.Min(30, Sim.Crew + 1), "Bigger crew");
-        bMinus.AddThemeFontSizeOverride("font_size", Ui.SmallFont);
-        bPlus.AddThemeFontSizeOverride("font_size", Ui.SmallFont);
-        crew.AddChild(bMinus);
-        crew.AddChild(bPlus);
-        vitals.AddChild(crew);
-        _jobs = Stat(vitals, "Open jobs: deliveries to sites and buildings / gathers to storage");
-        _morale = Stat(vitals, "Average morale. Eating at a grocery store raises it; eating straight from a warehouse, hunger and thirst lower it. Morale speeds up (or slows down) work and walking.");
-        _power = Stat(vitals, "Power: generated / wanted across all grids");
-        _battery = Stat(vitals, "Battery charge across all grids");
-        _pollution = Stat(vitals, "Pollution. The higher it is, the bigger the raids.");
-        _raid = Stat(vitals, "Time until the next night, and how big tonight's raid looks");
-        _earthStat = Stat(vitals, "Earth standing and reputation, and how much of the current quota is shipped / time left. Press K for details.");
-    }
-
-    private static Label Stat(HBoxContainer bar, string tooltip)
-    {
-        var l = Ui.Label("", Ui.FontSize);
-        l.TooltipText = tooltip;
-        l.MouseFilter = Control.MouseFilterEnum.Stop;
-        bar.AddChild(l);
-        return l;
-    }
-
-    private void RefreshTopBar(float dt)
-    {
-        _rateTimer -= dt;
-        if (_rateTimer <= 0)
-        {
-            // Net change per minute, sampled every 10 seconds of real time.
-            const float window = 10f;
-            for (int i = 0; i < _resHistory.Length; i++)
-            {
-                double now = (Res)i == Res.Food ? ResInfo.TotalEdible(Sim.Stock) : Sim.Stock[(Res)i];
-                _resRates[i] = (now - _resHistory[i]) * (60f / window) / Math.Max(1, _game.Speed);
-                _resHistory[i] = now;
-            }
-            _rateTimer = window;
-        }
-
-        foreach (var (r, label) in _resLabels)
-        {
-            int amount = r == Res.Food ? (int)Math.Floor(ResInfo.TotalEdible(Sim.Stock) + 1e-6) : Sim.Stock.Whole(r);
-            Ui.Set(label, FormatAmount(amount));
-            double rate = _resRates[(int)r];
-            var chip = (Control)label.GetParent();
-            int binned = r == Res.Food ? (int)Math.Floor(ResInfo.TotalEdible(Sim.InBins) + 1e-6) : Sim.InBins.Whole(r);
-            string where = r == Res.Water ? "in warehouses and water tanks" : "in warehouses";
-            if (r == Res.Food)
-            {
-                where += $"\n  rations {Sim.Stock.Whole(Res.Food)}";
-                where += "\n  raw (hunger only):";
-                foreach (var f in ResInfo.RawFood) where += $" {ResInfo.Name(f).ToLowerInvariant()} {Sim.Stock.Whole(f)} ·";
-                where = where.TrimEnd('·', ' ');
-                where += "\n  prepared (3x filling, morale):";
-                foreach (var f in ResInfo.PreparedFood) where += $" {ResInfo.Name(f).ToLowerInvariant()} {Sim.Stock.Whole(f)} ·";
-                where = where.TrimEnd('·', ' ');
-            }
-            string tip = $"{ResInfo.Name(r)}: {amount} {where}\nChange: {(rate >= 0 ? "+" : "")}{rate:0}/min (at 1x)"
-                + (binned > 0 ? $"\n{binned} more in building bins and grocery shelves (not counted)" : "");
-            if (chip.TooltipText != tip) chip.TooltipText = tip;
-            bool low = (r == Res.Food || r == Res.Water) && amount < Sim.Population * 2;
-            Ui.SetColor(label, low ? Palette.Bad : Ui.Text);
-        }
-
-        int beds = Sim.TotalBeds;
-        Ui.Set(_pop, $"Colonists {Sim.Population}/{beds}");
-        Ui.SetColor(_pop, beds < Sim.Population ? Palette.Warn : Ui.Text);
-        Ui.Set(_builders, $"Crew {Sim.Crew}");
-        float morale = 0;
-        foreach (var c in Sim.Colonists) morale += c.Morale;
-        morale = Sim.Population > 0 ? morale / Sim.Population : 0;
-        Ui.Set(_morale, $"Morale {morale * 100:0}%");
-        Ui.SetColor(_morale, morale < 0.3f ? Palette.Bad : morale < 0.5f ? Palette.Warn : Ui.Text);
-        Ui.Set(_jobs, $"Jobs {Sim.OpenDeliveries} deliver · {Sim.OpenGathers} gather");
-
-        float gen = 0, demand = 0, stored = 0, cap = 0;
-        foreach (var n in Sim.Power.Networks) { gen += n.Generation; demand += n.Demand; stored += n.Stored; cap += n.StorageCapacity; }
-        Ui.Set(_power, $"Power {gen:0}/{demand:0} kW");
-        Ui.SetColor(_power, demand > gen + 0.5f && stored <= 1 ? Palette.Bad : Palette.Power);
-        Ui.Set(_battery, cap > 0 ? $"Battery {stored / cap * 100:0}%" : "No battery");
-        Ui.Set(_pollution, $"Pollution {Sim.Pollution:0}");
-        Ui.SetColor(_pollution, Sim.Pollution > 200 ? Palette.Bad : Sim.Pollution > 80 ? Palette.Warn : Ui.Text);
-
-        var d = Sim.Day;
-        Ui.Set(_day, $"Day {d.Day} · {d.Phase} · {d.Clock}");
-        Ui.SetColor(_day, d.Phase == DayPhase.Night ? new Color(0.6f, 0.7f, 1f) : d.Phase == DayPhase.Dusk ? Palette.Warn : Ui.Text);
-        if (d.Phase == DayPhase.Night) Ui.Set(_raid, Sim.Aliens.Count > 0 ? $"Raid: {Sim.Aliens.Count} aliens" : "Night");
-        else
-        {
-            int s = (int)d.SecondsUntilNight;
-            int next = d.Phase == DayPhase.Dusk ? Sim.NextRaidSize : Sim.PlannedRaidSize();
-            Ui.Set(_raid, $"Night in {s / 60}:{s % 60:00}" + (next > 0 ? $" (~{next} aliens)" : ""));
-        }
-        Ui.SetColor(_raid, Sim.Aliens.Count > 0 ? Palette.Bad : d.Phase == DayPhase.Dusk ? Palette.Warn : Ui.Text);
-
-        for (int i = 0; i < 4; i++) _speedButtons[i].SetPressedNoSignal(_game.Speed == i);
-    }
-
-    private static string FormatAmount(int n) => n >= 100000 ? $"{n / 1000}k" : n >= 10000 ? $"{n / 1000.0:0.0}k" : n.ToString();
-
     // ================================================================== build menu
 
-    private void BuildBuildMenu()
+    private void BuildDock()
     {
+        // One bottom dock: build tabs and buildings on the left, every order on the right.
+        var row = new HBoxContainer();
+        row.AddThemeConstantOverride("separation", 10);
+        _buildPanel = Ui.Panel(row);
+        _buildPanel.AddThemeStyleboxOverride("panel", PanelBox(8));
+        _root.AddChild(_buildPanel);
+        _buildPanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.CenterBottom);
+        _buildPanel.GrowHorizontal = Control.GrowDirection.Both;
+        _buildPanel.GrowVertical = Control.GrowDirection.Begin;
+        _buildPanel.OffsetBottom = -28;
+
         var vbox = new VBoxContainer();
         vbox.AddThemeConstantOverride("separation", 6);
-        _buildPanel = Ui.Panel(vbox);
-        _buildPanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.BottomLeft);
-        _buildPanel.GrowVertical = Control.GrowDirection.Begin;
-        _buildPanel.OffsetLeft = 6;
-        _buildPanel.OffsetBottom = -34;
-        _root.AddChild(_buildPanel);
-
-        var header = new HBoxContainer();
-        header.AddChild(Ui.Label("BUILD", Ui.SmallFont, Palette.Accent));
-        header.AddChild(new Control { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill });
-        _powerButton = Ui.Button("Power overlay (P)", _game.TogglePowerOverlay, "Show pole coverage and unpowered buildings");
-        _powerButton.ToggleMode = true;
-        header.AddChild(_powerButton);
-        _pipeButton = Ui.Button("Pipes (O)", _game.TogglePipeOverlay, "Show the underground pipe network");
-        _pipeButton.ToggleMode = true;
-        header.AddChild(_pipeButton);
-        _draftButton = Ui.Button("Draft (R)", _game.ToggleDraft, "Draft the selected colonists, or everyone if none are selected. Drafted colonists stop working and fight.");
-        header.AddChild(_draftButton);
-        vbox.AddChild(header);
-
+        row.AddChild(vbox);
         var tabs = new HBoxContainer();
         tabs.AddThemeConstantOverride("separation", 4);
+        var buildLabel = Ui.Label("BUILD", Ui.SmallFont, Palette.Accent);
+        buildLabel.CustomMinimumSize = new Vector2(44, 0);
+        tabs.AddChild(buildLabel);
         vbox.AddChild(tabs);
         foreach (string cat in BuildingDefs.Categories)
         {
             string c = cat;
-            var tb = Ui.Button(cat, () => SetTab(c));
+            var tb = SmallButton(cat, () => SetTab(c), null);
             tb.ToggleMode = true;
-            tb.CustomMinimumSize = new Vector2(96, 0);
+            tb.CustomMinimumSize = new Vector2(82, 0);
             tabs.AddChild(tb);
             _tabButtons[cat] = tb;
 
@@ -295,7 +121,7 @@ public partial class Hud : CanvasLayer
             var btn = new Button
             {
                 Text = $"{def.Name}\n{CostText(def.Cost)}",
-                CustomMinimumSize = new Vector2(128, 54),
+                CustomMinimumSize = new Vector2(118, 50),
                 FocusMode = Control.FocusModeEnum.None,
                 TooltipText = BuildTooltip(def),
             };
@@ -310,79 +136,81 @@ public partial class Hud : CanvasLayer
             _buildButtons.Add((def, btn));
         }
         SetTab(_tab);
+
+        row.AddChild(new VSeparator());
+        BuildOrders(row);
     }
 
-    // ================================================================== orders panel
-
     /// <summary>
-    /// Every player order in one place (bottom right): gather, priority,
-    /// planning and Start Job, repair. Map tools are drag-or-click.
+    /// Every player order in one compact grid: gather, priority, planning and
+    /// Start Job, repair, harvest, cancel, plus the map overlays and drafting.
     /// </summary>
-    private void BuildOrdersPanel()
+    private void BuildOrders(HBoxContainer dock)
     {
         var v = new VBoxContainer();
-        v.AddThemeConstantOverride("separation", 5);
-        var panel = Ui.Panel(v);
-        panel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.BottomRight);
-        panel.GrowHorizontal = Control.GrowDirection.Begin;
-        panel.GrowVertical = Control.GrowDirection.Begin;
-        panel.OffsetRight = -6;
-        panel.OffsetBottom = -34;
-        _root.AddChild(panel);
+        v.AddThemeConstantOverride("separation", 4);
+        dock.AddChild(v);
+        var head = new HBoxContainer();
+        var title = Ui.Label("ORDERS", Ui.SmallFont, Palette.Accent);
+        title.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        head.AddChild(title);
+        _draftButton = SmallButton("Draft (R)", _game.ToggleDraft, "Draft the selected colonists, or everyone if none are selected. Drafted colonists stop working and fight.");
+        head.AddChild(_draftButton);
+        v.AddChild(head);
 
-        v.AddChild(Ui.Label("ORDERS", Ui.SmallFont, Palette.Accent));
-        var grid = new GridContainer { Columns = 2 };
-        grid.AddThemeConstantOverride("h_separation", 5);
-        grid.AddThemeConstantOverride("v_separation", 5);
+        var grid = new GridContainer { Columns = 4 };
+        grid.AddThemeConstantOverride("h_separation", 4);
+        grid.AddThemeConstantOverride("v_separation", 4);
         v.AddChild(grid);
         Button Add(Button b)
         {
-            b.Alignment = HorizontalAlignment.Left;
-            b.CustomMinimumSize = new Vector2(190, 0);
+            b.CustomMinimumSize = new Vector2(98, 0);
             grid.AddChild(b);
             return b;
         }
         void ToolButton(Tool tool, string text, string tip)
         {
-            var b = Add(Ui.Button(text, () => _game.SetTool(tool), tip));
+            var b = Add(SmallButton(text, () => _game.SetTool(tool), tip));
             b.ToggleMode = true;
             _toolButtons.Add((tool, b));
         }
         ToolButton(Tool.Gather, "Gather (G)",
             "Drag over tiles or click a building: items in its output bin get hauled to the nearest warehouse with space. Standing order.");
-        ToolButton(Tool.Ungather, "Clear gather (C)", "Drag or click to remove gather marks.");
+        ToolButton(Tool.Ungather, "Clear (C)", "Clear gather marks: drag or click to remove them.");
+        ToolButton(Tool.Harvest, "Harvest (M)",
+            "Harvest by hand: drag over bio-resin, stone, iron or copper deposits (or water to fish). Each tile gets one colonist who picks it by hand, carries up to 10 " +
+            "and takes them to the nearest warehouse that accepts them. Slower than a drill. Click the zone to add or remove workers.");
+        ToolButton(Tool.Cancel, "Cancel (Z)",
+            "Drag over tiles to cancel every order there: harvest zones, gather marks, plans and construction (full refund), upgrades and repairs.");
+        ToolButton(Tool.Repair, "Repair (E)",
+            "Drag over or click damaged buildings. The crew hauls repair materials and restores 25% health per step. Nothing repairs itself.");
+        _planButton = Add(SmallButton("Plan (V)", _game.TogglePlanMode,
+            "Planning mode: while on, buildings you place are only outlined on the ground. Nothing is hauled or built until you use Start Job on them."));
+        _planButton.ToggleMode = true;
+        ToolButton(Tool.StartJob, "Start (J)", "Start job: drag over or click plans to have them built.");
+        _startAllButton = Add(SmallButton("Start all (N)", _game.StartAllPlans, "Turn every plan into a construction site."));
 
         var prio = new HBoxContainer();
-        prio.AddThemeConstantOverride("separation", 4);
-        var prioButton = Ui.Button("Priority (Q)", () => _game.SetTool(Tool.Priority),
+        prio.AddThemeConstantOverride("separation", 2);
+        var prioButton = SmallButton("Prio (Q)", () => _game.SetTool(Tool.Priority),
             "Paint job priority 1-10 on tiles. Colonists take higher-priority jobs first. Number keys pick the value (0 = 10).");
         prioButton.ToggleMode = true;
         prioButton.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-        prioButton.Alignment = HorizontalAlignment.Left;
         _toolButtons.Add((Tool.Priority, prioButton));
         prio.AddChild(prioButton);
-        prio.AddChild(Ui.Button("-", () => _game.SetPriorityBrush(_game.PriorityBrush - 1), "Lower brush priority (-)"));
-        _brushLabel = Ui.Label("", Ui.FontSize);
-        _brushLabel.CustomMinimumSize = new Vector2(22, 0);
+        prio.AddChild(SmallButton("-", () => _game.SetPriorityBrush(_game.PriorityBrush - 1), "Lower brush priority (-)"));
+        _brushLabel = Ui.Label("", Ui.SmallFont);
+        _brushLabel.CustomMinimumSize = new Vector2(18, 0);
         _brushLabel.HorizontalAlignment = HorizontalAlignment.Center;
         prio.AddChild(_brushLabel);
-        prio.AddChild(Ui.Button("+", () => _game.SetPriorityBrush(_game.PriorityBrush + 1), "Higher brush priority (+)"));
-        prio.CustomMinimumSize = new Vector2(190, 0);
+        prio.AddChild(SmallButton("+", () => _game.SetPriorityBrush(_game.PriorityBrush + 1), "Higher brush priority (+)"));
+        prio.CustomMinimumSize = new Vector2(98, 0);
         grid.AddChild(prio);
-        ToolButton(Tool.Repair, "Repair (E)",
-            "Drag over or click damaged buildings. The crew hauls repair materials and restores 25% health per step. Nothing repairs itself.");
-
-        _planButton = Add(Ui.Button("Planning mode (V)", _game.TogglePlanMode,
-            "While on, buildings you place are only outlined on the ground. Nothing is hauled or built until you use Start Job on them."));
-        _planButton.ToggleMode = true;
-        ToolButton(Tool.StartJob, "Start job (J)", "Drag over or click plans to have them built.");
-        _startAllButton = Add(Ui.Button("Start all plans (N)", _game.StartAllPlans, "Turn every plan into a construction site."));
-        ToolButton(Tool.Harvest, "Harvest by hand (M)",
-            "Drag over bio-resin, stone, iron or copper deposits. Each tile gets one colonist who picks it by hand, carries up to 10 " +
-            "and takes them to the nearest warehouse that accepts them. Slower than a drill. Click the zone to add or remove workers.");
-        ToolButton(Tool.Cancel, "Cancel orders (Z)",
-            "Drag over tiles to cancel every order there: harvest zones, gather marks, plans and construction (full refund), upgrades and repairs.");
-        Add(Ui.Button("Staffing overlay (Tab)", _game.ToggleStaffOverlay, "Show workers assigned / maximum on every building."));
+        Add(SmallButton("Staff (Tab)", _game.ToggleStaffOverlay, "Staffing overlay: workers assigned / maximum on every building."));
+        _powerButton = Add(SmallButton("Power (P)", _game.TogglePowerOverlay, "Power overlay: pole coverage and unpowered buildings"));
+        _powerButton.ToggleMode = true;
+        _pipeButton = Add(SmallButton("Pipes (O)", _game.TogglePipeOverlay, "Show the underground pipe network"));
+        _pipeButton.ToggleMode = true;
     }
 
     // ================================================================== farm painting
@@ -511,7 +339,7 @@ public partial class Hud : CanvasLayer
         Ui.Set(_brushLabel, _game.PriorityBrush.ToString());
         Ui.SetColor(_brushLabel, MarksLayer.PriorityColor(_game.PriorityBrush));
         int plans = Sim.PlanCount;
-        string startText = plans > 0 ? $"Start all plans: {plans} (N)" : "Start all plans (N)";
+        string startText = plans > 0 ? $"Start all: {plans} (N)" : "Start all (N)";
         if (_startAllButton.Text != startText) _startAllButton.Text = startText;
         _startAllButton.Disabled = plans == 0;
         bool anyDrafted = Sim.Colonists.Exists(c => c.Drafted);
@@ -528,10 +356,10 @@ public partial class Hud : CanvasLayer
         _info = new VBoxContainer { CustomMinimumSize = new Vector2(330, 0) };
         _info.AddThemeConstantOverride("separation", 6);
         _infoPanel = Ui.Panel(_info);
-        _infoPanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.TopRight);
-        _infoPanel.GrowHorizontal = Control.GrowDirection.Begin;
-        _infoPanel.OffsetRight = -6;
-        _infoPanel.OffsetTop = 92;
+        _infoPanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.BottomLeft);
+        _infoPanel.GrowVertical = Control.GrowDirection.Begin;
+        _infoPanel.OffsetLeft = 6;
+        _infoPanel.OffsetBottom = -200;
         _infoPanel.Visible = false;
         _root.AddChild(_infoPanel);
     }
@@ -560,6 +388,9 @@ public partial class Hud : CanvasLayer
             _infoPanel.Size = Vector2.Zero;
         }
         _infoPanel.Visible = target != null;
+        // Sit just above the bottom dock.
+        float bottom = -(28 + (_buildPanel.Visible ? _buildPanel.Size.Y + 8 : 0));
+        if (Math.Abs(_infoPanel.OffsetBottom - bottom) > 0.5f) { _infoPanel.OffsetBottom = bottom; _infoPanel.OffsetTop = bottom; }
         _infoUpdate?.Invoke();
     }
 
@@ -675,7 +506,17 @@ public partial class Hud : CanvasLayer
         contents.CustomMinimumSize = new Vector2(320, 0);
         _info.AddChild(contents);
 
-        if (def.IsWarehouse && !b.UnderConstruction) BuildFilterGrid(b);
+        if (def.IsWarehouse && !b.UnderConstruction)
+        {
+            var lim = new HBoxContainer();
+            lim.AddThemeConstantOverride("separation", 6);
+            var limText = Ui.Label(LimitSummary(b), Ui.SmallFont, Palette.TextDim);
+            limText.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+            lim.AddChild(limText);
+            lim.AddChild(SmallButton("Storage limits", () => OpenLimits(b), "Choose which items this warehouse takes, and the most of each it holds."));
+            _info.AddChild(lim);
+            _infoUpdate += () => Ui.Set(limText, LimitSummary(b));
+        }
 
         var actions = new HBoxContainer();
         actions.AddThemeConstantOverride("separation", 6);
@@ -880,28 +721,6 @@ public partial class Hud : CanvasLayer
         return sb.ToString();
     }
 
-    private void BuildFilterGrid(Building b)
-    {
-        _info.AddChild(Ui.Label("Accepts (warehouse workers only gather these):", Ui.SmallFont, Palette.TextDim));
-        var grid = new GridContainer { Columns = 4 };
-        for (int i = 0; i < (int)Res.Count; i++)
-        {
-            var r = (Res)i;
-            if (r == Res.Water) continue;
-            var cb = new CheckBox
-            {
-                Text = ResInfo.Short[i],
-                ButtonPressed = b.Accepts[i],
-                FocusMode = Control.FocusModeEnum.None,
-                TooltipText = ResInfo.Name(r),
-            };
-            cb.AddThemeFontSizeOverride("font_size", Ui.SmallFont);
-            cb.Toggled += on => Sim.SetAccepts(b, r, on);
-            grid.AddChild(cb);
-        }
-        _info.AddChild(grid);
-    }
-
     private string JobText(Job j)
     {
         var target = Sim.GetBuilding(j.Target);
@@ -1002,7 +821,7 @@ public partial class Hud : CanvasLayer
         _log.AddThemeConstantOverride("separation", 2);
         _log.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.TopLeft);
         _log.OffsetLeft = 10;
-        _log.OffsetTop = 92;
+        _log.OffsetTop = TopBarHeight + 12;
         _root.AddChild(_log);
     }
 
@@ -1217,11 +1036,11 @@ public partial class Hud : CanvasLayer
             "Day: colonists farm, mine, smelt and haul. Place buildings from the build menu (bottom left). " +
             "Mines go on ore, resin harvesters on purple flora. Smelters, pumps and turrets need power: " +
             "place power poles (yellow squares show coverage) linked back to the lander or a generator.\n\n" +
-            "Logistics: the top bar counts only what is in warehouses (and water tanks). Production buildings fill a small " +
+            "Logistics: the stockpile column on the right counts only what is in warehouses (and water tanks): each bar is stored vs. room. Click an item to see how much was made and spent each day. Production buildings fill a small " +
             "output bin. Mark them with Gather (G) so the crew hauls the items to the nearest warehouse with space, " +
             "or staff a warehouse: its workers gather from bins nearby. Construction sites, upgrades and repairs get their " +
             "materials hauled in first, then the crew works on a timer. Paint priority 1-10 with Q to decide what gets done first. " +
-            "All orders sit in the Orders panel (bottom right). Planning mode (V) lays out outlines only; Start Job (J) has them built. " +
+            "All orders sit in the Orders grid (bottom dock, right of the build menu). Planning mode (V) lays out outlines only; Start Job (J) has them built. " +
             "Damaged buildings, the shield generator included, only get fixed when you give the Repair order (E).\n\n" +
             "Before you have powered harvesters and drills, use Harvest by hand (M) on deposits: one colonist per tile, carrying 10 at a time. " +
             "Cancel orders (Z) removes harvest zones, gather marks, plans, sites, upgrades and repairs under the box. Tab shows staffing on every building. " +
@@ -1234,13 +1053,13 @@ public partial class Hud : CanvasLayer
             "Water: colonists can't walk on water. Early on, build a well near water and staff it; colonists drink from it. " +
             "Later, put a pump on the shore (or at the end of a road built out over the water), pipe it to a water tank and to " +
             "drink stations. Colonists walk to drink stations to drink; tank water alone can't be drunk. Pipes run underground: show them with O.\n\n" +
-            "Dusk: the top bar warns how many aliens are coming. Colonists head to bed and sleep inside (draft them with R, or from a habitat's panel).\n\n" +
+            "Dusk: tremors warn that a raid is coming. Build a Radar Tower to know how many aliens to expect. Colonists head to bed and sleep inside (draft them with R, or from a habitat's panel).\n\n" +
             "Night: the shield's weak spots (orange) open and aliens come in waves through the first half of the night toward the shield generator. " +
             "Turrets fire on their own. Press R to draft colonists, select them (drag a box) and right-click to place them. " +
             "They shoot anything within 7 tiles. Walls make aliens stop and chew.\n\n" +
             "Dawn: the weak spots seal and aliens outside retreat. Release your soldiers (R) so they get back to work. " +
             "Colonists can never cross the shield.\n\n" +
-            "Pollution from mines, smelters and burners makes raids bigger.\n\n" +
+            "Pollution from mines, smelters and burners makes raids bigger. Click Colonists, Mechs, Power or Pollution in the top bar for a closer look. A warehouse's Storage limits set which items it takes and how many.\n\n" +
             "Earth (K): the director sets quotas. Build a Launch Pad; haulers load what the quota needs and it launches on its own. " +
             "Meeting quotas raises reputation and brings supply drops and, now and then, limited-time special offers. Low reputation suspends aid, " +
             "and a missed quota at very low reputation gets the shield's power cut for a night.\n\n" +
@@ -1319,6 +1138,7 @@ public partial class Hud : CanvasLayer
     public bool CloseTopPanel()
     {
         if (_saveLoad.Visible) { _saveLoad.Close(); return true; }
+        if (CloseStatWindows()) return true;
         if (_settingsPanel.Visible) { _settingsPanel.Close(); return true; }
         if (_help.Visible) { ToggleHelp(); return true; }
         if (_pauseMenu.Visible) { TogglePauseMenu(); return true; }
@@ -1401,7 +1221,11 @@ public partial class Hud : CanvasLayer
         float elapsed = RefreshInterval - _timer;
         _timer = RefreshInterval;
 
-        RefreshTopBar(elapsed);
+        RefreshTopBar();
+        RefreshStockColumn();
+        RefreshResWindow();
+        RefreshDetail(elapsed);
+        RefreshLimits();
         RefreshBuildMenu();
         RefreshFarmPanel();
         RefreshInfoPanel();
@@ -1410,7 +1234,6 @@ public partial class Hud : CanvasLayer
         if (_rules.Visible) RefreshRules();
         if (_research.Visible) RefreshResearch();
         if (_earth.Visible) RefreshEarth();
-        RefreshEarthStat();
 
         if (Sim.IsGameOver && !_gameOver.Visible && !_saveLoad.Visible && !_settingsPanel.Visible)
         {

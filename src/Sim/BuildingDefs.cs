@@ -36,6 +36,7 @@ public enum BType
     Transformer,
     WorkerBay,
     BattleBay,
+    RadarTower,
 }
 
 /// <summary>Which occupancy grid a building uses. Pipes sit on their own layer, under other buildings and roads.</summary>
@@ -209,6 +210,7 @@ public static class BuildingDefs
 
     private static readonly Dictionary<BType, BuildingDef> Defs = new();
     public static readonly List<BuildingDef> All = new();
+    public static readonly int TypeCount = System.Enum.GetValues<BType>().Length;
 
     public static BuildingDef Get(BType t) => Defs[t];
 
@@ -275,7 +277,7 @@ public static class BuildingDefs
         Add(new BuildingDef
         {
             Type = BType.Warehouse, Name = "Warehouse", Short = "STORE", Category = "Logistics",
-            Description = "Holds 600 items. Only stored items count in the top bar. Choose what it accepts in its panel. Its 2 warehouse workers gather from nearby buildings on their own.",
+            Description = "Holds 600 items. Only stored items count in the stockpile column. Set which items it takes, and how many, with Storage limits in its panel. Its 2 warehouse workers gather from nearby buildings on their own.",
             W = 3, H = 3, Cost = new[] { C(Res.Stone, 40), C(Res.Iron, 10) }, BuildWork = 18, MaxHp = 400,
             IsWarehouse = true, StorageCapacity = 600, Workers = 2, BlocksColonists = true,
         });
@@ -452,6 +454,15 @@ public static class BuildingDefs
             Description = "Shoots aliens within 11 tiles. Needs power; fires slower when power runs short.",
             W = 2, H = 2, Cost = new[] { C(Res.RefIron, 15), C(Res.RefCopper, 8) }, BuildWork = 10, MaxHp = 500,
             PowerUse = 12, TurretRange = 11f, TurretDamage = 9f, TurretCooldown = 0.3f, BlocksColonists = true,
+        });
+
+        Add(new BuildingDef
+        {
+            Type = BType.RadarTower, Name = "Radar Tower", Short = "RADAR", Category = "Defense",
+            Description = "Listens past the shield. While powered, it tells you how many aliens tonight's raid will bring. " +
+                          "(Placeholder: buildable now, it will need Radar research once tier 2 exists.)",
+            W = 2, H = 2, Cost = new[] { C(Res.RefIron, 20), C(Res.RefCopper, 15) }, BuildWork = 12, MaxHp = 350,
+            PowerUse = 10, BlocksColonists = true,
         });
 
         // ------------------------------------------------------------ mechs

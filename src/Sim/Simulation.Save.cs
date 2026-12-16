@@ -19,7 +19,7 @@ namespace Biosphere.Sim;
 public sealed partial class Simulation
 {
     /// <summary>Format version of the simulation body. Bump when the layout changes.</summary>
-    public const int SaveVersion = 2;
+    public const int SaveVersion = 3;
 
     public void WriteState(BinaryWriter w)
     {
@@ -169,6 +169,9 @@ public sealed partial class Simulation
 
         // ---- version 2: mechs and their bays
         WriteMechState(w);
+
+        // ---- version 3: daily history and per-item warehouse limits
+        WriteHistory(w);
     }
 
     private void WriteMechState(BinaryWriter w)
@@ -470,7 +473,10 @@ public sealed partial class Simulation
         OpenDeliveries = r.ReadInt32();
         OpenGathers = r.ReadInt32();
         if (version >= 2) ReadMechState(r);
+        if (version >= 3) ReadHistory(r);
+        else HistoryDay = Day.Day;
         UpdateStock();
+        ResetHoldings();
         BuildingsVersion++;
         BuildingsVisualVersion++;
         MarksVersion++;

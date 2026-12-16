@@ -107,6 +107,8 @@ public sealed partial class Simulation
         RebuildFluids();
         RecomputeFlow();
         UpdateStock();
+        HistoryDay = Day.Day;
+        ResetHoldings();
         AddEvent(EventLevel.Info, $"Landfall. Day 1 of the contract. Night falls in {Math.Round(Day.SecondsUntilNight / 60f)} min.");
         AddEvent(EventLevel.Info, "Supplies are in the lander. Build a well by the pond, then mark production buildings for Gather (G).");
         SetupEarth();
@@ -175,6 +177,7 @@ public sealed partial class Simulation
         if (PendingShots.Count > 4000) PendingShots.RemoveRange(0, PendingShots.Count - 2000);
 
         Day.Advance(Dt);
+        if (Day.Day != HistoryDay) RollHistory(Day.Day);
         var phase = Day.Phase;
         if (phase != _lastPhase)
         {
@@ -213,8 +216,11 @@ public sealed partial class Simulation
         Cleanup();
         if (_pendingPiles.Count > 0) FlushPiles();
         UpdateStock();
+        UpdateHistory();
 
-        Pollution = Math.Max(0, Pollution - Pollution * 0.0015f * Dt);
+        float absorbed = Pollution * 0.0015f * Dt;
+        Pollution = Math.Max(0, Pollution - absorbed);
+        PollutionAbsorbed[0] += absorbed;
         CheckGameOver();
     }
 
@@ -225,8 +231,10 @@ public sealed partial class Simulation
             case DayPhase.Dusk:
                 EarthOnDusk();
                 NextRaidSize = PlannedRaidSize();
-                if (NextRaidSize > 0)
-                    AddEvent(EventLevel.Warning, $"Dusk. Tremors outside the dome: about {NextRaidSize} aliens are gathering. Draft colonists (R) and man the weak spots.");
+                if (NextRaidSize > 0 && HasRadar)
+                    AddEvent(EventLevel.Warning, $"Dusk. Radar picks up about {NextRaidSize} aliens gathering outside the dome. Draft colonists (R) and man the weak spots.");
+                else if (NextRaidSize > 0)
+                    AddEvent(EventLevel.Warning, "Dusk. Tremors outside the dome: something is gathering. Draft colonists (R) and man the weak spots. A Radar Tower would tell you how many.");
                 else
                     AddEvent(EventLevel.Info, "Dusk. The swarm is quiet tonight. Colonists are heading to bed.");
                 break;
