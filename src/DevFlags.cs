@@ -43,6 +43,8 @@ namespace Biosphere;
 ///   --belts                research Conveyors and lay a demo line: unloaders, a merge, a filter splitter, a smelter fed and emptied by belts (before --run)
 ///   --belt-overlay         turn on the belt overlay (I)
 ///   --build=TYPE           start placing a building (e.g. Belt); --dir=0-3 sets a conveyor part's facing
+///   --sandbox              editor runs only: free build on and the F12 sandbox panel open in every game this session
+///   --sandbox=full         the same, and each new game starts with all research unlocked and storage filled
 /// </summary>
 public static class DevFlags
 {
@@ -57,6 +59,14 @@ public static class DevFlags
             else args[s[..eq]] = s[(eq + 1)..];
         }
         if (args.Count == 0) return;
+
+        // Must be set before --autostart or --load builds the game.
+        if (args.TryGetValue("sandbox", out var sandbox) && DevSandbox.Available)
+        {
+            DevSandbox.FreeBuild = true;
+            DevSandbox.OpenPanelOnStart = true;
+            DevSandbox.FullOnStart = sandbox == "full";
+        }
 
         if (args.TryGetValue("title", out var titlePanel) && main.CurrentScreen is UI.TitleScreen title)
             title.CallDeferred(UI.TitleScreen.MethodName.DevOpen, titlePanel);

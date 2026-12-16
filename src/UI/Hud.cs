@@ -73,6 +73,7 @@ public partial class Hud : CanvasLayer
         BuildHelp();
         BuildPauseMenu();
         BuildGameOver();
+        BuildSandbox();
         Refresh(RefreshInterval);
     }
 
@@ -327,10 +328,10 @@ public partial class Hud : CanvasLayer
         foreach (var (def, button) in _buildButtons)
         {
             bool afford = Sim.Stock.Has(def.Cost);
-            bool unlocked = Sim.IsUnlocked(def.Type);
+            bool unlocked = Sim.FreeBuild || Sim.IsUnlocked(def.Type);
             button.Modulate = !unlocked ? new Color(1, 1, 1, 0.3f) : afford ? Colors.White : new Color(1, 1, 1, 0.45f);
             button.Disabled = !unlocked;
-            string text = !unlocked ? $"{def.Name}\nresearch: {Techs.Get(def.RequiresTech)?.Name}" : def.PaintedZone ? $"{def.Name}\npaint fields" : $"{def.Name}\n{CostText(def.Cost)}";
+            string text = !unlocked ? $"{def.Name}\nresearch: {Techs.Get(def.RequiresTech)?.Name}" : Sim.FreeBuild ? $"{def.Name}\nfree (sandbox)" : def.PaintedZone ? $"{def.Name}\npaint fields" : $"{def.Name}\n{CostText(def.Cost)}";
             if (button.Text != text) button.Text = text;
             bool active = def.PaintedZone ? _game.CurrentTool == Tool.FarmPaint : _game.BuildType == def.Type;
             if (button.ButtonPressed != active) { button.ToggleMode = true; button.SetPressedNoSignal(active); }
@@ -587,6 +588,7 @@ public partial class Hud : CanvasLayer
                 var next = Sim.NextUpgradeCost(b);
                 string tech = Sim.UpgradeTechFor(b);
                 string text = b.UpgradePending ? "Cancel upgrade" : next == null ? "Max level"
+                    : Sim.FreeBuild ? "Upgrade (free, sandbox)"
                     : !Sim.IsResearched(tech) ? $"Upgrade needs research: {Techs.Get(tech)?.Name}" : $"Upgrade: {CostText(next)}";
                 if (upgrade.Text != text) upgrade.Text = text;
                 upgrade.TooltipText = "Orders an upgrade: materials are hauled here, then the crew works on it. It keeps running meanwhile.\n" +
@@ -1150,6 +1152,7 @@ public partial class Hud : CanvasLayer
     public bool CloseTopPanel()
     {
         if (_saveLoad.Visible) { _saveLoad.Close(); return true; }
+        if (SandboxOpen) { ToggleSandbox(); return true; }
         if (CloseStatWindows()) return true;
         if (_settingsPanel.Visible) { _settingsPanel.Close(); return true; }
         if (_help.Visible) { ToggleHelp(); return true; }
@@ -1246,6 +1249,7 @@ public partial class Hud : CanvasLayer
         if (_rules.Visible) RefreshRules();
         if (_research.Visible) RefreshResearch();
         if (_earth.Visible) RefreshEarth();
+        RefreshSandbox();
 
         if (Sim.IsGameOver && !_gameOver.Visible && !_saveLoad.Visible && !_settingsPanel.Visible)
         {

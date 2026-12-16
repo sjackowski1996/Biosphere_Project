@@ -55,7 +55,7 @@ public sealed partial class Simulation
         var def = BuildingDefs.Get(type);
         reason = null;
         if (!def.Buildable) { reason = "Can't be built"; return false; }
-        if (!IsResearched(def.RequiresTech)) { reason = $"Needs research: {Techs.Get(def.RequiresTech)?.Name}"; return false; }
+        if (!FreeBuild && !IsResearched(def.RequiresTech)) { reason = $"Needs research: {Techs.Get(def.RequiresTech)?.Name}"; return false; }
         if (def.Unique && Buildings.Exists(o => o != null && o.Alive && o.Type == type)) { reason = "You can only have one"; return false; }
         if (def.PaintedZone)
         {
@@ -499,6 +499,29 @@ public sealed partial class Simulation
         if (b.Hp <= 0) DestroyBuilding(b);
     }
 
+    /// <summary>Turns a construction site into a working building (its builder finished, or sandbox free build).</summary>
+    private void FinishConstruction(Building b)
+    {
+        b.UnderConstruction = false;
+        b.Materials.Clear();
+        b.Hp = b.Def.MaxHp;
+        b.Status = BuildingStatus.Ok;
+        OnBuildingCompleted(b, announce: true);
+        BuildingsVersion++;
+        _powerDirty = _flowDirty = _fluidDirty = true;
+        _assignTimer = 0;
+    }
+
+    private void FinishUpgrade(Building b)
+    {
+        b.UpgradePending = false;
+        b.UpgradeProgress = 0;
+        b.Materials.Clear();
+        b.Level++;
+        AddEvent(EventLevel.Good, $"{b.Def.Name} upgraded to level {b.Level}.", b.CenterX, b.CenterY);
+        if (b.Def.IsMechBay) OnBayUpgraded(b);
+    }
+
     private void OnBuildingCompleted(Building b, bool announce)
     {
         if (b.Type == BType.Road)
@@ -520,7 +543,7 @@ public sealed partial class Simulation
     public Cost[] NextUpgradeCost(Building b) =>
         b?.Def.UpgradeCost == null || b.Level >= b.Def.MaxLevel ? null : b.Def.UpgradeCost[b.Level - 1];
 
-    public bool CanUpgrade(Building b) => b != null && b.Operational && !b.UpgradePending && b.BayTask == BayTask.None && NextUpgradeCost(b) != null && IsResearched(UpgradeTechFor(b));
+    public bool CanUpgrade(Building b) => b != null && b.Operational && !b.UpgradePending && b.BayTask == BayTask.None && NextUpgradeCost(b) != null && (FreeBuild || IsResearched(UpgradeTechFor(b)));
 
     /// <summary>Orders an upgrade: haulers bring materials, then a colonist works on it.</summary>
     public void RequestUpgrade(Building b)

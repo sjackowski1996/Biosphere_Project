@@ -802,6 +802,77 @@ Simulation beltSim;
     beltSim = cv1;
 }
 
+// ---- Dev sandbox: free build, unlock all research, fill storage, skip to night, raids.
+{
+    var sb = new Simulation(new MapSettings { Seed = "suits" });
+    (int x, int y) Spot(BType t)
+    {
+        int cx = (int)sb.Map.CenterX, cy = (int)sb.Map.CenterY;
+        for (int r = 6; r < 60; r++)
+        for (int dy = -r; dy <= r; dy++)
+        for (int dx = -r; dx <= r; dx++)
+            if (Math.Max(Math.Abs(dx), Math.Abs(dy)) == r && sb.CanPlace(t, cx + dx, cy + dy, out _)) return (cx + dx, cy + dy);
+        return (-1, -1);
+    }
+    Check(Spot(BType.Stable).x < 0, "without the sandbox the stable needs research");
+    double stock0 = sb.Stock.Total();
+    sb.FreeBuild = true;
+    var (sx, sy) = Spot(BType.Stable);
+    var sbStable = sx >= 0 ? sb.Place(BType.Stable, sx, sy) : null;
+    var (mx, my) = Spot(BType.Smelter);
+    var sbSmelter = mx >= 0 ? sb.Place(BType.Smelter, mx, my) : null;
+    Check(sbStable != null && sbSmelter != null, "free build places a locked building (stable) without research");
+    sb.SandboxFinishSites();
+    Check(sbStable.Operational && sbSmelter.Operational && sbStable.Hp >= sbStable.Def.MaxHp, "free build finishes construction at once");
+    sb.RequestUpgrade(sbSmelter);
+    sb.Tick();
+    Check(sbSmelter.Level == 2 && !sbSmelter.UpgradePending, "free build upgrades at once, research or not");
+    Check(Math.Abs(sb.Stock.Total() - stock0) < 1e-6, "free build spends no materials");
+    sbSmelter.Hp = sbSmelter.Def.MaxHp * 0.5f;
+    sb.SetRepairOrder(sbSmelter, true);
+    sb.Tick();
+    Check(sbSmelter.Hp >= sbSmelter.Def.MaxHp - 0.01f && !sbSmelter.RepairOrdered, "free build repairs an ordered repair at once");
+    var sbPlan = sb.Place(BType.Habitat, Spot(BType.Habitat).x, Spot(BType.Habitat).y, plan: true);
+    sb.Tick();
+    Check(sbPlan != null && sbPlan.Planned && sbPlan.UnderConstruction, "free build leaves plans as plans");
+    sb.StartAllPlans();
+    sb.Tick();
+    Check(sbPlan.Operational, "a started plan finishes at once in free build");
+
+    sb.FreeBuild = false;
+    int unlocked = sb.SandboxUnlockAllResearch();
+    Check(unlocked == Techs.All.Count && sb.TierUnlocked(Techs.TierCount) && sb.IsUnlocked(BType.Stable), $"unlock all research opens every tier ({unlocked} techs)");
+
+    double before = sb.Stock.Total();
+    long added = sb.SandboxFillWarehouses();
+    sb.Tick();
+    bool within = sb.Buildings.Where(b => b != null && b.Operational && b.Def.IsWarehouse).All(w => w.Store.Total() <= w.Capacity + 1e-6);
+    Check(added > 0 && sb.Stock.Total() > before + added * 0.99 - 1 && within, $"fill warehouses adds {added:N0} items and stays within capacity");
+    Check(sb.Stock[Res.RefIron] > 0 && sb.Stock[Res.Bread] > 0 && sb.Stock[Res.Blueprints] > 0, "fill warehouses covers raw, refined, food and research items");
+
+    sb.SandboxRaid(25);
+    Check(sb.Day.Phase == DayPhase.Dusk, "raid by day skips to late dusk");
+    for (int t = 0; t < 5 * Simulation.TickRate && sb.Day.Phase != DayPhase.Night; t++) { sb.Tick(); sb.PendingShots.Clear(); }
+    Check(sb.Day.Phase == DayPhase.Night && sb.NextRaidSize == 25 && sb.Aliens.Count + sb.RaidLeftToSpawn == 25, $"tonight's raid is the sandbox size ({sb.Aliens.Count} out, {sb.RaidLeftToSpawn} to come)");
+    int out0 = sb.Aliens.Count + sb.RaidLeftToSpawn;
+    sb.SandboxRaid(10);
+    Check(sb.Aliens.Count + sb.RaidLeftToSpawn == out0 + 10, "raid at night adds aliens on top");
+    int dayNum = sb.Day.Day;
+    sb.SandboxSkipToDawn();
+    for (int t = 0; t < 5 * Simulation.TickRate && sb.Day.Phase == DayPhase.Night; t++) { sb.Tick(); sb.PendingShots.Clear(); }
+    Check(sb.Day.Phase == DayPhase.Dawn && sb.Day.Day == dayNum + 1 && !sb.ShieldOpen, "end the night jumps to dawn and seals the shield");
+    sb.SandboxSkipToNight();
+    for (int t = 0; t < 5 * Simulation.TickRate && sb.Day.Phase != DayPhase.Night; t++) { sb.Tick(); sb.PendingShots.Clear(); }
+    Check(sb.Day.Phase == DayPhase.Night && sb.Day.Day == dayNum + 1, "skip to night reaches nightfall the same day");
+
+    sb.FreeBuild = true;
+    using var sbStream = new System.IO.MemoryStream();
+    using (var w = new System.IO.BinaryWriter(sbStream, System.Text.Encoding.UTF8, true)) sb.WriteState(w);
+    sbStream.Position = 0;
+    var sbLoaded = Simulation.ReadState(new System.IO.BinaryReader(sbStream));
+    Check(!sbLoaded.FreeBuild && sbLoaded.ResearchedCount == sb.ResearchedCount, "saves keep unlocked research but not the free build switch");
+}
+
 // ---- Save games: a loaded game carries on exactly like the original.
 {
     byte[] Bytes(Simulation s)

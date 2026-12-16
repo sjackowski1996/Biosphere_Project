@@ -492,24 +492,12 @@ public sealed partial class Simulation
                 b.BuildProgress += Dt * speed;
                 b.Hp = b.Def.MaxHp * (0.25f + 0.75f * Math.Min(1f, b.BuildProgress / b.BuildWork));
                 if (b.BuildProgress < b.BuildWork) return true;
-                b.UnderConstruction = false;
-                b.Materials.Clear();
-                b.Hp = b.Def.MaxHp;
-                b.Status = BuildingStatus.Ok;
-                OnBuildingCompleted(b, announce: true);
-                BuildingsVersion++;
-                _powerDirty = _flowDirty = _fluidDirty = true;
-                _assignTimer = 0;
+                FinishConstruction(b);
                 break;
             case JobKind.Upgrade:
                 b.UpgradeProgress += Dt * speed;
                 if (b.UpgradeProgress < b.Def.UpgradeWork) return true;
-                b.UpgradePending = false;
-                b.UpgradeProgress = 0;
-                b.Materials.Clear();
-                b.Level++;
-                AddEvent(EventLevel.Good, $"{b.Def.Name} upgraded to level {b.Level}.", b.CenterX, b.CenterY);
-                if (b.Def.IsMechBay) OnBayUpgraded(b);
+                FinishUpgrade(b);
                 break;
             default:
                 float stepWork = RepairStepWork(b.Def);
