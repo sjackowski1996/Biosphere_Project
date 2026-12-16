@@ -72,6 +72,7 @@ public sealed partial class Simulation
             else if (b.Def.IsWaterTank) Stock.Add(Res.Water, b.Store[Res.Water]);
             else if (b.Def.HasOutputBin || b.Def.IsShop) InBins.AddAll(b.Store);
         }
+        CountBeltItems();
         UpdateStockCap();
     }
 
@@ -228,7 +229,9 @@ public sealed partial class Simulation
             }
 
             // Gather: output bins with something in them.
-            if (b.Operational && b.Def.HasOutputBin)
+            // A building with a belt leading away sends its output down the belt; haulers only
+            // step in once the belt backs up and the bin is three-quarters full.
+            if (b.Operational && b.Def.HasOutputBin && !(FeedsBelt(b) && b.Store.Total() < b.Capacity * 0.75))
             {
                 bool marked = b.Def.IsPile || IsGatherMarked(b);
                 for (int r = 0; r < (int)Res.Count; r++)

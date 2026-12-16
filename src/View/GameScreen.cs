@@ -42,6 +42,7 @@ public partial class GameScreen : Node2D
     private TerrainView _terrain;
     private BuildingLayer _buildings;
     private PowerOverlay _power;
+    private BeltLayer _belts;
     private NightLayer _night;
     private DomeLayer _dome;
     private UnitRenderer _units;
@@ -83,6 +84,7 @@ public partial class GameScreen : Node2D
     private bool _leftDown;
     private (int x, int y) _dragStartTile;
     private readonly List<(int x, int y)> _ghost = new();
+    private readonly List<int> _ghostDirs = new();
 
     private SaveInfo _loadedFrom;
     private int _autosaveDay;
@@ -166,6 +168,10 @@ public partial class GameScreen : Node2D
         _buildings.Init(this);
         AddChild(_buildings);
 
+        _belts = new BeltLayer { Name = "Belts", ZIndex = 1 };
+        _belts.Init(this);
+        AddChild(_belts);
+
         _marks = new MarksLayer { Name = "Marks", ZIndex = 2 };
         _marks.Init(this);
         AddChild(_marks);
@@ -241,6 +247,7 @@ public partial class GameScreen : Node2D
 
         float alpha = (float)(_accumulator / Simulation.Dt);
         _buildings.Refresh(dt);
+        _belts.QueueRedraw();
         _night.Refresh();
         _dome.Refresh(dt);
         _units.Refresh(Mathf.Clamp(alpha, 0, 1), _camera.Zoom.X);
@@ -308,6 +315,27 @@ public partial class GameScreen : Node2D
     private ulong _rightDownAt;
     private const ulong InspectHoldMs = 250;
     public void TogglePipeOverlay() => PipeOverlayOn = !PipeOverlayOn;
+
+    /// <summary>Belt overlay (I): dims the map so belts, their arrows and the items on them stand out.</summary>
+    public bool BeltOverlayOn { get; private set; }
+    public void ToggleBeltOverlay() => BeltOverlayOn = !BeltOverlayOn;
+    public bool BeltOverlayVisible => BeltOverlayOn
+        || (BuildType is BType bt2 && BuildingDefs.Get(bt2).Category == "Logistics" && BuildingDefs.Get(bt2).Rotates);
+
+    /// <summary>Facing for the next conveyor part: 0 east, 1 south, 2 west, 3 north.</summary>
+    public int PlaceDir { get; private set; }
+
+    /// <summary>
+    /// R: rotates the conveyor part being placed, or the selected one; otherwise drafts as before.
+    /// Shift+R turns the other way.
+    /// </summary>
+    public void RotateOrDraft(bool reverse)
+    {
+        int by = reverse ? -1 : 1;
+        if (BuildType is BType bt && BuildingDefs.Get(bt).Rotates) { PlaceDir = Simulation.RotateDir(PlaceDir, by); return; }
+        if (SelectedBuilding is { Alive: true } b && b.Def.Rotates) { Sim.Rotate(b, by); PlaceDir = b.Dir; return; }
+        ToggleDraft();
+    }
     public bool PipesVisible => PipeOverlayOn
         || (BuildType is BType bt && BuildingDefs.Get(bt).Category == "Water")
         || (SelectedBuilding != null && SelectedBuilding.Alive && SelectedBuilding.Def.IsFluid);
@@ -352,6 +380,7 @@ public partial class GameScreen : Node2D
 
     private BType? _copiedType;
     private Crop _copiedCrop;
+    private int _copiedDir;
 
     public void CopySelected()
     {
@@ -359,6 +388,7 @@ public partial class GameScreen : Node2D
         if (b == null || !b.Alive || !b.Def.Buildable) return;
         _copiedType = b.Type;
         _copiedCrop = b.Crop;
+        _copiedDir = b.Dir;
         Sim.AddEvent(EventLevel.Info, b.Type == BType.Farm ? $"Copied: farm ({Crops.Name(b.Crop)}). Ctrl+V to paint one." : $"Copied: {b.Def.Name}. Ctrl+V to place.");
     }
 
@@ -370,7 +400,11 @@ public partial class GameScreen : Node2D
             BeginFarmPaint();
             FarmCrop = _copiedCrop;
         }
-        else BeginBuild(t);
+        else
+        {
+            BeginBuild(t);
+            if (BuildingDefs.Get(t).Rotates) PlaceDir = _copiedDir;
+        }
     }
 
     public void BeginFarmPaint()
@@ -540,7 +574,8 @@ public partial class GameScreen : Node2D
             case Key.U: _hud.ToggleRules(); return true;
             case Key.T: _hud.ToggleResearch(); return true;
             case Key.K: _hud.ToggleEarth(); return true;
-            case Key.R: ToggleDraft(); return true;
+            case Key.R: RotateOrDraft(key.ShiftPressed); return true;
+            case Key.I: ToggleBeltOverlay(); return true;
             case Key.B: _hud.ToggleBuildMenu(); return true;
             case Key.F1: _hud.ToggleHelp(); return true;
             case Key.Delete:
@@ -646,7 +681,15 @@ public partial class GameScreen : Node2D
         if (IsMarkTool) { ApplyMarkTool(); return; }
         if (BuildType is BType bt)
         {
-            foreach (var (x, y) in _ghost) Sim.Place(bt, x, y, PlanMode);
+            bool rotates = BuildingDefs.Get(bt).Rotates;
+            for (int i = 0; i < _ghost.Count; i++)
+            {
+                var (x, y) = _ghost[i];
+                if (rotates) Sim.Place(bt, x, y, PlanMode, _ghostDirs[i]);
+                else Sim.Place(bt, x, y, PlanMode);
+            }
+            // The next piece keeps facing the way the line ended.
+            if (rotates && _ghostDirs.Count > 0) PlaceDir = _ghostDirs[^1];
             UpdateGhost();
             return;
         }
@@ -760,17 +803,26 @@ public partial class GameScreen : Node2D
         return (tile.x - (def.W - 1) / 2, tile.y - (def.H - 1) / 2);
     }
 
-    /// <summary>Walls, roads and pipes drag out a straight line; power poles drag out a line spaced to stay connected.</summary>
+    /// <summary>Walls, roads and pipes drag out a straight line; power poles drag out a line spaced to stay connected.
+    /// Belts drag out an L that follows the mouse, each piece facing along the drag.</summary>
     private void UpdateGhost()
     {
         _ghost.Clear();
+        _ghostDirs.Clear();
         if (BuildType is not BType bt) return;
         var def = BuildingDefs.Get(bt);
         var end = GhostOrigin(MouseTile());
+        if (bt == BType.Belt && _leftDown && end != _dragStartTile)
+        {
+            GhostSingle = false;
+            BeltPath(_dragStartTile, end);
+            return;
+        }
         bool draggable = bt is BType.Wall or BType.PowerPole or BType.Transformer or BType.Road or BType.Pipe;
         if (!_leftDown || !draggable)
         {
             _ghost.Add(end);
+            _ghostDirs.Add(PlaceDir);
             GhostSingle = true;
             return;
         }
@@ -788,5 +840,30 @@ public partial class GameScreen : Node2D
             _ghost.Add(horizontal ? (start.x + len * dir, start.y) : (start.x, start.y + len * dir));
     }
 
+    /// <summary>An L from start to end: along the longer axis first, then the other. Each tile faces the way the line goes next.</summary>
+    private void BeltPath((int x, int y) start, (int x, int y) end)
+    {
+        int dx = end.x - start.x, dy = end.y - start.y;
+        bool xFirst = Math.Abs(dx) >= Math.Abs(dy);
+        int firstDir = xFirst ? (dx >= 0 ? 0 : 2) : (dy >= 0 ? 1 : 3);
+        int secondDir = xFirst ? (dy >= 0 ? 1 : 3) : (dx >= 0 ? 0 : 2);
+        int firstLen = xFirst ? Math.Abs(dx) : Math.Abs(dy);
+        int secondLen = xFirst ? Math.Abs(dy) : Math.Abs(dx);
+        int x = start.x, y = start.y;
+        for (int k = 0; k < firstLen; k++)
+        {
+            _ghost.Add((x, y)); _ghostDirs.Add(firstDir);
+            x += Simulation.DirX[firstDir]; y += Simulation.DirY[firstDir];
+        }
+        // The corner (or the last tile of a straight line) turns into the second leg.
+        for (int k = 0; k <= secondLen; k++)
+        {
+            _ghost.Add((x, y)); _ghostDirs.Add(secondLen > 0 ? secondDir : firstDir);
+            x += Simulation.DirX[secondDir]; y += Simulation.DirY[secondDir];
+        }
+    }
+
     public IReadOnlyList<(int x, int y)> GhostPositions() => _ghost;
+    /// <summary>Facing of each ghost piece (conveyor parts only).</summary>
+    public IReadOnlyList<int> GhostDirs() => _ghostDirs;
 }

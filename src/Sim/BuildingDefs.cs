@@ -37,6 +37,10 @@ public enum BType
     WorkerBay,
     BattleBay,
     RadarTower,
+    Belt,
+    Splitter,
+    FilterSplitter,
+    Unloader,
 }
 
 /// <summary>Which occupancy grid a building uses. Pipes sit on their own layer, under other buildings and roads.</summary>
@@ -177,6 +181,10 @@ public sealed class BuildingDef
     public bool ColonistsOnly;
     /// <summary>Only one may exist.</summary>
     public bool Unique;
+    /// <summary>Conveyor parts: placed facing a direction (R rotates while placing).</summary>
+    public bool Rotates;
+    /// <summary>Belts, splitters and filter splitters: they carry items tile to tile.</summary>
+    public bool Carries;
     /// <summary>A mech bay: home, charger and workshop of one mech of this kind.</summary>
     public MechKind? MechBay;
 
@@ -286,6 +294,53 @@ public static class BuildingDefs
             Type = BType.Road, Name = "Road", Short = "", Category = "Logistics",
             Description = "A walkway. Can be built out over water, starting from the shore, to reach pump spots. Drag to place a line.",
             W = 1, H = 1, Cost = new[] { C(Res.Stone, 2) }, BuildWork = 1.5f, MaxHp = 100, Placement = Placement.RoadRule,
+        });
+
+        // Conveyors (tier 1 research). Belts are floors: walkable, unpowered, ignored by aliens.
+        Add(new BuildingDef
+        {
+            Type = BType.Belt, Name = "Conveyor Belt", Short = "", Category = "Logistics",
+            Description = "Carries items one way, one lane, 2 items a second. A belt pointing into a building feeds it what its recipe needs (or a warehouse, within its limits); " +
+                          "a belt leading away from a production building takes its output. Belts pointing into the side of another belt merge onto it. " +
+                          "Drag to place a line (it follows the drag); R rotates a single piece. Colonists walk over belts and aliens ignore them. Belt overlay: I.",
+            W = 1, H = 1, Cost = new[] { C(Res.RefIron, 1), C(Res.Resin, 1) }, BuildWork = 0.6f, MaxHp = 60,
+            Rotates = true, Carries = true, RequiresTech = Techs.Conveyors, UpgradeWork = 1f,
+            UpgradeCost = new[]
+            {
+                new[] { C(Res.RefCopper, 1), C(Res.RefIron, 1) },
+                new[] { C(Res.RefXeno, 1), C(Res.RefCopper, 1) },
+            },
+            UpgradeTech = new[] { Techs.FastBelts, Techs.MagBelts },
+        });
+        Add(new BuildingDef
+        {
+            Type = BType.Splitter, Name = "Splitter", Short = "", Category = "Logistics",
+            Description = "Takes items from every belt pointing into it and hands them out in turn to every belt leading away from it. " +
+                          "Use it to split one line into two or three, or to merge lines.",
+            W = 1, H = 1, Cost = new[] { C(Res.RefIron, 4), C(Res.Resin, 2) }, BuildWork = 2f, MaxHp = 120,
+            Carries = true, RequiresTech = Techs.Conveyors,
+        });
+        Add(new BuildingDef
+        {
+            Type = BType.FilterSplitter, Name = "Filter Splitter", Short = "", Category = "Logistics",
+            Description = "Pick one item in its panel. That item goes out the way the arrow points; everything else goes out the other belts leading away. " +
+                          "Chain them to sort a mixed line. R rotates it while placing.",
+            W = 1, H = 1, Cost = new[] { C(Res.RefIron, 4), C(Res.Resin, 2), C(Res.RefCopper, 2) }, BuildWork = 2.5f, MaxHp = 120,
+            Rotates = true, Carries = true, RequiresTech = Techs.Conveyors,
+        });
+        Add(new BuildingDef
+        {
+            Type = BType.Unloader, Name = "Unloader", Short = "", Category = "Logistics",
+            Description = "Place it against a warehouse with its arrow pointing away. Pick one item in its panel: it pulls that item out onto the belt (or straight into the building) in front, 2 a second. " +
+                          "Needs a little power. R rotates it while placing.",
+            W = 1, H = 1, Cost = new[] { C(Res.RefIron, 6), C(Res.RefCopper, 4) }, BuildWork = 3f, MaxHp = 150,
+            PowerUse = 3, Pollution = 0.01f, Rotates = true, RequiresTech = Techs.Conveyors, UpgradeWork = 6f,
+            UpgradeCost = new[]
+            {
+                new[] { C(Res.RefIron, 6), C(Res.RefCopper, 6) },
+                new[] { C(Res.RefXeno, 4), C(Res.RefCopper, 8) },
+            },
+            UpgradeTech = new[] { Techs.FastBelts, Techs.MagBelts },
         });
 
         Add(new BuildingDef

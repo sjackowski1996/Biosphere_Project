@@ -43,6 +43,11 @@ public static class Techs
     public const string BattleMechs = "t1_battlemechs";
     public const string MechAutonomy = "t1_mechautonomy";
     public const string MechMk3 = "t1_mechmk3";
+    public const string Conveyors = "t1_conveyors";
+    // Later-tier conveyor techs (stubs until those tiers exist).
+    public const string FastBelts = "t2_fastbelts";
+    public const string BeltTunnels = "t2_tunnels";
+    public const string MagBelts = "t4_magbelts";
 
     /// <summary>How long the A.R.C. takes to study one research item, in seconds at 1x.</summary>
     public const float ArcSecondsPerItem = 3f;
@@ -88,6 +93,7 @@ public static class Techs
         Add(Smelting3, "Smelting III", "Industry", 1, 30, "Smelters can be upgraded to level 3 (2x speed, refines xeno-crystal).", Smelting2);
         Add(Labs2, "Research Methods", "Science", 1, 15, "Research Facilities can be upgraded to level 2 (1.5x speed).");
         Add(Labs3, "Advanced Research Methods", "Science", 1, 30, "Research Facilities can be upgraded to level 3 (2x speed).", Labs2);
+        Add(Conveyors, "Conveyors", "Logistics", 1, 15, "Unlocks conveyor belts (2 items/s), the Splitter, the Filter Splitter and the Unloader. Belts feed buildings directly and carry their output away.");
         Add(TurretCalibration, "Turret Calibration", "Defense", 1, 20, "Gun turrets deal 25% more damage.");
         // Mechs sit in tier 1 for now so they can be played before tiers 2-4 exist.
         Add(WorkerMechs, "Worker Mechs", "Mechs", 1, 15, "Unlocks the Worker Mech Bay: a piloted mech that runs a building like 10 colonists, or hauls 100 at a time.");
@@ -99,12 +105,15 @@ public static class Techs
         Stub("t2_capacitor", "Capacitors", "Power", 2, 20, "Capacitor: 10 batteries' worth of storage in one building.");
         Stub("t2_scrubbers", "Air Scrubbers", "Environment", 2, 20, "Filters that burn raw stone to cut pollution.");
         Stub("t2_radar", "Radar Tower", "Defense", 2, 20, "Early raid warnings.");
+        Stub(FastBelts, "Fast Belts", "Logistics", 2, 20, "Belts and unloaders can be upgraded to level 2: 4 items a second.");
+        Stub(BeltTunnels, "Belt Tunnels", "Logistics", 2, 20, "A belt entrance and exit up to 5 tiles apart, under roads, walls and other belts.");
 
         Stub("t3_empoles", "Electromagnetic Poles", "Power", 3, 25, "Poles with twice a transformer's reach. Needs alien remains.");
         Stub("t3_weather", "Weather Radar", "Defense", 3, 20, "Warns of weather anomalies and solar flares.");
 
         Stub("t4_datacenter", "Data Center", "Power", 4, 30, "Huge storage: 4 capacitors and a fission cell.");
         Stub("t4_fission", "Fission Reactor", "Power", 4, 35, "Big, clean, steady power.");
+        Stub(MagBelts, "Mag Belts", "Logistics", 4, 30, "Belts and unloaders can be upgraded to level 3: 8 items a second.");
 
         Stub("t5_emp", "EMP Hardening", "Mechs", 5, 40, "Mechs shrug off the EMP scream.");
         Stub("t5_xenocore", "Xeno-crystal Cores", "Power", 5, 40, "Power from refined xeno-crystal.");

@@ -114,6 +114,8 @@ public partial class BuildingLayer : Node2D
             if (b == null || !b.Alive) continue;
             var def = b.Def;
             if (def.Type is BType.Road or BType.Pipe && !b.Planned) continue;
+            // Conveyor parts are drawn every frame by the BeltLayer (items move).
+            if ((def.Carries || def.Type == BType.Unloader) && !b.Planned) continue;
             var rect = new Rect2(b.X * T + 1, b.Y * T + 1, b.W * T - 2, b.H * T - 2);
             var baseColor = Palette.BuildingColor(def);
 
@@ -598,5 +600,168 @@ public partial class UnitRenderer : Node2D
     {
         RenderingServer.MultimeshSetBuffer(mm.GetRid(), buf);
         mm.VisibleInstanceCount = count;
+    }
+}
+
+/// <summary>
+/// Conveyors: belts with moving chevrons and the items on them, splitters,
+/// filter splitters and unloaders. Redrawn every frame, only what's on screen.
+/// The belt overlay (I) dims the rest of the map.
+/// </summary>
+public partial class BeltLayer : Node2D
+{
+    private GameScreen _game;
+    private float _time;
+
+    public void Init(GameScreen game) => _game = game;
+
+    public override void _Process(double delta) => _time += (float)delta * Mathf.Max(1, _game.Speed);
+
+    private static readonly Color BeltColor = new(0.24f, 0.24f, 0.27f);
+    private static readonly Color BeltEdge = new(0.12f, 0.12f, 0.13f);
+    private static readonly Color Chevron = new(0.92f, 0.78f, 0.25f);
+    private static readonly Color SplitterColor = new(0.45f, 0.48f, 0.55f);
+    private static readonly Color FilterColor = new(0.50f, 0.34f, 0.72f);
+    private static readonly Color UnloaderColor = new(0.22f, 0.56f, 0.62f);
+
+    public override void _Draw()
+    {
+        var sim = _game.Sim;
+        const float T = Palette.TileSize;
+        var view = GetViewportRect();
+        var inv = GetCanvasTransform().AffineInverse();
+        var tl = inv * view.Position;
+        var br = inv * view.End;
+        var visible = new Rect2(tl, br - tl).Grow(T * 2);
+
+        if (_game.BeltOverlayVisible)
+            DrawRect(visible, new Color(0.02f, 0.03f, 0.05f, 0.55f));
+
+        foreach (var b in sim.Buildings)
+        {
+            if (b == null || !b.Alive || b.Planned) continue;
+            var def = b.Def;
+            if (!def.Carries && def.Type != BType.Unloader) continue;
+            var rect = new Rect2(b.X * T, b.Y * T, T, T);
+            if (!visible.Intersects(rect)) continue;
+            float a = b.UnderConstruction ? 0.4f : 1f;
+            switch (def.Type)
+            {
+                case BType.Belt:
+                    DrawBelt(b, rect, a);
+                    break;
+                case BType.Splitter:
+                    DrawRect(rect.Grow(-1), new Color(SplitterColor, a));
+                    DrawRect(rect.Grow(-1), new Color(BeltEdge, a), false, 1f);
+                    for (int d = 0; d < 4; d++) DrawArrow(rect, d, 3.5f, new Color(Chevron, 0.75f * a), 0.36f);
+                    break;
+                case BType.FilterSplitter:
+                    DrawRect(rect.Grow(-1), new Color(FilterColor, a));
+                    DrawRect(rect.Grow(-1), new Color(BeltEdge, a), false, 1f);
+                    DrawArrow(rect, b.Dir, 4f, new Color(Chevron, a), 0.3f);
+                    DrawFilterDot(rect, b.Filter, a);
+                    break;
+                case BType.Unloader:
+                    DrawRect(rect.Grow(-1), new Color(UnloaderColor, a));
+                    DrawRect(rect.Grow(-1), new Color(BeltEdge, a), false, 1f);
+                    DrawArrow(rect, b.Dir, 4f, new Color(Chevron, a), 0.3f);
+                    DrawFilterDot(rect, b.Filter, a);
+                    if (!b.UnderConstruction && b.Status is BuildingStatus.NoPower or BuildingStatus.LowPower)
+                        DrawCircle(new Vector2(rect.End.X - 3, rect.Position.Y + 3), 2.2f, Palette.Bad);
+                    break;
+            }
+            // Items waiting inside a splitter.
+            if (def.Type != BType.Belt)
+                foreach (var it in b.BeltItems)
+                    DrawItem(rect.GetCenter(), it.Res);
+            if (b.Hp < def.MaxHp - 0.5f && !b.UnderConstruction)
+            {
+                float f = Mathf.Clamp(b.Hp / def.MaxHp, 0, 1);
+                DrawRect(new Rect2(rect.Position.X, rect.Position.Y - 3, T * f, 2), f > 0.5f ? Palette.Good : Palette.Bad);
+            }
+        }
+
+        // Ghost arrows while placing conveyor parts.
+        if (_game.BuildType is BType bt && BuildingDefs.Get(bt).Rotates)
+        {
+            var ghosts = _game.GhostPositions();
+            var dirs = _game.GhostDirs();
+            for (int i = 0; i < ghosts.Count && i < dirs.Count; i++)
+            {
+                var r = new Rect2(ghosts[i].x * T, ghosts[i].y * T, T, T);
+                DrawArrow(r, dirs[i], 5f, new Color(1f, 1f, 1f, 0.9f), 0f);
+            }
+        }
+    }
+
+    private void DrawBelt(Building b, Rect2 rect, float a)
+    {
+        const float T = Palette.TileSize;
+        bool horizontal = b.Dir is 0 or 2;
+        // A slightly narrower strip along the direction of travel.
+        var strip = horizontal ? new Rect2(rect.Position.X, rect.Position.Y + 2, T, T - 4) : new Rect2(rect.Position.X + 2, rect.Position.Y, T - 4, T);
+        var col = b.Level switch { 2 => new Color(0.30f, 0.26f, 0.20f), 3 => new Color(0.20f, 0.24f, 0.34f), _ => BeltColor };
+        DrawRect(strip, new Color(col, a));
+        DrawRect(strip, new Color(BeltEdge, a), false, 1f);
+        if (b.UnderConstruction)
+        {
+            DrawArrow(rect, b.Dir, 4f, new Color(Chevron, 0.5f), 0f);
+            return;
+        }
+        // Two chevrons that crawl along at the belt's speed (paused when the game is).
+        float speed = Simulation.BeltRate(b.Level) * Simulation.BeltSpacing;
+        float phase = (_time * speed) % 0.5f;
+        bool moving = b.BeltItems.Count == 0 || b.BeltItems[0].Pos < 0.99f || b.BeltItems.Count < Simulation.BeltSlots;
+        if (!moving) phase = 0.25f;
+        for (int k = 0; k < 2; k++)
+        {
+            float t = phase + k * 0.5f - 0.5f;
+            DrawChevron(rect, b.Dir, t, new Color(Chevron, 0.55f));
+        }
+        var dx = Simulation.DirX[b.Dir]; var dy = Simulation.DirY[b.Dir];
+        foreach (var it in b.BeltItems)
+        {
+            float t = it.Pos - 0.5f;
+            var c = rect.GetCenter() + new Vector2(dx, dy) * (t * T);
+            DrawItem(c, it.Res);
+        }
+    }
+
+    private void DrawItem(Vector2 c, Res r)
+    {
+        var box = new Rect2(c - new Vector2(2.5f, 2.5f), new Vector2(5, 5));
+        DrawRect(box, Palette.ResColor(r));
+        DrawRect(box, Colors.Black, false, 1f);
+    }
+
+    /// <summary>A small chevron at offset t (-0.5..0.5 of a tile) along the facing.</summary>
+    private void DrawChevron(Rect2 rect, int dir, float t, Color c)
+    {
+        const float T = Palette.TileSize;
+        var f = new Vector2(Simulation.DirX[dir], Simulation.DirY[dir]);
+        var side = new Vector2(-f.Y, f.X);
+        var tip = rect.GetCenter() + f * (t * T + 2f);
+        var p1 = tip - f * 3f + side * 3f;
+        var p2 = tip - f * 3f - side * 3f;
+        DrawPolyline(new[] { p1, tip, p2 }, c, 1.5f);
+    }
+
+    /// <summary>A filled arrow head pointing out of a tile, offset toward the edge by `toward` of a tile.</summary>
+    private void DrawArrow(Rect2 rect, int dir, float size, Color c, float toward)
+    {
+        const float T = Palette.TileSize;
+        var f = new Vector2(Simulation.DirX[dir], Simulation.DirY[dir]);
+        var side = new Vector2(-f.Y, f.X);
+        var center = rect.GetCenter() + f * (toward * T);
+        var tip = center + f * size;
+        DrawColoredPolygon(new[] { tip, center - f * size * 0.6f + side * size, center - f * size * 0.6f - side * size }, c);
+    }
+
+    private void DrawFilterDot(Rect2 rect, Res filter, float a)
+    {
+        var c = rect.GetCenter();
+        if (filter == Res.Count) { DrawCircle(c, 2.5f, new Color(0, 0, 0, 0.6f * a)); return; }
+        DrawCircle(c, 3.2f, new Color(0, 0, 0, a));
+        DrawCircle(c, 2.4f, new Color(Palette.ResColor(filter), a));
     }
 }

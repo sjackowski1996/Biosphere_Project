@@ -207,6 +207,7 @@ public sealed partial class Simulation
         Power.Tick(Dt, Day.Daylight, PowerWanted);
         TickFluids();
         UpdateBuildings();
+        UpdateBelts();
         UpdateColonists();
         UpdateMechs();
         UpdateTurrets();

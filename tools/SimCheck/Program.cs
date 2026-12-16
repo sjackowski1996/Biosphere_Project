@@ -707,6 +707,101 @@ Simulation mechSim;
     Run(60);
 }
 
+// ---- Conveyors: unloaders, belts, merging, splitters, filters, buildings fed by belts.
+Simulation beltSim;
+{
+    Simulation MakeBeltBase(bool filter, out (Building S, Building A, Building B, Building smelter, Building outWh, Building firstBelt) parts)
+    {
+        var cv = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+        parts = default;
+        Check(!cv.CanPlace(BType.Belt, (int)cv.Map.CenterX + 8, (int)cv.Map.CenterY + 8, out var lockWhy) && lockWhy.StartsWith("Needs research"), "belts are locked behind the Conveyors research");
+        cv.GrantTech(Techs.Conveyors);
+        // A clear 14 x 10 patch of land near the lander.
+        int ox = -1, oy = -1;
+        for (float rad = 8; rad < 50 && ox < 0; rad += 1f)
+        for (float a = 0; a < MathF.Tau && ox < 0; a += 0.2f)
+        {
+            int x0 = (int)(cv.Map.CenterX + MathF.Cos(a) * rad), y0 = (int)(cv.Map.CenterY + MathF.Sin(a) * rad);
+            bool clear = true;
+            for (int y = y0 - 1; y < y0 + 11 && clear; y++)
+            for (int x = x0 - 1; x < x0 + 15 && clear; x++)
+                clear = cv.CanPlace(BType.Belt, x, y, out _);
+            if (clear) { ox = x0; oy = y0; }
+        }
+        Building Put(BType t, int x, int y, int dir = 0)
+        {
+            var b = cv.Place(t, ox + x, oy + y, false, dir);
+            if (b == null) { Console.WriteLine($"  could not place {t} at +{x},+{y}"); return null; }
+            b.UnderConstruction = false; b.Hp = b.Def.MaxHp; b.Status = BuildingStatus.Ok;
+            cv.BuildingsVersion++;
+            return b;
+        }
+        const int E = 0, S = 1, N = 3;
+        var src = Put(BType.Warehouse, 0, 0);
+        // Not much iron: a full main line has priority, so copper only merges once the iron thins out.
+        src.Store.Add(Res.Iron, filter ? 50 : 300);
+        src.Store.Add(Res.Copper, 300);
+        var u1 = Put(BType.Unloader, 3, 0, E); cv.SetFilter(u1, Res.Iron);
+        var u2 = Put(BType.Unloader, 3, 2, E); cv.SetFilter(u2, Res.Copper);
+        var first = Put(BType.Belt, 4, 0, E);
+        Put(BType.Belt, 5, 0, E); Put(BType.Belt, 6, 0, E);
+        Put(BType.Belt, 4, 2, N); Put(BType.Belt, 4, 1, N);           // copper side-loads onto the main line
+        var split = Put(filter ? BType.FilterSplitter : BType.Splitter, 7, 0, E);
+        if (filter) cv.SetFilter(split, Res.Copper);
+        Put(BType.Belt, 8, 0, E); Put(BType.Belt, 9, 0, E);
+        var whA = Put(BType.Warehouse, 10, 0);
+        Put(BType.Belt, 7, 1, S); Put(BType.Belt, 7, 2, S); Put(BType.Belt, 7, 3, S);
+        var whB = Put(BType.Warehouse, 6, 4);
+        Put(BType.PowerPole, 3, 3); Put(BType.SolarPanel, 3, 4); Put(BType.PowerPole, 3, 6);
+        // Iron straight into a smelter; its refined iron rides a belt into warehouse B.
+        var u3 = Put(BType.Unloader, 1, 3, S); cv.SetFilter(u3, Res.Iron);
+        Put(BType.Belt, 1, 4, S); Put(BType.Belt, 1, 5, S); Put(BType.Belt, 1, 6, S);
+        var sm = Put(BType.Smelter, 1, 7);
+        Put(BType.Belt, 3, 8, E); Put(BType.Belt, 4, 8, E); Put(BType.Belt, 5, 8, E); Put(BType.Belt, 6, 8, N); Put(BType.Belt, 6, 7, N);
+        cv.Day.TimeOfDay = cv.Day.DayStart + 0.05f;
+        parts = (src, whA, whB, sm, whB, first);
+        return cv;
+    }
+
+    var cv1 = MakeBeltBase(true, out var p1);
+    Check(p1.firstBelt != null && p1.firstBelt.IsFloor && cv1.ColonistPassable(cv1.Map.Idx(p1.firstBelt.X, p1.firstBelt.Y)), "belts are floors: colonists walk over them, aliens ignore them");
+    for (int t = 0; t < 60 * Simulation.TickRate; t++) cv1.Tick();
+    Console.WriteLine($"  conveyors (filter): A iron {p1.A.Store[Res.Iron]} copper {p1.A.Store[Res.Copper]}, B iron {p1.B.Store[Res.Iron]} copper {p1.B.Store[Res.Copper]} ref.iron {p1.B.Store[Res.RefIron]}, smelter in {p1.smelter.Input[Res.Iron]} {p1.smelter.Status}, on belts {cv1.OnBelts.Total()}");
+    Check(p1.A.Store[Res.Copper] > 10 && p1.A.Store[Res.Iron] == 0, "the filter splitter sends copper straight on");
+    Check(p1.B.Store[Res.Iron] > 10 && p1.B.Store[Res.Copper] == 0, "everything else goes out the side");
+    double through = p1.A.Store[Res.Copper] + p1.B.Store[Res.Iron];
+    Check(through > 60 && through < 125, $"one belt line moves up to 2 items a second ({through / 60:0.0}/s, copper merging in from the side)");
+    Check(p1.smelter.Input[Res.Iron] > 0 && p1.smelter.Input[Res.Iron] <= 6 + 1e-6, $"a belt feeds the smelter only what it needs ({p1.smelter.Input[Res.Iron]})");
+    Check(p1.B.Store[Res.RefIron] > 0, "the smelter's output rides a belt into a warehouse");
+    Check(cv1.OnBelts.Total() > 0, "items on belts are counted separately from storage");
+
+    // Warehouse limits stop a belt: it backs up instead.
+    cv1.SetLimit(p1.A, Res.Copper, (int)p1.A.Store[Res.Copper] + 3);
+    for (int t = 0; t < 20 * Simulation.TickRate; t++) cv1.Tick();
+    int limitA = cv1.Buildings.Where(b => b != null && b.Type == BType.Belt).Count(b => b.BeltItems.Count == Simulation.BeltSlots);
+    Check(p1.A.Store[Res.Copper] <= p1.A.Limit[(int)Res.Copper] && limitA > 0, $"a warehouse at its item limit refuses belt items and the line backs up ({limitA} full tiles)");
+
+    // Removing a belt puts its items in storage.
+    var fullBelt = cv1.Buildings.First(b => b != null && b.Type == BType.Belt && b.BeltItems.Count > 0);
+    double held = cv1.Stock.Total() + cv1.OnBelts.Total();
+    cv1.Deconstruct(fullBelt);
+    cv1.Tick();
+    Check(cv1.OnBelts.Total() < held && Math.Abs(cv1.Stock.Total() + cv1.OnBelts.Total() - held) < 4, "deconstructing a belt stores the items on it");
+
+    // A plain splitter shares items between every belt leading away.
+    var cv2 = MakeBeltBase(false, out var p2);
+    for (int t = 0; t < 40 * Simulation.TickRate; t++) cv2.Tick();
+    Console.WriteLine($"  conveyors (splitter): A {p2.A.Store.Total()} B {p2.B.Store.Total() - p2.B.Store[Res.RefIron]}");
+    double a2 = p2.A.Store[Res.Iron] + p2.A.Store[Res.Copper], b2 = p2.B.Store[Res.Iron] + p2.B.Store[Res.Copper];
+    Check(a2 > 10 && b2 > 10 && Math.Abs(a2 - b2) < 0.3 * (a2 + b2), "a splitter shares items between its outputs");
+
+    // Rotating a belt the wrong way stops the line.
+    var rot = cv2.Buildings.First(b => b != null && b.Type == BType.Belt && b.Dir == 0);
+    cv2.Rotate(rot, 2);
+    Check(rot.Dir == 2, "R turns a placed belt");
+    beltSim = cv1;
+}
+
 // ---- Save games: a loaded game carries on exactly like the original.
 {
     byte[] Bytes(Simulation s)
@@ -753,6 +848,10 @@ Simulation mechSim;
     Check(rl.Map.Amount.AsSpan().SequenceEqual(rs.Map.Amount) && rl.Settings.ToExchangeString() == rs.Settings.ToExchangeString(), "save/load keeps the map and its settings");
     RoundTrip(rs, "research + Earth", 30 * Simulation.TickRate);
     RoundTrip(mechSim, "mechs", 30 * Simulation.TickRate);
+    RoundTrip(beltSim, "conveyors", 30 * Simulation.TickRate);
+    var bl = FromBytes(Bytes(beltSim));
+    Check(bl.OnBelts.Total() == beltSim.OnBelts.Total() && bl.Buildings.Where(b => b != null && b.Def.Rotates).Select(b => b.Dir).SequenceEqual(beltSim.Buildings.Where(b => b != null && b.Def.Rotates).Select(b => b.Dir)),
+        "save/load keeps belt directions and the items on them");
     var ml = FromBytes(Bytes(mechSim));
     Check(ml.Mechs.Count == mechSim.Mechs.Count && ml.Mechs.Zip(mechSim.Mechs).All(p => p.First.Kind == p.Second.Kind && p.First.Bay == p.Second.Bay && p.First.Weapon == p.Second.Weapon && p.First.Docked == p.Second.Docked),
         $"save/load keeps the mechs ({ml.Mechs.Count})");

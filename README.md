@@ -49,6 +49,7 @@ You can also build from a terminal with `dotnet build`.
 - **Farm cycle:** a field is tilled once, then planted, grows for one in-game day and is harvested as one batch. Field work goes at the speed of the workers present, and short staff while it grows shrinks the batch. Bio-resin upkeep runs all the time.
 - **Colony rules** (U, or Rules in the top bar): click any food or drink to forbid it. It's still produced and stored, just not consumed.
 - **Pipes are underground:** nobody walks around them and you can build on top. They show with the pipe overlay (O), while placing water buildings, or with a water building selected.
+- **Conveyors** (research Conveyors, tier 1): one-lane belts, 2 items a second, no inserter arms. A belt pointing into a building feeds it what its recipe needs (or fills a warehouse up to its per-item limits); a belt leading away from a production building takes its output, and haulers only gather there once the belt backs up and the bin is three-quarters full. A belt pointing into the side of another merges onto it when there's a gap (the main line has priority). **Splitter** shares items between every belt leading away from it; **Filter Splitter** sends the item you pick straight on and everything else out the sides; **Unloader** (3 kW) sits against a warehouse and pulls one item out onto a belt. Belts are floors: colonists walk over them, aliens ignore them, and they need no power. Removing a belt stores the items on it. Items on belts show in the stockpile tooltip, not the bar. Fast Belts (tier 2) and Mag Belts (tier 4) are belt/unloader upgrades listed in the tree; Belt Tunnels are listed for tier 2.
 - **Sleeping indoors:** colonists with a bed sleep inside their habitat (or the lander) at night: hidden, and out of the aliens' reach. Draft them with R or with Draft residents in the habitat's panel.
 - **Raid waves:** a raid comes out in waves across the first half of the night, each wave from a random weak spot.
 - **Tile inspector:** hold right-click on a tile to see its soil, deposit, building, pipe, zone and anything on the ground. A quick right-click still sends soldiers.
@@ -91,7 +92,7 @@ You can also build from a terminal with `dotnet build`.
 | WASD / arrows | Pan (hold Shift for fast) |
 | Mouse wheel / middle drag | Zoom / pan |
 | Left click | Select a building or colonist, or place a building |
-| Left drag | Box-select colonists (or drag a line of walls, poles, roads or pipes) |
+| Left drag | Box-select colonists (or drag a line of walls, poles, roads or pipes; belts follow the drag round one corner) |
 | G | Gather tool: drag over tiles or click a building |
 | C | Clear gather marks |
 | Q | Priority brush; 1-9 and 0 (=10) pick the value, + and - nudge it |
@@ -109,7 +110,8 @@ You can also build from a terminal with `dotnet build`.
 | Z | Cancel orders (drag) |
 | Tab | Staffing overlay |
 | Right click | Send selected colonists there (drafts them), or cancel building |
-| R | Draft or release selected colonists (everyone if none selected) |
+| R | Rotate the belt part you're placing or have selected (Shift+R the other way); otherwise draft or release selected colonists (everyone if none selected) |
+| I | Belt overlay |
 | B | Show or hide the build menu |
 | P | Power overlay |
 | Space, 1, 2, 3 | Pause, 1x, 2x, 3x |
@@ -118,6 +120,10 @@ You can also build from a terminal with `dotnet build`.
 | Esc | Cancel, deselect, close a panel, or open the pause menu |
 | F5 / F9 | Quick save / quick load |
 | F1 | How to play |
+
+![Conveyors: two unloaders merge iron and copper, a filter splitter sorts them, and belts feed and empty a smelter](docs/conveyors.png)
+
+![Belt overlay (I) with an unloader selected](docs/conveyor-overlay.png)
 
 ![Save game list in the pause menu](docs/save-game.png)
 
@@ -177,6 +183,7 @@ These weren't decided yet, so they're best guesses:
 - **Carrying:** 15 items per trip. Default crew is 4 colonists.
 - **Needs:** a colonist eats about 3 food and drinks about 4 water per 12-minute day.
 - **Speed:** the game drops to 1x when a raid starts.
+- **Conveyors (placeholders, in `Simulation.Belts.cs` and `BuildingDefs.cs`):** 4 items per tile, 2 / 4 / 8 items a second for conveyor / fast / mag. Belt 1 refined iron + 1 bio-resin a tile; splitter 4 refined iron + 2 resin; filter splitter adds 2 refined copper; unloader 6 refined iron + 4 refined copper, 3 kW. Conveyors research costs 15 Blueprints. Splitters are 1 tile (any belt in, every belt leading away out) rather than Factorio's 2-wide ones.
 - **Mechs (placeholders, all in `Simulation.Mechs.cs` and `BuildingDefs.cs`):** mech research sits in tier 1 for now (tier 2+ isn't playable yet). Worker bay 30 refined iron + 20 refined copper, 20 kW (10 kW at level 3). Battle bay 40 refined iron + 20 refined copper, 25 kW. Worker mech 300 health, battle mech 700 (+100 / +150 a level). Machine gun range 8, 30 damage/s; rockets range 10, 40 per shot in a 1.8-tile blast every 1.5 s; laser range 11, 80 damage/s. Worker mechs work dawn to dusk, battle mechs dusk to dawn. A mech won't go out below 30% health. Pilots come home for a break when hungry, thirsty or exhausted. Battle mech pilots sleep by day.
 
 ## Dev flags
@@ -184,9 +191,10 @@ These weren't decided yet, so they're best guesses:
 Pass these after `--` on the Godot command line (or in Project Settings > Run > Main Run Args) to skip straight into a game for testing:
 `--autostart --seed=TEXT --demo --run=120 --tool=priority --focus=Farm --speed=3 --skip-to=0.69 --day=4 --zoom=0.5 --select=Smelter --overlay --screenshot=out.png --shot-delay=5`.
 Mechs: `--mechs` (powered worker and battle bays), `--mech-work` (worker mech on the first harvest zone), `--mech-guard`, `--select-mech=worker|battle`.
+Conveyors: `--belts` (demo line built beside the lander), `--belt-overlay`, `--build=Belt --dir=0-3`.
 Saves: `--save=NAME` (after setup), `--load=NAME`, `--title=load|settings|delete`, `--pause=menu|save|load|settings`.
 See `src/DevFlags.cs`.
 
 ## Not in this prototype yet
 
-Conveyors, buildings that take piped water, research tiers 2 to 5, Line-Man depot and the train, ironman mode, sound, and real art.
+Belt tunnels, fast and mag belts (tiers 2 and 4 aren't playable yet), buildings that take piped water, research tiers 2 to 5, Line-Man depot and the train, ironman mode, sound, and real art.
