@@ -146,6 +146,14 @@ public partial class BuildingLayer : Node2D
                 if (b.UnderConstruction) DrawSiteBars(sim, b, rect);
                 continue;
             }
+            if (def.Type == BType.Transformer)
+            {
+                var c = b.UnderConstruction ? new Color(0.5f, 0.5f, 0.6f, 0.5f) : new Color(0.45f, 0.55f, 0.75f);
+                DrawRect(new Rect2(b.X * T + 3, b.Y * T + 3, 10, 10), c);
+                DrawRect(new Rect2(b.X * T + 5, b.Y * T + 5, 6, 6), c.Lightened(0.4f));
+                if (b.UnderConstruction) DrawSiteBars(sim, b, rect);
+                continue;
+            }
 
             if (b.UnderConstruction)
             {
@@ -428,7 +436,7 @@ public partial class NightLayer : Node2D
 public partial class DomeLayer : Node2D
 {
     private GameScreen _game;
-    private bool _open;
+    private bool _open, _down;
     private float _pulse;
 
     public void Init(GameScreen game) => _game = game;
@@ -437,7 +445,8 @@ public partial class DomeLayer : Node2D
     {
         bool open = _game.Sim.ShieldOpen;
         _pulse += delta;
-        if (open != _open || open) QueueRedraw();
+        if (open != _open || open || _game.Sim.ShieldDown != _down) QueueRedraw();
+        _down = _game.Sim.ShieldDown;
         _open = open;
     }
 
@@ -448,6 +457,13 @@ public partial class DomeLayer : Node2D
         const float T = Palette.TileSize;
         var center = new Vector2(map.CenterX * T, map.CenterY * T);
         float r = map.DomeRadius * T;
+        if (_down)
+        {
+            // Earth cut the power: the whole edge is open.
+            float g = 0.5f + 0.5f * Mathf.Sin(_pulse * 4f);
+            DrawArc(center, r, 0, Mathf.Tau, 256, new Color(1f, 0.2f, 0.1f, 0.35f + 0.4f * g), 4f, true);
+        }
+        else
         DrawArc(center, r, 0, Mathf.Tau, 256, new Color(Palette.Shield, 0.55f), 3f, true);
         DrawArc(center, r + 5, 0, Mathf.Tau, 256, new Color(Palette.Shield, 0.15f), 6f, true);
 

@@ -13,3 +13,5 @@ tools/SimCheck/obj/
 *.user
 .vs/
 .idea/
+# Godot import files for README screenshots
+docs/*.import

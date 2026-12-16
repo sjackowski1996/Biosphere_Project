@@ -30,6 +30,10 @@ public enum BType
     Pile,
     Kitchen,
     Stable,
+    Arc,
+    ResearchFacility,
+    LaunchPad,
+    Transformer,
 }
 
 /// <summary>Which occupancy grid a building uses. Pipes sit on their own layer, under other buildings and roads.</summary>
@@ -162,6 +166,14 @@ public sealed class BuildingDef
     public float UpgradeWork = 15f;
     public Cost[] RepairCost;    // materials for a full repair; null = 30% of the build cost
     public bool BlocksColonists;
+    /// <summary>Tech that must be researched before this can be placed (null = always).</summary>
+    public string RequiresTech;
+    /// <summary>Tech needed for each upgrade (index 0 = level 2), like <see cref="UpgradeCost"/>. Null entries = no tech.</summary>
+    public string[] UpgradeTech;
+    /// <summary>Only colonists may work here (research). Mechs, once they exist, can't.</summary>
+    public bool ColonistsOnly;
+    /// <summary>Only one may exist.</summary>
+    public bool Unique;
 
     // Storage
     public int StorageCapacity;  // items held in Store (output bin, warehouse, water)
@@ -188,7 +200,7 @@ public sealed class BuildingDef
 
 public static class BuildingDefs
 {
-    public static readonly string[] Categories = { "Colony", "Logistics", "Production", "Water", "Power", "Defense" };
+    public static readonly string[] Categories = { "Colony", "Logistics", "Production", "Research", "Water", "Power", "Defense" };
 
     private static readonly Dictionary<BType, BuildingDef> Defs = new();
     public static readonly List<BuildingDef> All = new();
@@ -248,9 +260,10 @@ public static class BuildingDefs
         {
             Type = BType.Stable, Name = "Stable", Short = "STBL", Category = "Colony",
             Description = $"Livestock. Eats {Stables.GrainPerDay} grain a day (hauled in) and gives a batch of up to {Stables.MeatBatch} meat once a day. " +
-                          "Short staff or missing grain shrinks the batch. (Will need tech tier 1 once research exists.)",
+                          "Short staff or missing grain shrinks the batch. Needs the Animal Husbandry research.",
             W = 3, H = 3, Cost = new[] { C(Res.Stone, 30), C(Res.Resin, 20), C(Res.Iron, 10) }, BuildWork = 18, MaxHp = 300,
             Workers = 2, StorageCapacity = Stables.MeatBatch + 10, Pollution = 0.05f, BlocksColonists = true,
+            RequiresTech = Techs.Husbandry,
         });
 
         // ------------------------------------------------------------ logistics
@@ -266,6 +279,14 @@ public static class BuildingDefs
             Type = BType.Road, Name = "Road", Short = "", Category = "Logistics",
             Description = "A walkway. Can be built out over water, starting from the shore, to reach pump spots. Drag to place a line.",
             W = 1, H = 1, Cost = new[] { C(Res.Stone, 2) }, BuildWork = 1.5f, MaxHp = 100, Placement = Placement.RoadRule,
+        });
+
+        Add(new BuildingDef
+        {
+            Type = BType.LaunchPad, Name = "Launch Pad", Short = "PAD", Category = "Logistics",
+            Description = "Ships cargo to Earth. Haulers load what the current quota (and any accepted special offers) still needs, up to 200 items. It launches on its own once everything is loaded, or press Launch. The rocket needs 90 s to come back. Supply drops land here.",
+            W = 3, H = 3, Cost = new[] { C(Res.Stone, 40), C(Res.Iron, 25), C(Res.Copper, 10) }, BuildWork = 20, MaxHp = 400,
+            BlocksColonists = true, Unique = true,
         });
 
         // ------------------------------------------------------------ production
@@ -312,6 +333,30 @@ public static class BuildingDefs
                 new[] { C(Res.RefIron, 20), C(Res.RefCopper, 10) },
                 new[] { C(Res.RefIron, 40), C(Res.RefCopper, 30), C(Res.RefStone, 40) },
             },
+            UpgradeTech = new[] { Techs.Smelting2, Techs.Smelting3 },
+        });
+
+        // ------------------------------------------------------------ research
+        Add(new BuildingDef
+        {
+            Type = BType.Arc, Name = "The A.R.C.", Short = "A.R.C.", Category = "Research",
+            Description = "Advanced Research Complex. Pick a tech in the Research panel (T); haulers bring the research items it needs and it studies one every few seconds. Needs power. Only one.",
+            W = 3, H = 3, Cost = new[] { C(Res.Stone, 40), C(Res.Iron, 20), C(Res.RefCopper, 10) }, BuildWork = 25, MaxHp = 500,
+            PowerUse = 20, BlocksColonists = true, Unique = true,
+        });
+        Add(new BuildingDef
+        {
+            Type = BType.ResearchFacility, Name = "Research Facility", Short = "LAB", Category = "Research",
+            Description = "Colonists turn bio-resin into Blueprints, the tier 1 research item. Only colonists can do research, and you can only have one. Blueprints wait in a small bin: mark it for Gather (G) so they reach a warehouse, then haulers take them to the A.R.C. Low power.",
+            W = 2, H = 2, Cost = new[] { C(Res.Stone, 30), C(Res.Iron, 15), C(Res.Copper, 10) }, BuildWork = 15, MaxHp = 250,
+            Workers = 3, PowerUse = 8, StorageCapacity = 20, BlocksColonists = true, ColonistsOnly = true, Unique = true, UpgradeWork = 20,
+            Recipes = new[] { new Recipe { Name = "Blueprints", In = new[] { C(Res.Resin, 2) }, Out = new[] { C(Res.Blueprints, 1) }, Time = 15 } },
+            UpgradeCost = new[]
+            {
+                new[] { C(Res.RefIron, 15), C(Res.RefCopper, 10) },
+                new[] { C(Res.RefIron, 30), C(Res.RefCopper, 20), C(Res.RefStone, 20) },
+            },
+            UpgradeTech = new[] { Techs.Labs2, Techs.Labs3 },
         });
 
         // ------------------------------------------------------------ water
@@ -380,6 +425,13 @@ public static class BuildingDefs
             Description = "Powers buildings in a 7x7 area and links to poles up to 9 tiles away. While placing, wires show which poles it will link to. Drag to place a line.",
             W = 1, H = 1, Cost = new[] { C(Res.Resin, 1), C(Res.Copper, 1) }, BuildWork = 1.5f, MaxHp = 60,
             SupplyRadius = 3.5f, WireReach = 9,
+        });
+        Add(new BuildingDef
+        {
+            Type = BType.Transformer, Name = "Transformer", Short = "", Category = "Power",
+            Description = "A tier 2 pole: powers a 14x14 area and links to other transformers up to 18 tiles away (to plain poles at pole range). Needs the Power Transformers research. Drag to place a line.",
+            W = 1, H = 1, Cost = new[] { C(Res.Resin, 1), C(Res.Copper, 1), C(Res.RefIron, 2), C(Res.RefCopper, 2) }, BuildWork = 3f, MaxHp = 120,
+            SupplyRadius = 7f, WireReach = 18, RequiresTech = Techs.Transformers,
         });
 
         // ------------------------------------------------------------ defense

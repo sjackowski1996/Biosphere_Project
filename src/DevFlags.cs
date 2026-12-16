@@ -28,6 +28,8 @@ namespace Biosphere;
 ///   --rules                open the colony rules panel
 ///   --fish                 order a fishing zone on the nearest shore water (before --run)
 ///   --food                 add a powered kitchen and a stable near the lander (before --run)
+///   --research             add the A.R.C. and a Research Facility, pick a tech (before --run); --research-panel opens the panel
+///   --earth                add a launch pad and two special offers (before --run); --earth-panel opens the panel
 /// </summary>
 public static class DevFlags
 {
@@ -52,6 +54,8 @@ public static class DevFlags
             if (args.ContainsKey("harvest")) DemoHarvest(game.Sim);
             if (args.ContainsKey("fish")) DemoFish(game.Sim);
             if (args.ContainsKey("food")) DemoFood(game.Sim);
+            if (args.ContainsKey("research")) DemoResearch(game.Sim);
+            if (args.ContainsKey("earth")) DemoEarth(game.Sim);
             if (args.TryGetValue("run", out var run))
             {
                 int ticks = (int)(float.Parse(run, System.Globalization.CultureInfo.InvariantCulture) * Simulation.TickRate);
@@ -85,6 +89,8 @@ public static class DevFlags
                 foreach (var b in game.Sim.Buildings)
                     if (b != null && b.Alive && b.Type == BType.HarvestZone) { var (ix, iy) = b.Anchor; game.DevInspect(ix, iy); break; }
             if (args.ContainsKey("rules")) game.CallDeferred(View.GameScreen.MethodName.DevRules);
+            if (args.ContainsKey("research-panel")) game.CallDeferred(View.GameScreen.MethodName.DevResearch);
+            if (args.ContainsKey("earth-panel")) game.CallDeferred(View.GameScreen.MethodName.DevEarth);
             if (args.ContainsKey("overlay")) game.CallDeferred(View.GameScreen.MethodName.TogglePowerOverlay);
             if (args.TryGetValue("select", out var sel) && Enum.TryParse<BType>(sel, true, out var selType))
                 foreach (var b in game.Sim.Buildings)
@@ -263,9 +269,48 @@ public static class DevFlags
         }
     }
 
+    private static Building PlaceAround(Simulation sim, BType type, float minR)
+    {
+        var l = sim.Lander;
+        for (float r = minR; r < 30; r += 0.5f)
+        for (float a = 0; a < MathF.Tau; a += 0.15f)
+        {
+            int x = (int)(l.CenterX + MathF.Cos(a) * r), y = (int)(l.CenterY + MathF.Sin(a) * r);
+            if (sim.CanPlace(type, x, y, out _)) return sim.Place(type, x, y);
+        }
+        return null;
+    }
+
+    private static void DemoResearch(Simulation sim)
+    {
+        var arc = PlaceAround(sim, BType.Arc, 4);
+        var lab = PlaceAround(sim, BType.ResearchFacility, 4);
+        if (lab != null) sim.SetBuildingGather(lab, true);
+        foreach (var b in new[] { arc, lab })
+        {
+            if (b == null) continue;
+            // A pole next to each so they're on the lander's grid.
+            for (int d = 0; d < 16; d++)
+                if (sim.Place(BType.PowerPole, b.X - 1 + d % 4 * (b.W + 1) / 3, b.Y - 1 + d / 4 * (b.H + 1) / 3) != null) break;
+        }
+        sim.Lander.Store.Add(Res.Resin, 80);
+        sim.GrantTech(Techs.Smelting2);
+        sim.SetResearch(Techs.Husbandry);
+    }
+
+    private static void DemoEarth(Simulation sim)
+    {
+        PlaceAround(sim, BType.LaunchPad, 6);
+        var o = sim.MakeOffer(0);
+        o.Accepted = true;
+        sim.Offers.Add(o);
+        sim.Offers.Add(sim.MakeOffer(3));
+    }
+
     private static void DemoFood(Simulation sim)
     {
         var l = sim.Lander;
+        sim.GrantTech(Techs.Husbandry);
         bool kitchen = false;
         for (float r = 3; r < 12 && !kitchen; r += 1)
         for (float a = 0; a < MathF.Tau && !kitchen; a += 0.2f)

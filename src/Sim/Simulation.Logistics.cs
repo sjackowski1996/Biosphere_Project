@@ -142,6 +142,16 @@ public sealed partial class Simulation
             yield return new Cost(Res.Resin, Math.Max(3, (int)Math.Ceiling(Crops.UpkeepPerMinute(b.Area) * 3)));
             yield break;
         }
+        if (b.Type == BType.Arc)
+        {
+            foreach (var c in ArcInputTargets(b)) yield return c;
+            yield break;
+        }
+        if (b.Type == BType.LaunchPad)
+        {
+            foreach (var c in PadInputTargets(b)) yield return c;
+            yield break;
+        }
         if (b.Type == BType.Stable)
         {
             // Half a day of feed on hand.

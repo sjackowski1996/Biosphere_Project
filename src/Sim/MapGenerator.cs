@@ -45,6 +45,7 @@ public static class MapGenerator
         ClearAroundCenter(map);
         PlaceStarterPond(map, new Rng(Rng.Mix(seed, 11)));
         PlaceFertileSoil(map, s, seed);
+        PlaceWildFood(map, new Rng(Rng.Mix(seed, 17)));
         return map;
     }
 
@@ -55,7 +56,7 @@ public static class MapGenerator
         var variant = new Noise2D(Rng.Mix(seed, 3));
 
         // Thresholds: higher roughness = more rock, higher water = more lakes.
-        float rockThreshold = 0.42f - 0.13f * s.Roughness;
+        float rockThreshold = 0.47f - 0.13f * s.Roughness; // 0.47 halves the rock of the first prototype (0.42)
         float waterThreshold = s.Water <= 0.001f ? 9f : 0.48f - 0.14f * s.Water;
 
         for (int y = 0; y < map.H; y++)
@@ -304,6 +305,56 @@ public static class MapGenerator
         // Sand right at the water's edge turns into rich silt too.
         for (int i = 0; i < map.Count; i++)
             if (map.Terrain[i] == Terrain.Sand && map.Fertile[i]) map.Terrain[i] = Terrain.Ground;
+    }
+
+    public const int WildPlotsPerKind = 4;
+    public static bool IsWildFood(Deposit d) => d is Deposit.WildGrain or Deposit.WildFruit or Deposit.WildVeg;
+
+    /// <summary>Items per wild tile (placeholders).</summary>
+    public static int WildAmount(Deposit d) => d switch { Deposit.WildGrain => 6, Deposit.WildFruit => 5, _ => 5 };
+
+    /// <summary>
+    /// A few small patches of wild grain, fruit and vegetables inside the shield,
+    /// already grown at landfall. Picked by hand once; they never grow back.
+    /// </summary>
+    private static void PlaceWildFood(WorldMap map, Rng rng)
+    {
+        Deposit[] kinds = { Deposit.WildGrain, Deposit.WildFruit, Deposit.WildVeg };
+        int[] dx = { 1, -1, 0, 0 }, dy = { 0, 0, 1, -1 };
+        bool Free(int x, int y)
+        {
+            if (!map.InBounds(x, y)) return false;
+            int i = map.Idx(x, y);
+            if (!map.InDome[i] || !map.IsLand(i) || map.Terrain[i] == Terrain.Rock || map.Deposit[i] != Deposit.None) return false;
+            // Keep the landing site itself clear.
+            return Dist(x + 0.5f, y + 0.5f, map.CenterX, map.CenterY) > ClearRadius * 0.6f;
+        }
+        foreach (var kind in kinds)
+        for (int plot = 0; plot < WildPlotsPerKind; plot++)
+        {
+            for (int attempt = 0; attempt < 60; attempt++)
+            {
+                float a = rng.Range(0f, MathF.Tau), r = rng.Range(0.2f, 0.8f) * map.DomeRadius;
+                int x = (int)(map.CenterX + MathF.Cos(a) * r), y = (int)(map.CenterY + MathF.Sin(a) * r);
+                if (!Free(x, y)) continue;
+                // Grow a small blob of 5-9 tiles from the seed tile.
+                int want = rng.Range(5, 10), got = 0;
+                var frontier = new List<(int x, int y)> { (x, y) };
+                while (frontier.Count > 0 && got < want)
+                {
+                    int k = rng.Range(0, frontier.Count);
+                    var (cx, cy) = frontier[k];
+                    frontier.RemoveAt(k);
+                    if (!Free(cx, cy)) continue;
+                    int i = map.Idx(cx, cy);
+                    map.Deposit[i] = kind;
+                    map.Amount[i] = WildAmount(kind);
+                    got++;
+                    for (int d = 0; d < 4; d++) frontier.Add((cx + dx[d], cy + dy[d]));
+                }
+                break;
+            }
+        }
     }
 
     private static void ClearAroundCenter(WorldMap map)

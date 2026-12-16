@@ -143,7 +143,7 @@ public sealed partial class Simulation
             if (target == null) continue;
             b.TurretCooldown = b.Def.TurretCooldown;
             PendingShots.Add(new Shot(b.CenterX, b.CenterY, target.X, target.Y, false));
-            DamageAlien(target, b.Def.TurretDamage);
+            DamageAlien(target, b.Def.TurretDamage * TurretDamageMultiplier);
         }
     }
 
@@ -195,7 +195,7 @@ public sealed partial class Simulation
                 continue;
             }
             if (Flow.Dist[tile] == FlowField.Unreachable) continue;
-            int next = Flow.Next(tile, ShieldOpen, false);
+            int next = Flow.Next(tile, ShieldOpen, ShieldDown);
             if (next < 0) continue;
             int bid = BuildingAt[next] - 1;
             if (bid >= 0 && Buildings[bid] is { Alive: true, IsFloor: false } blocker)
@@ -224,7 +224,7 @@ public sealed partial class Simulation
         float step = Math.Min(d, a.Speed * Dt);
         float nx = a.X + dx / d * step, ny = a.Y + dy / d * step;
         int t = TileOf(nx, ny);
-        if (t < 0 || !Flow.Passable(t, ShieldOpen, false)) return false;
+        if (t < 0 || !Flow.Passable(t, ShieldOpen, ShieldDown)) return false;
         int bid = BuildingAt[t] - 1;
         if (bid >= 0 && t != TileOf(a.X, a.Y) && Buildings[bid] is { IsFloor: false }) return false; // don't walk into buildings, attack them instead
         a.X = nx;

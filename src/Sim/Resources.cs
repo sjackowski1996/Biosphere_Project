@@ -25,6 +25,11 @@ public enum Res
     Pie,
     JarredVeg,
     Jerky,
+    Blueprints,
+    Schematics,
+    DnaSamples,
+    FissionCells,
+    AlienTech,
     Count,
 }
 
@@ -36,6 +41,7 @@ public static class ResInfo
         "Refined stone", "Refined iron", "Refined copper", "Refined xeno-crystal", "Alien remains",
         "Grain", "Fruit", "Vegetables", "Meat",
         "Bread", "Pie", "Jarred vegetables", "Jerky",
+        "Blueprints", "Schematics", "DNA samples", "Fission cells", "Alien technology",
     };
 
     /// <summary>Short labels for the top bar.</summary>
@@ -45,6 +51,7 @@ public static class ResInfo
         "R.Stone", "R.Iron", "R.Copper", "R.Xeno", "Remains",
         "Grain", "Fruit", "Veg", "Meat",
         "Bread", "Pie", "Jars", "Jerky",
+        "Blueprint", "Schem", "DNA", "Fission", "A.Tech",
     };
 
     public static string Name(Res r) => Names[(int)r];
@@ -53,6 +60,10 @@ public static class ResInfo
     public static readonly Res[] Edible = { Res.Food, Res.Grain, Res.Fruit, Res.Vegetables, Res.Meat, Res.Bread, Res.Pie, Res.JarredVeg, Res.Jerky };
     public static readonly Res[] RawFood = { Res.Grain, Res.Fruit, Res.Vegetables, Res.Meat };
     public static readonly Res[] PreparedFood = { Res.Bread, Res.Pie, Res.JarredVeg, Res.Jerky };
+
+    /// <summary>Research items, one per tech tier (tier 1 = Blueprints). The A.R.C. consumes them.</summary>
+    public static readonly Res[] ResearchItems = { Res.Blueprints, Res.Schematics, Res.DnaSamples, Res.FissionCells, Res.AlienTech };
+    public static bool IsResearchItem(Res r) => Array.IndexOf(ResearchItems, r) >= 0;
 
     public static bool IsEdible(Res r) => Array.IndexOf(Edible, r) >= 0;
     public static bool IsPrepared(Res r) => r is Res.Bread or Res.Pie or Res.JarredVeg or Res.Jerky;

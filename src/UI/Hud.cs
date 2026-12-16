@@ -72,6 +72,8 @@ public partial class Hud : CanvasLayer
         BuildHints();
         BuildInspector();
         BuildRules();
+        BuildResearch();
+        BuildEarth();
         BuildHelp();
         BuildPauseMenu();
         BuildGameOver();
@@ -101,10 +103,10 @@ public partial class Hud : CanvasLayer
         panel.OffsetTop = 6;
 
         // Resources, grouped raw | refined | remains so the bar reads like the production chain.
-        Res[] order = { Res.Food, Res.Water, Res.Stone, Res.Iron, Res.Copper, Res.Xeno, Res.Resin, Res.RefStone, Res.RefIron, Res.RefCopper, Res.RefXeno, Res.AlienRemains };
+        Res[] order = { Res.Food, Res.Water, Res.Stone, Res.Iron, Res.Copper, Res.Xeno, Res.Resin, Res.RefStone, Res.RefIron, Res.RefCopper, Res.RefXeno, Res.AlienRemains, Res.Blueprints };
         foreach (var r in order)
         {
-            if (r == Res.RefStone || r == Res.AlienRemains) bar.AddChild(new VSeparator());
+            if (r == Res.RefStone || r == Res.AlienRemains || r == Res.Blueprints) bar.AddChild(new VSeparator());
             var chip = new HBoxContainer { TooltipText = ResInfo.Name(r), MouseFilter = Control.MouseFilterEnum.Stop };
             chip.AddThemeConstantOverride("separation", 4);
             chip.AddChild(Ui.Swatch(Palette.ResColor(r), 10));
@@ -121,6 +123,8 @@ public partial class Hud : CanvasLayer
         bar.AddChild(new Control { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, MouseFilter = Control.MouseFilterEnum.Ignore });
         var rules = Ui.Button("Rules (U)", ToggleRules, "Colony rules: choose which food and drink colonists may consume.");
         bar.AddChild(rules);
+        bar.AddChild(Ui.Button("Research (T)", ToggleResearch, "Research: pick techs for the A.R.C. to study."));
+        bar.AddChild(Ui.Button("Earth (K)", ToggleEarth, "Earth: reputation, the current quota, the launch pad and special offers."));
         _day = Stat(bar, "Day, phase and time");
         string[] labels = { "II", "1x", "2x", "3x" };
         string[] tips = { "Pause (Space)", "Normal speed (1)", "Double speed (2)", "Triple speed (3)" };
@@ -151,6 +155,7 @@ public partial class Hud : CanvasLayer
         _battery = Stat(vitals, "Battery charge across all grids");
         _pollution = Stat(vitals, "Pollution. The higher it is, the bigger the raids.");
         _raid = Stat(vitals, "Time until the next night, and how big tonight's raid looks");
+        _earthStat = Stat(vitals, "Earth standing and reputation, and how much of the current quota is shipped / time left. Press K for details.");
     }
 
     private static Label Stat(HBoxContainer bar, string tooltip)
@@ -479,7 +484,9 @@ public partial class Hud : CanvasLayer
         if (d.PowerGen > 0) sb.Append($"   Makes {d.PowerGen:0} kW");
         if (d.Pollution > 0) sb.Append($"   Pollution {d.Pollution * 60:0.#}/min");
         if (d.StorageCapacity > 0) sb.Append($"\nHolds {d.StorageCapacity}");
-        if (d.Type is BType.Wall or BType.PowerPole or BType.Road or BType.Pipe) sb.Append("\nClick and drag to place a line.");
+        if (d.RequiresTech != null) sb.Append($"\nNeeds research: {Techs.Get(d.RequiresTech)?.Name}");
+        if (d.ColonistsOnly) sb.Append("\nOnly colonists can work here.");
+        if (d.Type is BType.Wall or BType.PowerPole or BType.Transformer or BType.Road or BType.Pipe) sb.Append("\nClick and drag to place a line.");
         sb.Append("\nMaterials are hauled from warehouses to the site, then the crew builds it.");
         return sb.ToString();
     }
@@ -489,7 +496,11 @@ public partial class Hud : CanvasLayer
         foreach (var (def, button) in _buildButtons)
         {
             bool afford = Sim.Stock.Has(def.Cost);
-            button.Modulate = afford ? Colors.White : new Color(1, 1, 1, 0.45f);
+            bool unlocked = Sim.IsUnlocked(def.Type);
+            button.Modulate = !unlocked ? new Color(1, 1, 1, 0.3f) : afford ? Colors.White : new Color(1, 1, 1, 0.45f);
+            button.Disabled = !unlocked;
+            string text = !unlocked ? $"{def.Name}\nresearch: {Techs.Get(def.RequiresTech)?.Name}" : def.PaintedZone ? $"{def.Name}\npaint fields" : $"{def.Name}\n{CostText(def.Cost)}";
+            if (button.Text != text) button.Text = text;
             bool active = def.PaintedZone ? _game.CurrentTool == Tool.FarmPaint : _game.BuildType == def.Type;
             if (button.ButtonPressed != active) { button.ToggleMode = true; button.SetPressedNoSignal(active); }
         }
@@ -588,6 +599,27 @@ public partial class Hud : CanvasLayer
             row.AddChild(pause);
             _info.AddChild(row);
         }
+
+        if (b.Type == BType.LaunchPad && !b.UnderConstruction)
+        {
+            var row = new HBoxContainer();
+            row.AddThemeConstantOverride("separation", 6);
+            var auto = new CheckBox { Text = "Auto-launch", ButtonPressed = b.AutoLaunch, FocusMode = Control.FocusModeEnum.None,
+                TooltipText = "Launch on its own once everything Earth still wants is loaded (or the pad is full)." };
+            auto.Toggled += on => Sim.SetAutoLaunch(b, on);
+            row.AddChild(auto);
+            var launch = Ui.Button("Launch now", () => Sim.Launch(b));
+            row.AddChild(launch);
+            row.AddChild(Ui.Button("Earth (K)", ToggleEarth));
+            _info.AddChild(row);
+            _infoUpdate += () =>
+            {
+                launch.Disabled = !Sim.CanLaunch(b, out string why);
+                launch.TooltipText = launch.Disabled ? why : "Send whatever is loaded right away.";
+            };
+        }
+        if (b.Type == BType.Arc && !b.UnderConstruction)
+            _info.AddChild(Ui.Button("Open research (T)", ToggleResearch));
 
         if (b.Type == BType.Farm)
         {
@@ -701,7 +733,9 @@ public partial class Hud : CanvasLayer
             {
                 upgrade.Disabled = !b.UpgradePending && !Sim.CanUpgrade(b);
                 var next = Sim.NextUpgradeCost(b);
-                string text = b.UpgradePending ? "Cancel upgrade" : next == null ? "Max level" : $"Upgrade: {CostText(next)}";
+                string tech = Sim.UpgradeTechFor(b);
+                string text = b.UpgradePending ? "Cancel upgrade" : next == null ? "Max level"
+                    : !Sim.IsResearched(tech) ? $"Upgrade needs research: {Techs.Get(tech)?.Name}" : $"Upgrade: {CostText(next)}";
                 if (upgrade.Text != text) upgrade.Text = text;
                 upgrade.TooltipText = "Orders an upgrade: materials are hauled here, then the crew works on it. It keeps running meanwhile.\n" +
                     "Level 2: 1.5x speed. Level 3: 2x speed (smelter: unlocks xeno-crystal refining).";
@@ -820,8 +854,12 @@ public partial class Hud : CanvasLayer
             string what = def.IsWarehouse ? "Stored" : def.HasOutputBin ? "Output bin" : def.IsShop ? "On the shelves" : "Water";
             sb.Append($"{what} ({b.Store.Total():0}/{b.Capacity}): {InvText(b.Store)}");
         }
-        if (!b.Input.IsEmpty || b.CurrentRecipe is { In.Length: > 0 } || def.BurnsFuel)
+        if ((!b.Input.IsEmpty || b.CurrentRecipe is { In.Length: > 0 } || def.BurnsFuel) && b.Type is not (BType.LaunchPad or BType.Arc))
             sb.Append(sb.Length > 0 ? "\n" : "").Append($"Inputs on hand: {InvText(b.Input)}");
+        if (b.Type == BType.LaunchPad)
+            sb.Append(sb.Length > 0 ? "\n" : "").Append($"Cargo ({b.Input.Total():0}/{EarthRules.PadCapacity}): {InvText(b.Input)}" + (b.Cooldown > 0 ? $"\nRocket back in {b.Cooldown:0} s" : ""));
+        if (b.Type == BType.Arc)
+            sb.Append(sb.Length > 0 ? "\n" : "").Append($"Research items on hand: {InvText(b.Input)}");
         var need = Sim.MaterialsTarget(b);
         if (need != null)
         {
@@ -1040,7 +1078,7 @@ public partial class Hud : CanvasLayer
             if (t >= 0 && Sim.Map.InDome[t]) inside++;
         }
         var g = Sim.ShieldGenerator;
-        Ui.Set(_raidText, $"RAID: {aliens} aliens ({inside} inside the dome) · Shield generator {g.Hp / g.Def.MaxHp * 100:0}%");
+        Ui.Set(_raidText, $"RAID: {aliens} aliens ({inside} inside the dome) · Shield generator {g.Hp / g.Def.MaxHp * 100:0}%" + (Sim.ShieldDown ? " · EARTH CUT SHIELD POWER" : ""));
     }
 
     // ================================================================== colony rules
@@ -1085,6 +1123,7 @@ public partial class Hud : CanvasLayer
     public void ToggleRules()
     {
         _rules.Visible = !_rules.Visible;
+        if (_rules.Visible) { _research.Visible = false; _earth.Visible = false; }
         RefreshRules();
     }
 
@@ -1140,7 +1179,7 @@ public partial class Hud : CanvasLayer
 
     private void BuildHints()
     {
-        var l = Ui.Label("G gather · Q priority · F farm · M harvest · Z cancel · V plan · J start · E repair · Tab staff · U rules · O pipes · P power · Ctrl+C/V copy · hold RMB inspect · R draft · F1 help",
+        var l = Ui.Label("G gather · Q priority · F farm · M harvest · Z cancel · V plan · J start · E repair · Tab staff · U rules · T research · K Earth · O pipes · P power · Ctrl+C/V copy · hold RMB inspect · R draft · F1 help",
             Ui.SmallFont, Palette.TextDim);
         l.AddThemeColorOverride("font_outline_color", Colors.Black);
         l.AddThemeConstantOverride("outline_size", 4);
@@ -1196,6 +1235,11 @@ public partial class Hud : CanvasLayer
             "Dawn: the weak spots seal and aliens outside retreat. Release your soldiers (R) so they get back to work. " +
             "Colonists can never cross the shield.\n\n" +
             "Pollution from mines, smelters and burners makes raids bigger.\n\n" +
+            "Earth (K): the director sets quotas. Build a Launch Pad; haulers load what the quota needs and it launches on its own. " +
+            "Meeting quotas raises reputation and brings supply drops and, now and then, limited-time special offers. Low reputation suspends aid, " +
+            "and a missed quota at very low reputation gets the shield's power cut for a night.\n\n" +
+            "Research (T): build The A.R.C. and a Research Facility. Colonists turn bio-resin into Blueprints; gather them to a warehouse and haulers " +
+            "carry them to the A.R.C. for the tech you picked. Max out a tier to open the next. The Stable, the Transformer and building upgrades need research.\n\n" +
             "Hold right-click on any tile to see what's there: soil, deposits, pipes, items on the ground. Ctrl+C on a building copies it, Ctrl+V places another.\n\n" +
             "Camera: WASD/arrows to pan (Shift for fast), mouse wheel to zoom, middle mouse to drag, H to jump home.",
             Ui.FontSize);
@@ -1260,6 +1304,9 @@ public partial class Hud : CanvasLayer
         RefreshLog();
         RefreshRaidBanner();
         if (_rules.Visible) RefreshRules();
+        if (_research.Visible) RefreshResearch();
+        if (_earth.Visible) RefreshEarth();
+        RefreshEarthStat();
 
         if (Sim.IsGameOver && !_gameOver.Visible)
         {

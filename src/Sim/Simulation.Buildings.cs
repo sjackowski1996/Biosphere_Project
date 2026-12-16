@@ -55,6 +55,8 @@ public sealed partial class Simulation
         var def = BuildingDefs.Get(type);
         reason = null;
         if (!def.Buildable) { reason = "Can't be built"; return false; }
+        if (!IsResearched(def.RequiresTech)) { reason = $"Needs research: {Techs.Get(def.RequiresTech)?.Name}"; return false; }
+        if (def.Unique && Buildings.Exists(o => o != null && o.Alive && o.Type == type)) { reason = "You can only have one"; return false; }
         if (def.PaintedZone)
         {
             for (int ty = y; ty < y + 3; ty++)
@@ -176,6 +178,7 @@ public sealed partial class Simulation
         if (BuildingAt[i] != 0) { reason = "Space is taken"; return false; }
         if (!Map.IsLand(i)) { reason = "Not on land"; return false; }
         if (!Map.Fertile[i]) { reason = "Not fertile soil"; return false; }
+        if (Map.Deposit[i] != Deposit.None) { reason = "Wild plants here: harvest them first (M)"; return false; }
         return true;
     }
 
@@ -510,7 +513,7 @@ public sealed partial class Simulation
     public Cost[] NextUpgradeCost(Building b) =>
         b?.Def.UpgradeCost == null || b.Level >= b.Def.MaxLevel ? null : b.Def.UpgradeCost[b.Level - 1];
 
-    public bool CanUpgrade(Building b) => b != null && b.Operational && !b.UpgradePending && NextUpgradeCost(b) != null;
+    public bool CanUpgrade(Building b) => b != null && b.Operational && !b.UpgradePending && NextUpgradeCost(b) != null && IsResearched(UpgradeTechFor(b));
 
     /// <summary>Orders an upgrade: haulers bring materials, then a colonist works on it.</summary>
     public void RequestUpgrade(Building b)
@@ -678,7 +681,7 @@ public sealed partial class Simulation
             int id = BuildingAt[i] - 1;
             _solidAt[i] = id >= 0 && Buildings[id] is { Alive: true } b && !b.IsFloor ? 1 : 0;
         }
-        Flow.Compute(_flowTargets, _solidAt, ShieldOpen, false);
+        Flow.Compute(_flowTargets, _solidAt, ShieldOpen, ShieldDown);
     }
 
     /// <summary>kW a building wants this tick.</summary>
@@ -687,6 +690,7 @@ public sealed partial class Simulation
         if (b.Def.PowerUse <= 0 || !b.Operational || b.Paused) return 0;
         if (b.Def.IsTurret || b.Def.Beds > 0) return b.Def.PowerUse;
         if (b.Def.PumpRate > 0) return b.Status == BuildingStatus.Idle ? 0 : b.Def.PowerUse;
+        if (b.Type == BType.Arc) return CurrentResearch != null ? b.Def.PowerUse : 0;
         // Production buildings draw only while they can work.
         return b.WorkersPresent > 0 && b.Status is not (BuildingStatus.MissingInput or BuildingStatus.Depleted or BuildingStatus.OutputFull)
             ? b.Def.PowerUse
@@ -733,6 +737,8 @@ public sealed partial class Simulation
             if (b.Type == BType.Stable) { StableTick(b); continue; }
             if (b.Def.IsPile) { PileTick(b); continue; }
             if (b.Type == BType.HarvestZone) { ZoneTick(b); continue; }
+            if (b.Type == BType.Arc) { ArcTick(b); continue; }
+            if (b.Type == BType.LaunchPad) { PadTick(b); continue; }
             if (b.Def.Recipes == null) continue;
             ProduceTick(b);
         }
@@ -829,6 +835,9 @@ public sealed partial class Simulation
         Deposit.Iron => Res.Iron,
         Deposit.Copper => Res.Copper,
         Deposit.Xeno => Res.Xeno,
+        Deposit.WildGrain => Res.Grain,
+        Deposit.WildFruit => Res.Fruit,
+        Deposit.WildVeg => Res.Vegetables,
         _ => Res.Resin,
     };
 
