@@ -46,7 +46,7 @@ public partial class PowerOverlay : Node2D
             if (b == null || !b.Alive) continue;
             bool onGrid = b.Def.PowerUse > 0 || b.Def.IsGenerator || b.Def.IsBattery;
             if (!onGrid || b.Def.IsPole && b.Def.Type != BType.Lander) continue;
-            var rect = new Rect2(b.X * T, b.Y * T, b.Def.W * T, b.Def.H * T);
+            var rect = new Rect2(b.X * T, b.Y * T, b.W * T, b.H * T);
             if (b.Network < 0)
                 DrawRect(rect, new Color(Palette.Bad, 0.9f), false, 2f);
             else if (b.Def.IsGenerator)
@@ -115,9 +115,11 @@ public partial class FxLayer : Node2D
 
         // Selected building.
         var sel = _game.SelectedBuilding;
-        if (sel != null && sel.Alive)
+        if (sel != null && sel.Alive && sel.Mask != null)
+            DrawShapeOutline(sel, Palette.Accent);
+        else if (sel != null && sel.Alive)
         {
-            var rect = new Rect2(sel.X * T - 2, sel.Y * T - 2, sel.Def.W * T + 4, sel.Def.H * T + 4);
+            var rect = new Rect2(sel.X * T - 2, sel.Y * T - 2, sel.W * T + 4, sel.H * T + 4);
             DrawRect(rect, Palette.Accent, false, 2f);
             if (sel.Def.IsTurret)
                 DrawArc(new Vector2(sel.CenterX * T, sel.CenterY * T), sel.Def.TurretRange * T, 0, Mathf.Tau, 64, new Color(Palette.Bad, 0.6f), 1.5f, true);
@@ -144,6 +146,40 @@ public partial class FxLayer : Node2D
         }
 
         // Gather / priority tool: the dragged box, or the hovered tile, plus a label.
+        // Farm painting: the tiles painted so far, and a preview of the dragged box.
+        if (_game.CurrentTool == Tool.FarmPaint)
+        {
+            var crop = Palette.CropColor(_game.FarmCrop);
+            var map = sim.Map;
+            foreach (int i in _game.FarmTiles)
+            {
+                var r = new Rect2(i % map.W * T, i / map.W * T, T, T);
+                DrawRect(r, new Color(crop, 0.35f));
+                DrawRect(r.Grow(-1), new Color(crop, 0.9f), false, 1f);
+            }
+            if (_game.Marqueeing)
+            {
+                var t = _game.MarqueeTiles;
+                for (int y = t.Position.Y; y < t.End.Y; y++)
+                for (int x = t.Position.X; x < t.End.X; x++)
+                {
+                    if (!map.InBounds(x, y)) continue;
+                    var r = new Rect2(x * T + 4, y * T + 4, T - 8, T - 8);
+                    if (_game.FarmErasing) DrawRect(r, new Color(1f, 0.4f, 0.3f, 0.7f));
+                    else DrawRect(r, sim.CanFarmTile(x, y, out _) ? new Color(crop, 0.8f) : new Color(1f, 0.3f, 0.25f, 0.45f));
+                }
+            }
+            else
+            {
+                var m = GetGlobalMousePosition() / T;
+                int mx = (int)Mathf.Floor(m.X), my = (int)Mathf.Floor(m.Y);
+                bool ok = sim.CanFarmTile(mx, my, out string why);
+                var r = new Rect2(mx * T, my * T, T, T);
+                DrawRect(r, ok ? new Color(crop, 0.9f) : new Color(Palette.Bad, 0.9f), false, 1.5f);
+                DrawString(font, new Vector2(r.Position.X, r.End.Y + 13), ok ? $"Farm: {_game.FarmTiles.Count} tiles" : why, HorizontalAlignment.Left, -1, 12, ok ? crop : Palette.Bad);
+            }
+        }
+
         if (_game.CurrentTool is Tool.Gather or Tool.Ungather or Tool.Priority or Tool.StartJob or Tool.Repair)
         {
             var color = _game.CurrentTool switch
@@ -206,6 +242,23 @@ public partial class FxLayer : Node2D
     }
 
     public float Now => _time;
+
+    /// <summary>Outlines the outer edges of a painted shape (farms).</summary>
+    private void DrawShapeOutline(Building b, Color c)
+    {
+        const float T = Palette.TileSize;
+        bool In(int x, int y) => x >= b.X && y >= b.Y && x < b.X + b.W && y < b.Y + b.H && b.Mask[(y - b.Y) * b.W + (x - b.X)];
+        for (int y = b.Y; y < b.Y + b.H; y++)
+        for (int x = b.X; x < b.X + b.W; x++)
+        {
+            if (!In(x, y)) continue;
+            float px = x * T, py = y * T;
+            if (!In(x, y - 1)) DrawLine(new Vector2(px, py), new Vector2(px + T, py), c, 2f);
+            if (!In(x, y + 1)) DrawLine(new Vector2(px, py + T), new Vector2(px + T, py + T), c, 2f);
+            if (!In(x - 1, y)) DrawLine(new Vector2(px, py), new Vector2(px, py + T), c, 2f);
+            if (!In(x + 1, y)) DrawLine(new Vector2(px + T, py), new Vector2(px + T, py + T), c, 2f);
+        }
+    }
 
     private void DrawCoverage(float cx, float cy, float r)
     {
@@ -286,7 +339,8 @@ public partial class MarksLayer : Node2D
         foreach (var b in sim.Buildings)
         {
             if (b == null || !b.Alive || !b.Def.HasOutputBin || !sim.IsGatherMarked(b)) continue;
-            var p = new Vector2(b.X * T + 7, (b.Y + b.Def.H) * T - 7);
+            var (ax, ay) = b.Anchor;
+            var p = b.Mask != null ? new Vector2(ax * T + 8, ay * T + 8) : new Vector2(b.X * T + 7, (b.Y + b.H) * T - 7);
             DrawCircle(p, 6, new Color(0.05f, 0.2f, 0.08f, 0.9f));
             DrawLine(p + new Vector2(-3, 0), p + new Vector2(-1, 3), mark, 1.5f);
             DrawLine(p + new Vector2(-1, 3), p + new Vector2(3, -3), mark, 1.5f);

@@ -29,7 +29,8 @@ You can also build from a terminal with `dotnet build`.
 - **Orders panel** (bottom right) holds every player order: Gather, Clear gather, Priority brush, Planning mode, Start Job, Start all plans, Repair.
 - **Construction:** placing a building makes a site. Haulers bring the materials from warehouses, then the crew works on a timer. Cancel refunds everything delivered; deconstruct refunds half. Upgrades work the same way. With **Planning mode** (V) on, placing only leaves a dashed outline; nothing is hauled or built until you use **Start Job** (J) on it, or Start all plans (N).
 - **Repair** is an order (E, or the Repair button in a building's panel): materials are hauled in, then the crew restores 25% health per step. Nothing heals on its own, the shield generator included.
-- **Food and morale:** farms must sit on fertile soil (dark loam, thickest along lakeshores). Colonists can eat straight from a warehouse, but that lowers morale. A **Grocery Store**'s clerks fetch food from warehouses to its shelves, and colonists prefer eating there, which raises morale. Morale scales work and walking speed (0.85x to 1.15x).
+- **Farms are painted:** pick Farm (F) and drag over fertile soil (dark loam, thickest along lakeshores) to paint any shape tile by tile; Shift-drag erases. Choose **grain, fruit or vegetables**, then Build (Enter), or Plan it with Planning mode on. Build cost (1 bio-resin per tile), bio-resin upkeep (0.05 per tile per minute), workers (1 per 6 tiles), output bin and harvest all scale with the area, and harvests slow down when the farm is short of workers. The crop can be switched later in the farm's panel. Crop numbers are placeholders: grain has the highest yield and slow harvests, fruit has the lowest yield but lifts morale a little, vegetables sit in between.
+- **Food and morale:** colonists eat any food: lander rations, grain, fruit or vegetables (the top bar's Food is the total; the tooltip splits it). Colonists can eat straight from a warehouse, but that lowers morale. A **Grocery Store**'s clerks fetch food from warehouses to its shelves, and colonists prefer eating there, which raises morale. Morale scales work and walking speed (0.85x to 1.15x).
 - **Priorities:** paint 1 to 10 on tiles with the **Priority** brush (Q, number keys pick the value), like Oxygen Not Included. One job board serves hauling, construction, upgrades and repair, and colonists take the highest priority first, then the nearest. The shield generator starts at 9.
 - **Water:** colonists can't walk on water. Wells (near water, staffed) are the early source and colonists drink from them. Pumps go on the shore or next to a road built out over the water, and pipes carry the water to tanks (counted in the top bar), drink stations (where colonists walk to drink) and buildings.
 - **The shield:** colonists can never cross it. Mechs will be able to once they exist.
@@ -47,6 +48,8 @@ You can also build from a terminal with `dotnet build`.
 
 ![Grocery store panel](docs/grocery.png)
 
+![Painting a fruit farm](docs/farm-paint.png)
+
 ## Controls
 
 | Input | Action |
@@ -58,6 +61,7 @@ You can also build from a terminal with `dotnet build`.
 | G | Gather tool: drag over tiles or click a building |
 | C | Clear gather marks |
 | Q | Priority brush; 1-9 and 0 (=10) pick the value, + and - nudge it |
+| F | Farm tool: drag to paint fertile tiles (Shift erases), Enter builds, Backspace clears |
 | V | Planning mode on/off (place outlines only) |
 | J / N | Start Job on plans (drag or click) / start all plans |
 | E | Repair order (drag or click damaged buildings) |

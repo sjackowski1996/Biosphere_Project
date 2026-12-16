@@ -51,8 +51,8 @@ public sealed partial class Simulation
         for (int i = 0; i < nodes.Count; i++)
         {
             var b = nodes[i];
-            for (int ty = b.Y; ty < b.Y + b.Def.H; ty++)
-            for (int tx = b.X; tx < b.X + b.Def.W; tx++)
+            for (int ty = b.Y; ty < b.Y + b.H; ty++)
+            for (int tx = b.X; tx < b.X + b.W; tx++)
             {
                 int t = Map.Idx(tx, ty);
                 // A pipe under a fluid building connects to it.
@@ -100,8 +100,8 @@ public sealed partial class Simulation
                     b.PumpedLastTick = b.Def.PumpRate * power * Dt;
                     supply += b.PumpedLastTick;
                 }
-                else if (b.Def.DrinkSource) demand += Math.Max(0, b.Def.StorageCapacity - (float)b.Store[Res.Water]);
-                else if (b.Def.IsWaterTank) { stored += (float)b.Store[Res.Water]; cap += b.Def.StorageCapacity; }
+                else if (b.Def.DrinkSource) demand += Math.Max(0, b.Capacity - (float)b.Store[Res.Water]);
+                else if (b.Def.IsWaterTank) { stored += (float)b.Store[Res.Water]; cap += b.Capacity; }
             }
 
             // 1. Pumps fill consumers.
@@ -118,7 +118,7 @@ public sealed partial class Simulation
                 float share = toConsumers / demand;
                 foreach (var b in net.Members)
                     if (b.Operational && b.Def.DrinkSource)
-                        b.Store.Add(Res.Water, Math.Max(0, b.Def.StorageCapacity - (float)b.Store[Res.Water]) * share);
+                        b.Store.Add(Res.Water, Math.Max(0, b.Capacity - (float)b.Store[Res.Water]) * share);
             }
             float tankDelta = intoTanks - fromTanks;
             if (Math.Abs(tankDelta) > 1e-6f && cap > 0)
@@ -128,7 +128,7 @@ public sealed partial class Simulation
                 {
                     if (!b.Operational || !b.Def.IsWaterTank) continue;
                     float w = tankDelta > 0
-                        ? (b.Def.StorageCapacity - (float)b.Store[Res.Water]) / Math.Max(1e-3f, cap - stored)
+                        ? (b.Capacity - (float)b.Store[Res.Water]) / Math.Max(1e-3f, cap - stored)
                         : (float)b.Store[Res.Water] / Math.Max(1e-3f, stored);
                     b.Store.Add(Res.Water, tankDelta * w);
                 }

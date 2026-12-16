@@ -90,7 +90,7 @@ public sealed class PowerGrid
     }
 
     public static bool Covers(Building pole, Building b) =>
-        CoversRect(pole, b.X, b.Y, b.Def.W, b.Def.H);
+        CoversRect(pole, b.X, b.Y, b.W, b.H);
 
     public static bool CoversRect(Building pole, int x, int y, int w, int h)
     {

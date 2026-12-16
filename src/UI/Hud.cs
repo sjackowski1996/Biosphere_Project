@@ -65,6 +65,7 @@ public partial class Hud : CanvasLayer
         BuildTopBar();
         BuildBuildMenu();
         BuildOrdersPanel();
+        BuildFarmPanel();
         BuildInfoPanel();
         BuildLog();
         BuildRaidBanner();
@@ -72,7 +73,7 @@ public partial class Hud : CanvasLayer
         BuildHelp();
         BuildPauseMenu();
         BuildGameOver();
-        for (int i = 0; i < _resHistory.Length; i++) _resHistory[i] = Sim.Stock[(Res)i];
+        for (int i = 0; i < _resHistory.Length; i++) _resHistory[i] = (Res)i == Res.Food ? ResInfo.TotalEdible(Sim.Stock) : Sim.Stock[(Res)i];
         Refresh(RefreshInterval);
     }
 
@@ -166,7 +167,7 @@ public partial class Hud : CanvasLayer
             const float window = 10f;
             for (int i = 0; i < _resHistory.Length; i++)
             {
-                double now = Sim.Stock[(Res)i];
+                double now = (Res)i == Res.Food ? ResInfo.TotalEdible(Sim.Stock) : Sim.Stock[(Res)i];
                 _resRates[i] = (now - _resHistory[i]) * (60f / window) / Math.Max(1, _game.Speed);
                 _resHistory[i] = now;
             }
@@ -175,12 +176,14 @@ public partial class Hud : CanvasLayer
 
         foreach (var (r, label) in _resLabels)
         {
-            int amount = Sim.Stock.Whole(r);
+            int amount = r == Res.Food ? (int)Math.Floor(ResInfo.TotalEdible(Sim.Stock) + 1e-6) : Sim.Stock.Whole(r);
             Ui.Set(label, FormatAmount(amount));
             double rate = _resRates[(int)r];
             var chip = (Control)label.GetParent();
-            int binned = Sim.InBins.Whole(r);
+            int binned = r == Res.Food ? (int)Math.Floor(ResInfo.TotalEdible(Sim.InBins) + 1e-6) : Sim.InBins.Whole(r);
             string where = r == Res.Water ? "in warehouses and water tanks" : "in warehouses";
+            if (r == Res.Food)
+                where += $"\n  rations {Sim.Stock.Whole(Res.Food)} · grain {Sim.Stock.Whole(Res.Grain)} · fruit {Sim.Stock.Whole(Res.Fruit)} · vegetables {Sim.Stock.Whole(Res.Vegetables)}";
             string tip = $"{ResInfo.Name(r)}: {amount} {where}\nChange: {(rate >= 0 ? "+" : "")}{rate:0}/min (at 1x)"
                 + (binned > 0 ? $"\n{binned} more in building bins and grocery shelves (not counted)" : "");
             if (chip.TooltipText != tip) chip.TooltipText = tip;
@@ -277,7 +280,12 @@ public partial class Hud : CanvasLayer
                 TooltipText = BuildTooltip(def),
             };
             btn.AddThemeFontSizeOverride("font_size", Ui.SmallFont);
-            btn.Pressed += () => _game.BeginBuild(d.Type);
+            if (def.PaintedZone)
+            {
+                btn.Text = $"{def.Name}\npaint fields";
+                btn.Pressed += _game.BeginFarmPaint;
+            }
+            else btn.Pressed += () => _game.BeginBuild(d.Type);
             _tabPages[def.Category].AddChild(btn);
             _buildButtons.Add((def, btn));
         }
@@ -348,6 +356,72 @@ public partial class Hud : CanvasLayer
             "Drag over or click damaged buildings. The crew hauls repair materials and restores 25% health per step. Nothing repairs itself.");
     }
 
+    // ================================================================== farm painting
+
+    private PanelContainer _farmPanel;
+    private Label _farmStats;
+    private readonly List<(Crop crop, Button button)> _cropButtons = new();
+    private Button _farmAccept;
+
+    /// <summary>Shown while painting a farm: tile count, scaled costs, crop choice, accept.</summary>
+    private void BuildFarmPanel()
+    {
+        var v = new VBoxContainer { CustomMinimumSize = new Vector2(420, 0) };
+        v.AddThemeConstantOverride("separation", 6);
+        _farmPanel = Ui.Panel(v);
+        _farmPanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.CenterTop);
+        _farmPanel.GrowHorizontal = Control.GrowDirection.Both;
+        _farmPanel.OffsetTop = 92;
+        _farmPanel.Visible = false;
+        _root.AddChild(_farmPanel);
+
+        v.AddChild(Ui.Label("NEW FARM", Ui.SmallFont, Palette.Accent));
+        var help = Ui.Label("Drag over fertile soil (dark loam) to paint tiles. Shift-drag erases. Then pick a crop and build.", Ui.SmallFont, Palette.TextDim);
+        help.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        help.CustomMinimumSize = new Vector2(400, 0);
+        v.AddChild(help);
+        var crops = new HBoxContainer();
+        crops.AddThemeConstantOverride("separation", 6);
+        foreach (var crop in Crops.All)
+        {
+            var c = crop;
+            var b = Ui.Button(Crops.Name(c), () => _game.FarmCrop = c,
+                $"{Crops.Blurb(c)}\n{Crops.YieldPerTileMinute(c):0.##} per tile per minute at full staff, harvest every {Crops.Cycle(c):0} s.");
+            b.ToggleMode = true;
+            b.CustomMinimumSize = new Vector2(110, 0);
+            b.AddThemeColorOverride("font_color", Palette.CropColor(c));
+            crops.AddChild(b);
+            _cropButtons.Add((c, b));
+        }
+        v.AddChild(crops);
+        _farmStats = Ui.Label("", Ui.FontSize);
+        v.AddChild(_farmStats);
+        var row = new HBoxContainer();
+        row.AddThemeConstantOverride("separation", 6);
+        _farmAccept = Ui.Button("Build farm (Enter)", _game.AcceptFarm, "Place the farm. Bio-resin is hauled to it, then the crew builds it.");
+        row.AddChild(_farmAccept);
+        row.AddChild(Ui.Button("Clear (Backspace)", _game.ClearFarmTiles));
+        row.AddChild(Ui.Button("Done (Esc)", () => _game.SetTool(Tool.FarmPaint)));
+        v.AddChild(row);
+    }
+
+    private void RefreshFarmPanel()
+    {
+        bool show = _game.CurrentTool == Tool.FarmPaint;
+        _farmPanel.Visible = show;
+        if (!show) return;
+        foreach (var (crop, button) in _cropButtons) button.SetPressedNoSignal(_game.FarmCrop == crop);
+        int area = _game.FarmTiles.Count;
+        var res = Crops.Output(_game.FarmCrop);
+        Ui.Set(_farmStats, area == 0
+            ? "No tiles painted yet."
+            : $"{area} tiles · cost {Crops.Cost(area)} bio-resin · {Crops.Workers(area)} workers\n" +
+              $"Upkeep {Crops.UpkeepPerMinute(area):0.#} bio-resin/min · harvest {Crops.OutputPerMinute(_game.FarmCrop, area):0.#} {ResInfo.Name(res).ToLowerInvariant()}/min at full staff");
+        _farmAccept.Disabled = area == 0;
+        string text = _game.PlanMode ? "Plan farm (Enter)" : "Build farm (Enter)";
+        if (_farmAccept.Text != text) _farmAccept.Text = text;
+    }
+
     private void SetTab(string tab)
     {
         _tab = tab;
@@ -392,7 +466,7 @@ public partial class Hud : CanvasLayer
         {
             bool afford = Sim.Stock.Has(def.Cost);
             button.Modulate = afford ? Colors.White : new Color(1, 1, 1, 0.45f);
-            bool active = _game.BuildType == def.Type;
+            bool active = def.PaintedZone ? _game.CurrentTool == Tool.FarmPaint : _game.BuildType == def.Type;
             if (button.ButtonPressed != active) { button.ToggleMode = true; button.SetPressedNoSignal(active); }
         }
         _powerButton.SetPressedNoSignal(_game.PowerOverlayOn);
@@ -476,7 +550,7 @@ public partial class Hud : CanvasLayer
         }
 
         Label workersLabel = null;
-        if (def.Workers > 0)
+        if (b.MaxWorkers > 0)
         {
             var row = new HBoxContainer();
             workersLabel = Ui.Label("", Ui.FontSize);
@@ -488,6 +562,15 @@ public partial class Hud : CanvasLayer
             pause.Pressed += () => { Sim.SetPaused(b, !b.Paused); pause.Text = b.Paused ? "Resume" : "Pause"; };
             row.AddChild(pause);
             _info.AddChild(row);
+        }
+
+        if (b.Type == BType.Farm)
+        {
+            var cropPick = new OptionButton { FocusMode = Control.FocusModeEnum.None };
+            foreach (var c in Crops.All) cropPick.AddItem($"Crop: {Crops.Name(c)}");
+            cropPick.Selected = (int)b.Crop;
+            cropPick.ItemSelected += idx => Sim.SetCrop(b, (Crop)(int)idx);
+            _info.AddChild(cropPick);
         }
 
         if (def.Recipes != null && def.Recipes.Length > 1)
@@ -572,7 +655,7 @@ public partial class Hud : CanvasLayer
             Ui.Set(contents, ContentsText(b));
             if (progress != null) progress.Value = b.Progress;
             if (workersLabel != null)
-                Ui.Set(workersLabel, $"Workers {b.WorkersPresent} here / {Sim.WorkersAssigned(b)} assigned / {b.DesiredWorkers} wanted (max {def.Workers})");
+                Ui.Set(workersLabel, $"Workers {b.WorkersPresent} here / {Sim.WorkersAssigned(b)} assigned / {b.DesiredWorkers} wanted (max {b.MaxWorkers})");
             if (repair != null)
             {
                 bool damaged = b.Hp < def.MaxHp - 0.5f;
@@ -598,8 +681,14 @@ public partial class Hud : CanvasLayer
         var def = b.Def;
         sb.Append($"Health {b.Hp:0}/{def.MaxHp:0}");
         if (b.UnderConstruction)
-            sb.Append($"\nBuilt {b.BuildProgress / def.BuildWork * 100:0}% · {Sim.WorkersOnSite(b)} building now");
+            sb.Append($"\nBuilt {b.BuildProgress / b.BuildWork * 100:0}% · {Sim.WorkersOnSite(b)} building now");
         if (def.Beds > 0) sb.Append($"\nBeds: {def.Beds}");
+        if (b.Type == BType.Farm)
+        {
+            sb.Append($"\nField: {b.Area} tiles · {Crops.Name(b.Crop)}");
+            sb.Append($"\nUpkeep {Crops.UpkeepPerMinute(b.Area):0.#} bio-resin/min · harvest {Crops.OutputPerMinute(b.Crop, b.Area):0.#}/min at full staff");
+            sb.Append($"\nNext harvest {b.Progress * 100:0}%");
+        }
         if (def.PowerUse > 0) sb.Append($"\nPower use: {def.PowerUse:0} kW");
         if (def.IsGenerator)
         {
@@ -655,10 +744,10 @@ public partial class Hud : CanvasLayer
     {
         var def = b.Def;
         var sb = new StringBuilder();
-        if (def.StorageCapacity > 0)
+        if (b.Capacity > 0)
         {
             string what = def.IsWarehouse ? "Stored" : def.HasOutputBin ? "Output bin" : def.IsShop ? "On the shelves" : "Water";
-            sb.Append($"{what} ({b.Store.Total():0}/{def.StorageCapacity}): {InvText(b.Store)}");
+            sb.Append($"{what} ({b.Store.Total():0}/{b.Capacity}): {InvText(b.Store)}");
         }
         if (!b.Input.IsEmpty || b.CurrentRecipe is { In.Length: > 0 } || def.BurnsFuel)
             sb.Append(sb.Length > 0 ? "\n" : "").Append($"Inputs on hand: {InvText(b.Input)}");
@@ -887,7 +976,7 @@ public partial class Hud : CanvasLayer
 
     private void BuildHints()
     {
-        var l = Ui.Label("LMB select / place · drag box-select · RMB send / cancel · G gather · C clear gather · Q priority · V plan · J start job · E repair · R draft · B build · P power · Space pause · 1-3 speed · F1 help",
+        var l = Ui.Label("LMB select / place · drag box-select · RMB send / cancel · G gather · C clear gather · Q priority · F farm · V plan · J start job · E repair · R draft · B build · P power · Space pause · 1-3 speed · F1 help",
             Ui.SmallFont, Palette.TextDim);
         l.AddThemeColorOverride("font_outline_color", Colors.Black);
         l.AddThemeConstantOverride("outline_size", 4);
@@ -995,6 +1084,7 @@ public partial class Hud : CanvasLayer
 
         RefreshTopBar(elapsed);
         RefreshBuildMenu();
+        RefreshFarmPanel();
         RefreshInfoPanel();
         RefreshLog();
         RefreshRaidBanner();

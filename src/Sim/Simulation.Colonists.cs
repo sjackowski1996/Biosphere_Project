@@ -161,7 +161,7 @@ public sealed partial class Simulation
         if (sleeping)
         {
             bool inBed = c.Bed >= 0 && GetBuilding(c.Bed) is { } bed && bed.Operational &&
-                         Dist2(c.X, c.Y, bed.CenterX, bed.CenterY) < (bed.Def.W + 1) * (bed.Def.W + 1);
+                         Dist2(c.X, c.Y, bed.CenterX, bed.CenterY) < (bed.W + 1) * (bed.W + 1);
             c.Rest += RestGainBed * (inBed ? 1f : 0.5f) * Dt;
             if (c.Food > 0 && c.Water > 0) c.Hp = Math.Min(100, c.Hp + 0.3f * Dt);
         }
@@ -247,7 +247,7 @@ public sealed partial class Simulation
     private bool MoveTowardBuilding(Colonist c, Building b, int margin, int key)
     {
         int tx = (int)MathF.Floor(c.X), ty = (int)MathF.Floor(c.Y);
-        if (tx >= b.X - margin && ty >= b.Y - margin && tx < b.X + b.Def.W + margin && ty < b.Y + b.Def.H + margin)
+        if (tx >= b.X - margin && ty >= b.Y - margin && tx < b.X + b.W + margin && ty < b.Y + b.H + margin)
         {
             c.Path.Clear();
             c.PathIndex = 0;
@@ -257,7 +257,7 @@ public sealed partial class Simulation
         {
             c.PathGoal = key;
             c.PathIndex = 0;
-            if (!Paths.Find(tx, ty, b.X, b.Y, b.Def.W, b.Def.H, margin, c.Path))
+            if (!Paths.Find(tx, ty, b.X, b.Y, b.W, b.H, margin, c.Path))
             {
                 c.RepathTimer = 3f;
                 // Unreachable: give the job up so someone else (or nobody) tries.

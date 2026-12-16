@@ -51,7 +51,7 @@ foreach (int size in new[] { 128, 512 })
 }
 
 // ---- Run the simulation with a small scripted base, built the hauling way.
-var sim = new Simulation(new MapSettings { Seed = "suits" });
+var sim = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
 Building PlaceNear(BType t, float r0 = 4, Func<int, int, bool> extra = null)
 {
     for (float r = r0; r < 45; r += 1)
@@ -74,7 +74,21 @@ var mine = PlaceNear(BType.Mine, 5);
 var smelter = PlaceNear(BType.Smelter, 4);
 var hab = PlaceNear(BType.Habitat, 7);
 Check(farm != null && mine != null && smelter != null && hab != null, "place farm, mine, smelter, habitat");
-foreach (var b in new[] { farm, mine, smelter }) sim.SetBuildingGather(b, true);
+// A painted, irregular grain field: every fertile free tile in a blob near the start.
+var paint = new System.Collections.Generic.List<int>();
+for (float r = 6; r < 40 && paint.Count < 20; r += 1)
+for (float a = 0; a < MathF.Tau && paint.Count < 20; a += 0.05f)
+{
+    int x = (int)(sim.Map.CenterX + MathF.Cos(a) * r), y = (int)(sim.Map.CenterY + MathF.Sin(a) * r);
+    int i = sim.Map.Idx(x, y);
+    if (!paint.Contains(i) && sim.CanFarmTile(x, y, out _)) paint.Add(i);
+}
+var field = sim.PlaceFarm(paint, Crop.Grain);
+Check(field != null && field.Area == paint.Count && field.Mask != null, $"paint a {paint.Count}-tile grain field");
+Check(field.BuildCost[0].Res == Res.Resin && field.BuildCost[0].Amount == Crops.Cost(field.Area) && field.MaxWorkers == Crops.Workers(field.Area), "farm cost and workers scale with area");
+var harvester = PlaceNear(BType.ResinHarvester, 5);
+Check(harvester != null, "place resin harvester (farms run on bio-resin)");
+foreach (var b in new[] { farm, mine, smelter, field, harvester }) sim.SetBuildingGather(b, true);
 var grocery = PlaceNear(BType.GroceryStore, 5);
 Check(grocery != null, "place grocery store");
 
@@ -168,7 +182,7 @@ for (int t = 0; t < ticks && !sim.IsGameOver; t++)
 }
 double ms = sw.Elapsed.TotalMilliseconds;
 Console.WriteLine($"Simulated {ticks} ticks in {ms:0} ms ({ms / ticks:0.000} ms/tick). Day {sim.Day.Day}, pop {sim.Population}, max aliens {maxAliens}, killed {sim.AliensKilled}, pollution {sim.Pollution:0.0}");
-Console.WriteLine($"Stock: food {sim.Stock.Whole(Res.Food)}, water {sim.Stock.Whole(Res.Water)}, stone {sim.Stock.Whole(Res.Stone)}, iron {sim.Stock.Whole(Res.Iron)}, refined iron {sim.Stock.Whole(Res.RefIron)}; in bins: {sim.InBins.Total():0}");
+Console.WriteLine($"Stock: rations {sim.Stock.Whole(Res.Food)}, resin {sim.Stock.Whole(Res.Resin)}, grain {sim.Stock.Whole(Res.Grain)}, veg {sim.Stock.Whole(Res.Vegetables)}, water {sim.Stock.Whole(Res.Water)}, stone {sim.Stock.Whole(Res.Stone)}, iron {sim.Stock.Whole(Res.Iron)}, refined iron {sim.Stock.Whole(Res.RefIron)}; in bins: {sim.InBins.Total():0}");
 foreach (var b in sim.Buildings)
     if (b != null && b.Def.Buildable && b.Type != BType.Pipe)
         Console.WriteLine($"  {b.Def.Name,-16} {(b.UnderConstruction ? "SITE" : "done"),-5} {b.Status,-20} store {b.Store.Total():0} input {b.Input.Total():0} mats {b.Materials.Total():0}");
@@ -177,12 +191,13 @@ int total = sim.Buildings.Count(b => b != null);
 Console.WriteLine($"Buildings finished: {built}/{total}. Shield generator {sim.ShieldGenerator.Hp:0}/{sim.ShieldGenerator.Def.MaxHp:0}");
 foreach (var e in sim.Events.TakeLast(10)) Console.WriteLine($"  [{e.Level}] {e.Text}");
 Check(built == total, "colonists hauled materials and finished every building");
-Check(sim.Stock[Res.Food] > 0, "food was gathered into storage");
+Check(sim.Stock[Res.Vegetables] + sim.Stock[Res.Grain] > 0, "crops were gathered into storage");
+Check(sim.Stock[Res.Grain] + field.Store[Res.Grain] > 0, "the painted grain field harvested grain");
 Check(sim.Stock[Res.RefIron] > 40 - 15, "smelter output reached a warehouse");
 Check(tank == null || tank.Store[Res.Water] > 10, "pump filled the water tank through pipes");
 Check(road == null || sim.Map.Bridged[sim.Map.Idx(road.X, road.Y)], "road over water is walkable once built");
 Check(sim.ShieldGenerator.Hp > 3000.01f, "colonists repaired the shield generator");
-Check(sim.Population == 12, "nobody died of hunger or thirst");
+Check(sim.Population == 16, "nobody died of hunger or thirst");
 Check(maxAliens > 0, "a raid spawned");
 Check(grocery.Store[Res.Food] > 0 || sim.Colonists.Any(c => c.Morale > 0.6f), "grocery clerks stocked food from warehouses");
 float morale = sim.Colonists.Average(c => c.Morale);

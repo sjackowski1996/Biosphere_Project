@@ -24,6 +24,17 @@ public sealed class Building
     public BType Type;
     public BuildingDef Def;
     public int X, Y; // top-left tile
+    /// <summary>Footprint size (bounding box). Painted farms have a mask of the tiles they cover.</summary>
+    public int W, H;
+    public bool[] Mask;
+    public int Area = 1;
+
+    // Per-building numbers. Copied from the def, except for painted farms where they scale with area.
+    public Cost[] BuildCost;
+    public float BuildWork;
+    public int Capacity;
+    public int MaxWorkers;
+    public Crop Crop;
     public float Hp;
     public bool Alive = true;
 
@@ -79,10 +90,21 @@ public sealed class Building
         return a;
     }
 
-    public float CenterX => X + Def.W * 0.5f;
-    public float CenterY => Y + Def.H * 0.5f;
+    public float CenterX => X + W * 0.5f;
+    public float CenterY => Y + H * 0.5f;
 
-    public bool Contains(int tx, int ty) => tx >= X && ty >= Y && tx < X + Def.W && ty < Y + Def.H;
+    /// <summary>Top-left tile that is actually part of the building (painted farms can have gaps).</summary>
+    public (int x, int y) Anchor
+    {
+        get
+        {
+            if (Mask == null) return (X, Y);
+            for (int i = 0; i < Mask.Length; i++) if (Mask[i]) return (X + i % W, Y + i / W);
+            return (X, Y);
+        }
+    }
+
+    public bool Contains(int tx, int ty) => tx >= X && ty >= Y && tx < X + W && ty < Y + H && (Mask == null || Mask[(ty - Y) * W + (tx - X)]);
 
     public Recipe CurrentRecipe => Def.Recipes == null ? null : Def.Recipes[System.Math.Clamp(RecipeIndex, 0, Def.Recipes.Length - 1)];
 

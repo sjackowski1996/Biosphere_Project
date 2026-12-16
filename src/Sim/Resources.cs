@@ -17,6 +17,9 @@ public enum Res
     RefCopper,
     RefXeno,
     AlienRemains,
+    Grain,
+    Fruit,
+    Vegetables,
     Count,
 }
 
@@ -26,6 +29,7 @@ public static class ResInfo
     {
         "Food", "Water", "Stone", "Iron ore", "Copper ore", "Xeno-crystal", "Bio-resin",
         "Refined stone", "Refined iron", "Refined copper", "Refined xeno-crystal", "Alien remains",
+        "Grain", "Fruit", "Vegetables",
     };
 
     /// <summary>Short labels for the top bar.</summary>
@@ -33,9 +37,22 @@ public static class ResInfo
     {
         "Food", "Water", "Stone", "Iron", "Copper", "Xeno", "Resin",
         "R.Stone", "R.Iron", "R.Copper", "R.Xeno", "Remains",
+        "Grain", "Fruit", "Veg",
     };
 
     public static string Name(Res r) => Names[(int)r];
+
+    /// <summary>Everything colonists can eat: packaged rations ("Food") and the three crops.</summary>
+    public static readonly Res[] Edible = { Res.Food, Res.Grain, Res.Fruit, Res.Vegetables };
+
+    public static bool IsEdible(Res r) => r is Res.Food or Res.Grain or Res.Fruit or Res.Vegetables;
+
+    public static double TotalEdible(Inventory inv)
+    {
+        double t = 0;
+        foreach (var r in Edible) t += inv[r];
+        return t;
+    }
 }
 
 /// <summary>

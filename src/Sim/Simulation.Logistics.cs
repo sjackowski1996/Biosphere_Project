@@ -12,7 +12,7 @@ namespace Biosphere.Sim;
 public sealed partial class Simulation
 {
     public const int CarryCapacity = 15;
-    private const float GroceryMorale = 0.12f, WarehouseMorale = -0.05f;
+    private const float GroceryMorale = 0.12f, WarehouseMorale = -0.05f, FruitMorale = 0.03f;
 
     /// <summary>Work and walking speed from morale: 0.85x at 0, 1.15x at 1.</summary>
     public static float MoraleFactor(Colonist c) => 0.85f + 0.3f * c.Morale;
@@ -58,7 +58,7 @@ public sealed partial class Simulation
     public double Available(Building b, Res r) => b.Store[r] - b.Reserved[r];
 
     public int FreeSpace(Building b) =>
-        (int)Math.Floor(b.Def.StorageCapacity - b.Store.Total() - b.StoreIncoming.Total());
+        (int)Math.Floor(b.Capacity - b.Store.Total() - b.StoreIncoming.Total());
 
     private bool WarehouseTakes(Building w, Res r) => w.Operational && w.Def.IsWarehouse && w.Accepts[(int)r] && FreeSpace(w) > 0;
 
@@ -96,9 +96,9 @@ public sealed partial class Simulation
     public Cost[] MaterialsTarget(Building b)
     {
         if (b.Planned) return null;
-        if (b.UnderConstruction) return b.Def.Cost;
+        if (b.UnderConstruction) return b.BuildCost;
         if (b.UpgradePending) return NextUpgradeCost(b);
-        if (b.Repairing) return BuildingDefs.RepairStepCost(b.Def);
+        if (b.Repairing) return BuildingDefs.RepairStepCost(b);
         return null;
     }
 
@@ -107,6 +107,12 @@ public sealed partial class Simulation
     {
         if (!b.Operational || b.Paused) yield break;
         if (b.Def.BurnsFuel) { yield return new Cost(b.Def.FuelRes, 10); yield break; }
+        if (b.Type == BType.Farm)
+        {
+            // About three minutes of bio-resin upkeep on hand.
+            yield return new Cost(Res.Resin, Math.Max(3, (int)Math.Ceiling(Crops.UpkeepPerMinute(b.Area) * 3)));
+            yield break;
+        }
         var r = b.CurrentRecipe;
         if (r == null) yield break;
         foreach (var c in r.In) yield return new Cost(c.Res, c.Amount * 3);
@@ -162,9 +168,12 @@ public sealed partial class Simulation
             // Restock: grocery shelves, filled by the store's own clerks.
             if (b.Operational && b.Def.IsShop && !b.Paused)
             {
-                int need = (int)Math.Floor(b.Def.StorageCapacity - b.Store.Total() - b.StoreIncoming.Total());
-                if (need > 0 && b.Store.Total() + b.StoreIncoming.Total() <= b.Def.StorageCapacity * 0.67)
-                    _offers.Add(new Offer { Kind = JobKind.Haul, Target = b.Id, Res = Res.Food, Amount = need, Slot = Slot.Store, Priority = prio, Restock = true, X = b.CenterX, Y = b.CenterY });
+                int need = (int)Math.Floor(b.Capacity - b.Store.Total() - b.StoreIncoming.Total());
+                // Stock whatever food the warehouses have most of.
+                var stockRes = Res.Food;
+                foreach (var r in ResInfo.Edible) if (Stock[r] > Stock[stockRes]) stockRes = r;
+                if (need > 0 && b.Store.Total() + b.StoreIncoming.Total() <= b.Capacity * 0.67)
+                    _offers.Add(new Offer { Kind = JobKind.Haul, Target = b.Id, Res = stockRes, Amount = need, Slot = Slot.Store, Priority = prio, Restock = true, X = b.CenterX, Y = b.CenterY });
             }
 
             // Gather: output bins with something in them.
@@ -204,6 +213,8 @@ public sealed partial class Simulation
             if (o.Restock != (ownShop != null)) continue;
             if (ownShop != null && o.Target != ownShop.Id) continue;
             float score = o.Priority * 1000f - MathF.Sqrt(Dist2(c.X, c.Y, o.X, o.Y));
+            // At equal priority, construction and repair materials go before production inputs.
+            if (o.Kind == JobKind.Haul && o.Slot == Slot.Materials) score += 300f;
             if (score <= bestScore) continue;
             var target = GetBuilding(o.Target);
             if (target == null || !target.Alive) continue;
@@ -383,7 +394,8 @@ public sealed partial class Simulation
                 if (eat && got > 0)
                 {
                     c.Food = Math.Min(1f, c.Food + 0.5f * got);
-                    c.Morale = Math.Clamp(c.Morale + (target.Def.IsShop ? GroceryMorale : WarehouseMorale), 0f, 1f);
+                    float boost = (target.Def.IsShop ? GroceryMorale : WarehouseMorale) + (j.Res == Res.Fruit ? FruitMorale : 0f);
+                    c.Morale = Math.Clamp(c.Morale + boost, 0f, 1f);
                 }
                 else c.Water = Math.Min(1f, c.Water + 0.5f * got);
                 c.Job = null;
@@ -421,8 +433,8 @@ public sealed partial class Simulation
         {
             case JobKind.Build:
                 b.BuildProgress += Dt * speed;
-                b.Hp = b.Def.MaxHp * (0.25f + 0.75f * Math.Min(1f, b.BuildProgress / b.Def.BuildWork));
-                if (b.BuildProgress < b.Def.BuildWork) return true;
+                b.Hp = b.Def.MaxHp * (0.25f + 0.75f * Math.Min(1f, b.BuildProgress / b.BuildWork));
+                if (b.BuildProgress < b.BuildWork) return true;
                 b.UnderConstruction = false;
                 b.Materials.Clear();
                 b.Hp = b.Def.MaxHp;
@@ -464,16 +476,24 @@ public sealed partial class Simulation
     {
         Building best = null;
         float bestD = float.MaxValue;
-        var res = food ? Res.Food : Res.Water;
+        var res = Res.Water;
         foreach (var b in Buildings)
         {
             if (b == null || !b.Operational) continue;
             if (food ? !(b.Def.IsWarehouse || b.Def.IsShop) : !b.Def.DrinkSource) continue;
-            if (Available(b, res) < 1) continue;
+            // Food: any edible item; take whatever the place has most of.
+            var have = Res.Water;
+            if (food)
+            {
+                double most = 0;
+                foreach (var r in ResInfo.Edible)
+                    if (Available(b, r) > most) { most = Available(b, r); have = r; }
+            }
+            if (Available(b, have) < 1) continue;
             float d = Dist2(c.X, c.Y, b.CenterX, b.CenterY);
             // A stocked grocery store always wins over a warehouse (warehouse meals hurt morale).
             if (food && !b.Def.IsShop) d += 1e7f;
-            if (d < bestD) { bestD = d; best = b; }
+            if (d < bestD) { bestD = d; best = b; res = have; }
         }
         if (best == null) return false;
         float level = food ? c.Food : c.Water;

@@ -125,9 +125,14 @@ public partial class BuildingLayer : Node2D
             if (b == null || !b.Alive) continue;
             var def = b.Def;
             if (def.Type is BType.Road or BType.Pipe && !b.Planned) continue;
-            var rect = new Rect2(b.X * T + 1, b.Y * T + 1, def.W * T - 2, def.H * T - 2);
+            var rect = new Rect2(b.X * T + 1, b.Y * T + 1, b.W * T - 2, b.H * T - 2);
             var baseColor = Palette.BuildingColor(def);
 
+            if (b.Type == BType.Farm)
+            {
+                DrawFarm(sim, b, font);
+                continue;
+            }
             if (b.Planned)
             {
                 DrawPlan(b, rect, font);
@@ -178,14 +183,14 @@ public partial class BuildingLayer : Node2D
             else if (def.Type == BType.DrinkStation)
             {
                 var center = new Vector2(b.CenterX * T, b.CenterY * T);
-                float f = def.StorageCapacity > 0 ? (float)(b.Store[Res.Water] / def.StorageCapacity) : 0;
+                float f = b.Capacity > 0 ? (float)(b.Store[Res.Water] / b.Capacity) : 0;
                 DrawCircle(center, 5, new Color(0.1f, 0.15f, 0.2f));
                 if (f > 0.02f) DrawCircle(center, 1.5f + 3.5f * f, PipeColor);
             }
 
-            if (!string.IsNullOrEmpty(def.Short) && def.W >= 2)
+            if (!string.IsNullOrEmpty(def.Short) && b.W >= 2)
             {
-                int size = def.W >= 3 ? 11 : 9;
+                int size = b.W >= 3 ? 11 : 9;
                 DrawString(font, new Vector2(rect.Position.X, rect.Position.Y + rect.Size.Y / 2 + size / 2f - 1),
                     def.Short, HorizontalAlignment.Center, rect.Size.X, size, new Color(0.05f, 0.05f, 0.05f, 0.9f));
             }
@@ -194,9 +199,9 @@ public partial class BuildingLayer : Node2D
                     HorizontalAlignment.Left, -1, 8, Colors.Black);
 
             // Storage fill along the bottom edge: bins (amber), warehouses (white), water (blue).
-            if (def.StorageCapacity > 0 && def.W >= 2)
+            if (b.Capacity > 0 && b.W >= 2)
             {
-                float f = Mathf.Clamp((float)(b.Store.Total() / def.StorageCapacity), 0, 1);
+                float f = Mathf.Clamp((float)(b.Store.Total() / b.Capacity), 0, 1);
                 var col = def.IsWaterTank || def.DrinkSource && !def.IsWarehouse ? PipeColor : def.IsWarehouse ? new Color(0.9f, 0.9f, 0.85f) : Palette.Accent;
                 var bar = new Rect2(rect.Position.X + 2, rect.End.Y - 4, rect.Size.X - 4, 3);
                 DrawRect(bar, new Color(0, 0, 0, 0.6f));
@@ -242,6 +247,68 @@ public partial class BuildingLayer : Node2D
         }
     }
 
+    /// <summary>
+    /// A painted farm: each tile gets crop rows in the crop's colour. Sites
+    /// are faded, plans are blue. Status, bin and site bars sit on the first tile.
+    /// </summary>
+    private void DrawFarm(Simulation sim, Building b, Font font)
+    {
+        const float T = Palette.TileSize;
+        var crop = Palette.CropColor(b.Crop);
+        var soil = new Color(0.22f, 0.16f, 0.09f);
+        int ax = -1, ay = -1;
+        for (int y = b.Y; y < b.Y + b.H; y++)
+        for (int x = b.X; x < b.X + b.W; x++)
+        {
+            if (!b.Mask[(y - b.Y) * b.W + (x - b.X)]) continue;
+            if (ax < 0) { ax = x; ay = y; }
+            var r = new Rect2(x * T, y * T, T, T);
+            if (b.Planned)
+            {
+                DrawRect(r.Grow(-1), new Color(Palette.Plan, 0.12f));
+                DrawRect(r.Grow(-1), new Color(Palette.Plan, 0.7f), false, 1f);
+                continue;
+            }
+            DrawRect(r, b.UnderConstruction ? new Color(soil, 0.5f) : soil);
+            var rowColor = b.UnderConstruction ? new Color(crop, 0.25f) : crop.Darkened(0.15f);
+            if (b.Crop == Crop.Fruit)
+            {
+                DrawCircle(r.Position + new Vector2(5, 5), 2.5f, rowColor);
+                DrawCircle(r.Position + new Vector2(11, 11), 2.5f, rowColor);
+            }
+            else
+                for (int k = 0; k < 3; k++)
+                    DrawRect(new Rect2(r.Position.X + 2, r.Position.Y + 2 + k * 5, T - 4, b.Crop == Crop.Grain ? 3 : 2), rowColor);
+        }
+        if (ax < 0) return;
+        var anchor = new Rect2(ax * T + 1, ay * T + 1, T - 2, T - 2);
+        if (b.Planned) return;
+        if (b.UnderConstruction) { DrawSiteBars(sim, b, anchor); return; }
+
+        Color? pip = b.Status switch
+        {
+            BuildingStatus.NoWorkers => new Color(1f, 0.55f, 0.1f),
+            BuildingStatus.MissingInput => Palette.Resin,
+            BuildingStatus.OutputFull => Colors.White,
+            BuildingStatus.Idle => Palette.Warn,
+            _ => null,
+        };
+        if (pip.HasValue)
+        {
+            var pos = anchor.Position + new Vector2(4, 4);
+            DrawCircle(pos, 3.5f, Colors.Black);
+            DrawCircle(pos, 2.5f, pip.Value);
+        }
+        if (b.Capacity > 0)
+        {
+            float f = Mathf.Clamp((float)(b.Store.Total() / b.Capacity), 0, 1);
+            var bar = new Rect2(anchor.Position.X, anchor.End.Y - 3, anchor.Size.X, 3);
+            DrawRect(bar, new Color(0, 0, 0, 0.6f));
+            DrawRect(new Rect2(bar.Position, new Vector2(bar.Size.X * f, 3)), f > 0.95f ? Palette.Bad : crop);
+        }
+        if (b.UpgradePending || b.Repairing || b.RepairOrdered) DrawSiteBars(sim, b, anchor);
+    }
+
     /// <summary>A plan: a dashed blue outline and its short name, nothing else.</summary>
     private void DrawPlan(Building b, Rect2 rect, Font font)
     {
@@ -252,7 +319,7 @@ public partial class BuildingLayer : Node2D
         DrawDashedLine(new Vector2(e.X, p.Y), e, c, 1.2f, 3f);
         DrawDashedLine(e, new Vector2(p.X, e.Y), c, 1.2f, 3f);
         DrawDashedLine(new Vector2(p.X, e.Y), p, c, 1.2f, 3f);
-        if (!string.IsNullOrEmpty(b.Def.Short) && b.Def.W >= 2)
+        if (!string.IsNullOrEmpty(b.Def.Short) && b.W >= 2)
             DrawString(font, new Vector2(p.X, p.Y + rect.Size.Y / 2 + 4), b.Def.Short, HorizontalAlignment.Center, rect.Size.X, 10, c);
     }
 
@@ -264,7 +331,7 @@ public partial class BuildingLayer : Node2D
         if (need != null)
             foreach (var c in need) { total += c.Amount; have += Math.Min(c.Amount, b.Materials[c.Res]); }
         float mats = total > 0 ? (float)(have / total) : 1f;
-        float work = b.UnderConstruction ? b.BuildProgress / Math.Max(0.01f, b.Def.BuildWork)
+        float work = b.UnderConstruction ? b.BuildProgress / Math.Max(0.01f, b.BuildWork)
             : b.UpgradePending ? b.UpgradeProgress / Math.Max(0.01f, b.Def.UpgradeWork)
             : b.RepairProgress / Simulation.RepairStepWork(b.Def);
         float w = Math.Max(rect.Size.X, 12);

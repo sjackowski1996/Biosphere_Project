@@ -24,6 +24,13 @@ public sealed partial class Simulation
             Hp = built ? def.MaxHp : def.MaxHp * 0.25f,
             DesiredWorkers = def.Workers,
             Status = built ? BuildingStatus.Ok : BuildingStatus.WaitingForMaterials,
+            W = def.W,
+            H = def.H,
+            Area = def.W * def.H,
+            BuildCost = def.Cost,
+            BuildWork = def.BuildWork,
+            Capacity = def.StorageCapacity,
+            MaxWorkers = def.Workers,
         };
         Buildings.Add(b);
         var grid = def.Layer == BuildLayer.Pipe ? PipeAt : BuildingAt;
@@ -47,6 +54,13 @@ public sealed partial class Simulation
         var def = BuildingDefs.Get(type);
         reason = null;
         if (!def.Buildable) { reason = "Can't be built"; return false; }
+        if (def.PaintedZone)
+        {
+            for (int ty = y; ty < y + 3; ty++)
+            for (int tx = x; tx < x + 3; tx++)
+                if (!CanFarmTile(tx, ty, out reason)) return false;
+            return true;
+        }
         bool hasDeposit = def.NeedsDeposit == null;
         var grid = def.Layer == BuildLayer.Pipe ? PipeAt : BuildingAt;
 
@@ -125,6 +139,18 @@ public sealed partial class Simulation
     /// <summary>Places a construction site. Haulers bring the materials, then builders work.</summary>
     public Building Place(BType type, int x, int y, bool plan = false)
     {
+        // Farms are painted zones; placing one as a block paints a 3x3 vegetable field.
+        if (BuildingDefs.Get(type).PaintedZone)
+        {
+            var tiles = new List<int>();
+            for (int ty = y; ty < y + 3; ty++)
+            for (int tx = x; tx < x + 3; tx++)
+            {
+                if (!CanFarmTile(tx, ty, out _)) return null;
+                tiles.Add(Map.Idx(tx, ty));
+            }
+            return PlaceFarm(tiles, Crop.Vegetables, plan);
+        }
         if (!CanPlace(type, x, y, out _)) return null;
         var b = AddBuilding(type, x, y, built: false);
         if (plan)
@@ -136,6 +162,107 @@ public sealed partial class Simulation
         return b;
     }
 
+    // ------------------------------------------------------------------ painted farms
+
+    /// <summary>Whether one tile can become farmland: fertile, free, inside the dome.</summary>
+    public bool CanFarmTile(int tx, int ty, out string reason)
+    {
+        reason = null;
+        if (!Map.InBounds(tx, ty)) { reason = "Off the map"; return false; }
+        int i = Map.Idx(tx, ty);
+        if (!Map.InDome[i]) { reason = "Outside the shield"; return false; }
+        if (BuildingAt[i] != 0) { reason = "Space is taken"; return false; }
+        if (!Map.IsLand(i)) { reason = "Not on land"; return false; }
+        if (!Map.Fertile[i]) { reason = "Not fertile soil"; return false; }
+        return true;
+    }
+
+    /// <summary>
+    /// Builds a farm from painted tiles (any shape). Cost, build time, upkeep,
+    /// workers and output bin all scale with the number of tiles.
+    /// </summary>
+    public Building PlaceFarm(IReadOnlyCollection<int> tiles, Crop crop, bool plan = false)
+    {
+        var valid = new List<int>();
+        foreach (int i in tiles)
+            if (CanFarmTile(i % Map.W, i / Map.W, out _) && !valid.Contains(i)) valid.Add(i);
+        if (valid.Count == 0 || valid.Count > Crops.MaxTiles) return null;
+        int x0 = int.MaxValue, y0 = int.MaxValue, x1 = int.MinValue, y1 = int.MinValue;
+        foreach (int i in valid)
+        {
+            int x = i % Map.W, y = i / Map.W;
+            x0 = Math.Min(x0, x); y0 = Math.Min(y0, y); x1 = Math.Max(x1, x); y1 = Math.Max(y1, y);
+        }
+        var def = BuildingDefs.Get(BType.Farm);
+        int area = valid.Count;
+        var b = new Building
+        {
+            Id = Buildings.Count,
+            Type = BType.Farm,
+            Def = def,
+            X = x0,
+            Y = y0,
+            W = x1 - x0 + 1,
+            H = y1 - y0 + 1,
+            Area = area,
+            UnderConstruction = true,
+            Hp = def.MaxHp * 0.25f,
+            Crop = crop,
+            BuildCost = new[] { new Cost(Res.Resin, Crops.Cost(area)) },
+            BuildWork = Math.Max(4f, area * Crops.WorkSecondsPerTile),
+            Capacity = Math.Max(20, area * Crops.BinPerTile),
+            MaxWorkers = Crops.Workers(area),
+            Status = plan ? BuildingStatus.Planned : BuildingStatus.WaitingForMaterials,
+            Planned = plan,
+        };
+        b.DesiredWorkers = b.MaxWorkers;
+        b.Mask = new bool[b.W * b.H];
+        foreach (int i in valid)
+        {
+            b.Mask[(i / Map.W - y0) * b.W + (i % Map.W - x0)] = true;
+            BuildingAt[i] = b.Id + 1;
+        }
+        Buildings.Add(b);
+        BuildingsVersion++;
+        _flowDirty = true;
+        _boardTimer = 0;
+        return b;
+    }
+
+    public void SetCrop(Building b, Crop crop)
+    {
+        if (b == null || b.Type != BType.Farm || b.Crop == crop) return;
+        b.Crop = crop;
+        b.Progress = 0;
+        BuildingsVisualVersion++;
+    }
+
+    /// <summary>Farm work: grows the crop while staffed and fed bio-resin upkeep.</summary>
+    private void FarmTick(Building b)
+    {
+        BuildingStatus status = BuildingStatus.Ok;
+        float staffing = b.MaxWorkers > 0 ? Math.Min(1f, b.WorkersPresent / (float)b.MaxWorkers) : 1f;
+        float cycle = Crops.Cycle(b.Crop);
+        float harvest = Crops.OutputPerMinute(b.Crop, b.Area) * cycle / 60f; // at full staff
+        float upkeep = Crops.UpkeepPerMinute(b.Area) / 60f * Dt * staffing;
+
+        if (b.Paused) status = BuildingStatus.Idle;
+        else if (b.Store.Total() + b.StoreIncoming.Total() + harvest > b.Capacity) status = BuildingStatus.OutputFull;
+        else if (staffing <= 0) status = BuildingStatus.NoWorkers;
+        else if (b.Input[Res.Resin] < upkeep) status = BuildingStatus.MissingInput;
+        SetStatus(b, status);
+        if (status != BuildingStatus.Ok) return;
+
+        b.Input[Res.Resin] -= upkeep;
+        b.Progress += Dt * staffing / cycle;
+        Pollution += b.Def.Pollution * b.Area / 9f * staffing * Dt;
+        if (b.Progress < 1f) return;
+        b.Progress = 0f;
+        // Partly staffed farms grow slower (above), so every harvest is a full one.
+        b.Store.Add(Crops.Output(b.Crop), harvest);
+        BuildingsVisualVersion++;
+    }
+
     /// <summary>Start Job order: turns plans in a tile rectangle into real construction sites.</summary>
     public int StartPlans(int x0, int y0, int x1, int y1)
     {
@@ -145,7 +272,7 @@ public sealed partial class Simulation
         foreach (var b in Buildings)
         {
             if (b == null || !b.Alive || !b.Planned) continue;
-            if (b.X + b.Def.W - 1 < x0 || b.X > x1 || b.Y + b.Def.H - 1 < y0 || b.Y > y1) continue;
+            if (b.X + b.W - 1 < x0 || b.X > x1 || b.Y + b.H - 1 < y0 || b.Y > y1) continue;
             b.Planned = false;
             b.Status = BuildingStatus.WaitingForMaterials;
             n++;
@@ -175,7 +302,7 @@ public sealed partial class Simulation
         foreach (var b in Buildings)
         {
             if (b == null || !b.Operational) continue;
-            if (b.X + b.Def.W - 1 < x0 || b.X > x1 || b.Y + b.Def.H - 1 < y0 || b.Y > y1) continue;
+            if (b.X + b.W - 1 < x0 || b.X > x1 || b.Y + b.H - 1 < y0 || b.Y > y1) continue;
             if (on && b.Hp >= b.Def.MaxHp - 0.5f) continue;
             SetRepairOrder(b, on);
             n++;
@@ -211,7 +338,7 @@ public sealed partial class Simulation
         if (b.UnderConstruction) refund.AddAll(b.Materials);
         else
         {
-            foreach (var c in b.Def.Cost) refund.Add(c.Res, Math.Floor(c.Amount * 0.5));
+            foreach (var c in b.BuildCost) refund.Add(c.Res, Math.Floor(c.Amount * 0.5));
             refund.AddAll(b.Materials);
         }
         refund.AddAll(b.Input);
@@ -233,10 +360,11 @@ public sealed partial class Simulation
     {
         b.Alive = false;
         var grid = b.Def.Layer == BuildLayer.Pipe ? PipeAt : BuildingAt;
-        for (int ty = b.Y; ty < b.Y + b.Def.H; ty++)
-        for (int tx = b.X; tx < b.X + b.Def.W; tx++)
+        for (int ty = b.Y; ty < b.Y + b.H; ty++)
+        for (int tx = b.X; tx < b.X + b.W; tx++)
         {
             int i = Map.Idx(tx, ty);
+            if (grid[i] != b.Id + 1) continue;
             grid[i] = 0;
             if (b.Type == BType.Road && Map.Bridged[i])
             {
@@ -282,7 +410,7 @@ public sealed partial class Simulation
                 Map.DirtyTiles.Add(i);
             }
         }
-        if (announce && b.Def.W * b.Def.H > 1)
+        if (announce && b.W * b.H > 1)
             AddEvent(EventLevel.Good, $"{b.Def.Name} finished.", b.CenterX, b.CenterY);
     }
 
@@ -350,7 +478,7 @@ public sealed partial class Simulation
     public void SetDesiredWorkers(Building b, int n)
     {
         if (b == null) return;
-        b.DesiredWorkers = Math.Clamp(n, 0, b.Def.Workers);
+        b.DesiredWorkers = Math.Clamp(n, 0, b.MaxWorkers);
         _assignTimer = 0;
     }
 
@@ -385,8 +513,28 @@ public sealed partial class Simulation
         _boardTimer = 0;
     }
 
-    public void SetBuildingGather(Building b, bool on) => SetGatherMark(b.X, b.Y, b.X + b.Def.W - 1, b.Y + b.Def.H - 1, on);
-    public void SetBuildingPriority(Building b, int value) => PaintPriority(b.X, b.Y, b.X + b.Def.W - 1, b.Y + b.Def.H - 1, value);
+    public void SetBuildingGather(Building b, bool on)
+    {
+        ForFootprint(b, i => GatherMark[i] = on);
+        MarksVersion++;
+        _boardTimer = 0;
+    }
+
+    public void SetBuildingPriority(Building b, int value)
+    {
+        value = Math.Clamp(value, 1, 10);
+        ForFootprint(b, i => Priority[i] = (byte)value);
+        MarksVersion++;
+        _boardTimer = 0;
+    }
+
+    /// <summary>Calls f for every tile a building covers (respects painted-farm shapes).</summary>
+    public void ForFootprint(Building b, Action<int> f)
+    {
+        for (int ty = b.Y; ty < b.Y + b.H; ty++)
+        for (int tx = b.X; tx < b.X + b.W; tx++)
+            if (b.Mask == null || b.Mask[(ty - b.Y) * b.W + (tx - b.X)]) f(Map.Idx(tx, ty));
+    }
 
     private void ForRect(int x0, int y0, int x1, int y1, Action<int> f)
     {
@@ -401,18 +549,15 @@ public sealed partial class Simulation
     public int PriorityOf(Building b)
     {
         int p = 1;
-        for (int ty = b.Y; ty < b.Y + b.Def.H; ty++)
-        for (int tx = b.X; tx < b.X + b.Def.W; tx++)
-            p = Math.Max(p, Priority[Map.Idx(tx, ty)]);
+        ForFootprint(b, i => p = Math.Max(p, Priority[i]));
         return p;
     }
 
     public bool IsGatherMarked(Building b)
     {
-        for (int ty = b.Y; ty < b.Y + b.Def.H; ty++)
-        for (int tx = b.X; tx < b.X + b.Def.W; tx++)
-            if (GatherMark[Map.Idx(tx, ty)]) return true;
-        return false;
+        bool marked = false;
+        ForFootprint(b, i => marked |= GatherMark[i]);
+        return marked;
     }
 
     // ------------------------------------------------------------------ power & pathing
@@ -430,8 +575,8 @@ public sealed partial class Simulation
         _flowTargets.Clear();
         var g = ShieldGenerator;
         if (g == null || !g.Alive) return;
-        for (int ty = g.Y; ty < g.Y + g.Def.H; ty++)
-        for (int tx = g.X; tx < g.X + g.Def.W; tx++)
+        for (int ty = g.Y; ty < g.Y + g.H; ty++)
+        for (int tx = g.X; tx < g.X + g.W; tx++)
             _flowTargets.Add(Map.Idx(tx, ty));
         Flow.Compute(_flowTargets, BuildingAt, ShieldOpen, false);
     }
@@ -458,7 +603,7 @@ public sealed partial class Simulation
             if (b.Planned) continue;
             if (b.UnderConstruction)
             {
-                var st = HasAll(b.Materials, b.Def.Cost) ? BuildingStatus.UnderConstruction : BuildingStatus.WaitingForMaterials;
+                var st = HasAll(b.Materials, b.BuildCost) ? BuildingStatus.UnderConstruction : BuildingStatus.WaitingForMaterials;
                 if (b.Status != st) { b.Status = st; BuildingsVisualVersion++; }
                 continue;
             }
@@ -482,6 +627,7 @@ public sealed partial class Simulation
                 if (b.Status == BuildingStatus.Ok) Pollution += b.Def.Pollution * Dt;
                 continue;
             }
+            if (b.Type == BType.Farm) { FarmTick(b); continue; }
             if (b.Def.Recipes == null) continue;
             ProduceTick(b);
         }
@@ -500,7 +646,7 @@ public sealed partial class Simulation
         var recipe = b.CurrentRecipe;
         BuildingStatus status = BuildingStatus.Ok;
 
-        float staffing = def.Workers > 0 ? Math.Min(1f, b.WorkersPresent / (float)def.Workers) : 1f;
+        float staffing = b.MaxWorkers > 0 ? Math.Min(1f, b.WorkersPresent / (float)b.MaxWorkers) : 1f;
         float power = 1f;
         if (def.PowerUse > 0) power = b.Network >= 0 ? b.PowerSatisfaction : 0f;
 
@@ -509,7 +655,7 @@ public sealed partial class Simulation
         if (def.NeedsDeposit != null) outAmount = 1;
 
         if (b.Paused) status = BuildingStatus.Idle;
-        else if (b.Store.Total() + b.StoreIncoming.Total() + outAmount > def.StorageCapacity) status = BuildingStatus.OutputFull;
+        else if (b.Store.Total() + b.StoreIncoming.Total() + outAmount > b.Capacity) status = BuildingStatus.OutputFull;
         else if (staffing <= 0) status = BuildingStatus.NoWorkers;
         else if (def.PowerUse > 0 && b.Network < 0) status = BuildingStatus.NoPower;
         else if (power <= 0.01f) status = BuildingStatus.NoPower;
@@ -548,8 +694,8 @@ public sealed partial class Simulation
             }
         }
         foreach (var o in recipe.Out) b.Store.Add(o.Res, o.Amount);
-        if (def.StorageCapacity > 0 && b.Store.Total() > def.StorageCapacity)
-            b.Store[recipe.Out.Length > 0 ? recipe.Out[0].Res : Res.Stone] -= b.Store.Total() - def.StorageCapacity;
+        if (b.Capacity > 0 && b.Store.Total() > b.Capacity)
+            b.Store[recipe.Out.Length > 0 ? recipe.Out[0].Res : Res.Stone] -= b.Store.Total() - b.Capacity;
         BuildingsVisualVersion++;
     }
 
@@ -563,8 +709,8 @@ public sealed partial class Simulation
 
     private int FindDepositTile(Building b)
     {
-        for (int ty = b.Y; ty < b.Y + b.Def.H; ty++)
-        for (int tx = b.X; tx < b.X + b.Def.W; tx++)
+        for (int ty = b.Y; ty < b.Y + b.H; ty++)
+        for (int tx = b.X; tx < b.X + b.W; tx++)
         {
             int i = Map.Idx(tx, ty);
             if (Map.Deposit[i] != Deposit.None && Array.IndexOf(b.Def.NeedsDeposit, Map.Deposit[i]) >= 0) return i;
@@ -587,8 +733,8 @@ public sealed partial class Simulation
         if (b.Def.NeedsDeposit == null) return (Deposit.None, 0);
         long total = 0;
         Deposit kind = Deposit.None;
-        for (int ty = b.Y; ty < b.Y + b.Def.H; ty++)
-        for (int tx = b.X; tx < b.X + b.Def.W; tx++)
+        for (int ty = b.Y; ty < b.Y + b.H; ty++)
+        for (int tx = b.X; tx < b.X + b.W; tx++)
         {
             int i = Map.Idx(tx, ty);
             if (Map.Deposit[i] == Deposit.None || Array.IndexOf(b.Def.NeedsDeposit, Map.Deposit[i]) < 0) continue;
@@ -648,7 +794,7 @@ public sealed partial class Simulation
 
         var workplaces = new List<Building>();
         foreach (var b in Buildings)
-            if (b != null && b.Operational && b.Def.Workers > 0) workplaces.Add(b);
+            if (b != null && b.Operational && b.MaxWorkers > 0) workplaces.Add(b);
         workplaces.Sort((a, b) =>
         {
             int pa = PriorityOf(a), pb = PriorityOf(b);

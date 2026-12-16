@@ -59,6 +59,12 @@ public static class DevFlags
                     game.Sim.PaintPriority(cx + 6, cy - 10, cx + 12, cy - 5, 2);
                 }
                 else if (tool == "gather") game.SetTool(View.Tool.Gather);
+                else if (tool == "farm")
+                {
+                    game.BeginFarmPaint();
+                    game.FarmCrop = Crop.Fruit;
+                    foreach (int i in FertileBlob(game.Sim, 16, 18)) game.FarmTiles.Add(i);
+                }
             }
             if (args.TryGetValue("focus", out var focus) && Enum.TryParse<BType>(focus, true, out var focusType))
                 foreach (var b in game.Sim.Buildings)
@@ -121,7 +127,9 @@ public static class DevFlags
         var mine = NearB(BType.Mine, 5);
         var smelter = NearB(BType.Smelter, 4);
         var resin = NearB(BType.ResinHarvester, 5);
-        foreach (var b in new[] { farm, mine, smelter, resin })
+        // A painted grain field in an irregular shape.
+        var grain = sim.PlaceFarm(FertileBlob(sim, 22, 6), Crop.Grain);
+        foreach (var b in new[] { farm, mine, smelter, resin, grain })
             if (b != null) sim.SetBuildingGather(b, true);
         for (int i = 0; i < 6; i++) Near(BType.Wall, 9);
 
@@ -164,6 +172,36 @@ public static class DevFlags
                 int x = (int)sim.Map.CenterX - (int)r, y = (int)sim.Map.CenterY + 4 + k * 4;
                 if (sim.Place(BType.Habitat, x, y, plan: true) != null) break;
             }
+    }
+
+    /// <summary>Fertile free tiles spreading out from the first one found past a radius.</summary>
+    private static List<int> FertileBlob(Simulation sim, int count, float minR)
+    {
+        var result = new List<int>();
+        int seed = -1;
+        for (float r = minR; r < 45 && seed < 0; r += 1)
+        for (float a = 0; a < MathF.Tau && seed < 0; a += 0.05f)
+        {
+            int x = (int)(sim.Map.CenterX + MathF.Cos(a) * r), y = (int)(sim.Map.CenterY + MathF.Sin(a) * r);
+            if (sim.CanFarmTile(x, y, out _)) seed = sim.Map.Idx(x, y);
+        }
+        if (seed < 0) return result;
+        var queue = new Queue<int>();
+        queue.Enqueue(seed);
+        var seen = new HashSet<int> { seed };
+        while (queue.Count > 0 && result.Count < count)
+        {
+            int i = queue.Dequeue();
+            int x = i % sim.Map.W, y = i / sim.Map.W;
+            if (!sim.CanFarmTile(x, y, out _)) continue;
+            result.Add(i);
+            foreach (var (dx, dy) in new[] { (1, 0), (0, 1), (-1, 0), (0, -1) })
+            {
+                int n = sim.Map.Idx(x + dx, y + dy);
+                if (seen.Add(n)) queue.Enqueue(n);
+            }
+        }
+        return result;
     }
 
     private static void ConnectPower(Simulation sim, Building b)

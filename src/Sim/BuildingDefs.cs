@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace Biosphere.Sim;
@@ -43,6 +44,49 @@ public enum Placement
     NearWater,     // land within a few tiles of water
     PipeRule,      // land or a road tile, any building may sit on top
     Fertile,       // every tile on fertile soil
+}
+
+public enum Crop
+{
+    Grain,
+    Fruit,
+    Vegetables,
+}
+
+/// <summary>Placeholder crop numbers. Output is per farm tile per minute at full staff.</summary>
+public static class Crops
+{
+    public static readonly Crop[] All = { Crop.Grain, Crop.Fruit, Crop.Vegetables };
+
+    public static Res Output(Crop c) => c switch { Crop.Grain => Res.Grain, Crop.Fruit => Res.Fruit, _ => Res.Vegetables };
+
+    /// <summary>Seconds per harvest.</summary>
+    public static float Cycle(Crop c) => c switch { Crop.Grain => 16f, Crop.Fruit => 12f, _ => 10f };
+
+    /// <summary>Items per tile per minute with every worker present.</summary>
+    public static float YieldPerTileMinute(Crop c) => c switch { Crop.Grain => 0.6f, Crop.Fruit => 0.4f, _ => 0.5f };
+
+    public static string Name(Crop c) => c.ToString();
+
+    public static string Blurb(Crop c) => c switch
+    {
+        Crop.Grain => "Highest yield, slow harvests. Staple for later recipes.",
+        Crop.Fruit => "Lower yield, but meals of fruit lift morale a little.",
+        _ => "Balanced yield, quick harvests.",
+    };
+
+    // Farm scaling with area (placeholders).
+    public const float ResinPerTile = 1f;           // build cost
+    public const float WorkSecondsPerTile = 0.6f;   // build time
+    public const int TilesPerWorker = 6;
+    public const float UpkeepPerTileMinute = 0.05f; // bio-resin per tile per minute while working
+    public const int BinPerTile = 3;
+    public const int MaxTiles = 200;
+
+    public static int Workers(int area) => Math.Max(1, (int)Math.Ceiling(area / (float)TilesPerWorker));
+    public static int Cost(int area) => Math.Max(3, (int)Math.Ceiling(area * ResinPerTile));
+    public static float UpkeepPerMinute(int area) => area * UpkeepPerTileMinute;
+    public static float OutputPerMinute(Crop c, int area) => area * YieldPerTileMinute(c);
 }
 
 public sealed class Recipe
@@ -98,6 +142,7 @@ public sealed class BuildingDef
     public bool IsWaterTank;     // counted in the top bar
     public bool DrinkSource;     // colonists drink here
     public bool IsShop;          // grocery: its workers stock food from warehouses, colonists eat here
+    public bool PaintedZone;     // farms: painted tile by tile with the farm tool, not placed as a block
     public float PumpRate;       // water per second
 
     public float TurretRange, TurretDamage, TurretCooldown;
@@ -175,10 +220,9 @@ public static class BuildingDefs
         Add(new BuildingDef
         {
             Type = BType.Farm, Name = "Farm", Short = "FARM", Category = "Production",
-            Description = "Grows food into a small bin (30). Must sit on fertile soil (dark loam, thickest by water). Needs 4 workers. Gather the food to a warehouse.",
-            W = 3, H = 3, Cost = new[] { C(Res.Stone, 10), C(Res.Resin, 5) }, BuildWork = 10, MaxHp = 150, Placement = Placement.Fertile,
-            Workers = 4, Pollution = 0.02f, StorageCapacity = 30,
-            Recipes = new[] { new Recipe { Name = "Grow food", Out = new[] { C(Res.Food, 6) }, Time = 8 } },
+            Description = "Painted tile by tile on fertile soil with the Farm tool. Pick grain, fruit or vegetables. Build cost, bio-resin upkeep, workers and harvest all scale with the area. Gather the crop to a warehouse.",
+            W = 1, H = 1, Cost = new[] { C(Res.Resin, 9) }, BuildWork = 5, MaxHp = 150, Placement = Placement.Fertile,
+            Workers = 2, Pollution = 0.02f, StorageCapacity = 30, PaintedZone = true,
         });
         Add(new BuildingDef
         {
@@ -309,13 +353,13 @@ public static class BuildingDefs
     }
 
     /// <summary>Materials for one repair step (restores 25% of max health).</summary>
-    public static Cost[] RepairStepCost(BuildingDef d)
+    public static Cost[] RepairStepCost(Building b)
     {
-        var full = d.RepairCost;
+        var full = b.Def.RepairCost;
         float frac = 0.25f;
         if (full == null)
         {
-            full = d.Cost;
+            full = b.BuildCost;
             frac = 0.25f * 0.3f;
         }
         var list = new List<Cost>();

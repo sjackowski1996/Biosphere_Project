@@ -80,9 +80,14 @@ public static class Palette
         _ => CategoryColor(def.Category),
     };
 
+    public static Color CropColor(Crop c) => ResColor(Crops.Output(c));
+
     public static Color ResColor(Res r) => r switch
     {
         Res.Food => new Color(0.55f, 0.85f, 0.35f),
+        Res.Grain => new Color(0.92f, 0.80f, 0.35f),
+        Res.Fruit => new Color(1.00f, 0.62f, 0.38f),
+        Res.Vegetables => new Color(0.40f, 0.80f, 0.30f),
         Res.Water => new Color(0.35f, 0.65f, 1.00f),
         Res.Stone or Res.RefStone => Stone,
         Res.Iron or Res.RefIron => Iron,
@@ -109,7 +114,7 @@ public static class Palette
         BuildingStatus.NoPower => b.Network < 0 ? "No power: not near a power pole" : "No power: grid is out",
         BuildingStatus.LowPower => "Low power: running slow",
         BuildingStatus.NoWorkers => "No workers",
-        BuildingStatus.MissingInput => "Missing input materials",
+        BuildingStatus.MissingInput => b.Type == BType.Farm ? "No bio-resin for upkeep" : "Missing input materials",
         BuildingStatus.Depleted => "Deposit depleted",
         BuildingStatus.NoFuel => "Out of bio-resin fuel",
         BuildingStatus.Idle => b.Paused ? "Paused" : b.Def.PumpRate > 0 ? "Idle: nowhere to send water" : "Idle",

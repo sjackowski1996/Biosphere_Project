@@ -16,6 +16,7 @@ public enum Tool
     Priority,   // paint job priority 1-10
     StartJob,   // turn plans into construction sites
     Repair,     // order repairs on damaged buildings
+    FarmPaint,  // paint farm tiles, pick a crop, then accept
 }
 
 /// <summary>
@@ -54,6 +55,10 @@ public partial class GameScreen : Node2D
     public int PriorityBrush { get; private set; } = 7;
     /// <summary>When on, placing a building only leaves a plan outline.</summary>
     public bool PlanMode { get; private set; }
+    /// <summary>Tiles painted for the next farm, waiting for the player to accept.</summary>
+    public readonly HashSet<int> FarmTiles = new();
+    public Crop FarmCrop { get; set; } = Crop.Vegetables;
+    public bool FarmErasing { get; private set; }
     /// <summary>Tile rectangle being dragged by a gather or priority tool.</summary>
     public bool Marqueeing { get; private set; }
     public Rect2I MarqueeTiles { get; private set; }
@@ -217,12 +222,31 @@ public partial class GameScreen : Node2D
         if (BuildType != null) CancelBuild();
         CurrentTool = CurrentTool == tool ? Tool.Select : tool;
         Marqueeing = false;
+        if (CurrentTool != Tool.FarmPaint) FarmTiles.Clear();
         if (CurrentTool != Tool.Select) { SelectedColonists.Clear(); }
     }
 
     public void SetPriorityBrush(int value) => PriorityBrush = Math.Clamp(value, 1, 10);
 
     public void TogglePlanMode() => PlanMode = !PlanMode;
+
+    public void BeginFarmPaint()
+    {
+        if (BuildType != null) CancelBuild();
+        CurrentTool = Tool.FarmPaint;
+        SelectedBuilding = null;
+        SelectedColonists.Clear();
+    }
+
+    public void ClearFarmTiles() => FarmTiles.Clear();
+
+    /// <summary>Builds (or plans) a farm on the painted tiles with the chosen crop.</summary>
+    public void AcceptFarm()
+    {
+        if (FarmTiles.Count == 0) return;
+        var b = Sim.PlaceFarm(FarmTiles, FarmCrop, PlanMode);
+        if (b != null) FarmTiles.Clear();
+    }
 
     public void StartAllPlans()
     {
@@ -309,7 +333,7 @@ public partial class GameScreen : Node2D
         }
     }
 
-    private bool IsMarkTool => CurrentTool is Tool.Gather or Tool.Ungather or Tool.Priority or Tool.StartJob or Tool.Repair;
+    private bool IsMarkTool => CurrentTool is Tool.Gather or Tool.Ungather or Tool.Priority or Tool.StartJob or Tool.Repair or Tool.FarmPaint;
 
     private bool HandleKey(InputEventKey key)
     {
@@ -326,6 +350,16 @@ public partial class GameScreen : Node2D
             case Key.C: SetTool(Tool.Ungather); return true;
             case Key.Q: SetTool(Tool.Priority); return true;
             case Key.J: SetTool(Tool.StartJob); return true;
+            case Key.F:
+                if (CurrentTool == Tool.FarmPaint) { FarmTiles.Clear(); CurrentTool = Tool.Select; } else BeginFarmPaint();
+                return true;
+            case Key.Enter:
+            case Key.KpEnter:
+                if (CurrentTool == Tool.FarmPaint) { AcceptFarm(); return true; }
+                return false;
+            case Key.Backspace:
+                if (CurrentTool == Tool.FarmPaint) { ClearFarmTiles(); return true; }
+                return false;
             case Key.E: SetTool(Tool.Repair); return true;
             case Key.V: TogglePlanMode(); return true;
             case Key.N: StartAllPlans(); return true;
@@ -348,7 +382,8 @@ public partial class GameScreen : Node2D
                 DeconstructSelected();
                 return true;
             case Key.Escape:
-                if (BuildType != null) CancelBuild();
+                if (CurrentTool == Tool.FarmPaint) { FarmTiles.Clear(); CurrentTool = Tool.Select; }
+                else if (BuildType != null) CancelBuild();
                 else if (CurrentTool != Tool.Select) CurrentTool = Tool.Select;
                 else if (SelectedBuilding != null || SelectedColonists.Count > 0) ClearSelection();
                 else _hud.TogglePauseMenu();
@@ -384,12 +419,25 @@ public partial class GameScreen : Node2D
         var start = TileOf(_pressWorld);
         var end = MouseTile();
         var rect = TileRect(start, end);
+        if (CurrentTool == Tool.FarmPaint)
+        {
+            Marqueeing = false;
+            for (int y = rect.Position.Y; y < rect.End.Y; y++)
+            for (int x = rect.Position.X; x < rect.End.X; x++)
+            {
+                if (!Sim.Map.InBounds(x, y)) continue;
+                int i = Sim.Map.Idx(x, y);
+                if (FarmErasing) FarmTiles.Remove(i);
+                else if (FarmTiles.Count < Crops.MaxTiles && Sim.CanFarmTile(x, y, out _)) FarmTiles.Add(i);
+            }
+            return;
+        }
         Building clicked = null;
         if (!Marqueeing || rect.Size == Vector2I.One)
             clicked = Sim.BuildingAtTile(end.x, end.y) ?? Sim.PipeAtTile(end.x, end.y);
         Marqueeing = false;
         if (clicked != null)
-            rect = new Rect2I(clicked.X, clicked.Y, clicked.Def.W, clicked.Def.H);
+            rect = new Rect2I(clicked.X, clicked.Y, clicked.W, clicked.H);
         int x1 = rect.Position.X + rect.Size.X - 1, y1 = rect.Position.Y + rect.Size.Y - 1;
         switch (CurrentTool)
         {
@@ -407,6 +455,8 @@ public partial class GameScreen : Node2D
         {
             _leftDown = true;
             _pressWorld = GetGlobalMousePosition();
+            FarmErasing = Input.IsKeyPressed(Key.Shift);
+            MarqueeTiles = TileRect(MouseTile(), MouseTile());
             if (BuildType != null)
             {
                 _dragStartTile = GhostOrigin(MouseTile());
@@ -438,7 +488,7 @@ public partial class GameScreen : Node2D
     private void OnRight()
     {
         if (BuildType != null) { CancelBuild(); return; }
-        if (IsMarkTool) { CurrentTool = Tool.Select; Marqueeing = false; return; }
+        if (IsMarkTool) { CurrentTool = Tool.Select; Marqueeing = false; FarmTiles.Clear(); return; }
         if (SelectedColonists.Count > 0)
         {
             // Right-click drafts the selected colonists and sends them there.
