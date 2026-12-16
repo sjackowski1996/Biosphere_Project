@@ -399,7 +399,9 @@ public sealed partial class Simulation
         sb.Append(Map.InDome[i] ? "" : " · outside the shield");
         sb.Append($"\nTile {tx}, {ty}");
         if (Map.Deposit[i] != Deposit.None && Map.Amount[i] > 0)
-            sb.Append($"\nDeposit: {Map.Amount[i]} {ResInfo.Name(DepositToRes(Map.Deposit[i])).ToLowerInvariant()}");
+            sb.Append(MapGenerator.IsWildFood(Map.Deposit[i])
+                ? $"\nWild plants: {Map.Amount[i]} {ResInfo.Name(DepositToRes(Map.Deposit[i])).ToLowerInvariant()} ready to pick by hand (M), never regrow"
+                : $"\nDeposit: {Map.Amount[i]} {ResInfo.Name(DepositToRes(Map.Deposit[i])).ToLowerInvariant()}");
         if (BuildingAtTile(tx, ty) is { } b)
         {
             string state = b.Planned ? " (plan)" : b.UnderConstruction ? " (construction site)" : "";

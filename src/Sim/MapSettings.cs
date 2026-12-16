@@ -14,6 +14,10 @@ public enum Deposit : byte
     Copper,
     Xeno,
     Resin,
+    // Wild food: already grown at landfall, harvested by hand once, never regrows. No sliders.
+    WildGrain,
+    WildFruit,
+    WildVeg,
     Count,
 }
 

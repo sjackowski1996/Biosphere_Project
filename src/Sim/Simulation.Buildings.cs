@@ -178,6 +178,7 @@ public sealed partial class Simulation
         if (BuildingAt[i] != 0) { reason = "Space is taken"; return false; }
         if (!Map.IsLand(i)) { reason = "Not on land"; return false; }
         if (!Map.Fertile[i]) { reason = "Not fertile soil"; return false; }
+        if (Map.Deposit[i] != Deposit.None) { reason = "Wild plants here: harvest them first (M)"; return false; }
         return true;
     }
 
@@ -834,6 +835,9 @@ public sealed partial class Simulation
         Deposit.Iron => Res.Iron,
         Deposit.Copper => Res.Copper,
         Deposit.Xeno => Res.Xeno,
+        Deposit.WildGrain => Res.Grain,
+        Deposit.WildFruit => Res.Fruit,
+        Deposit.WildVeg => Res.Vegetables,
         _ => Res.Resin,
     };
 

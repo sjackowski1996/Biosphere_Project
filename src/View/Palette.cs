@@ -59,6 +59,9 @@ public static class Palette
         Deposit.Copper => Copper,
         Deposit.Xeno => Xeno,
         Deposit.Resin => Resin,
+        Deposit.WildGrain => ResColor(Res.Grain),
+        Deposit.WildFruit => new Color(0.95f, 0.35f, 0.60f), // berry pink: fruit orange reads as copper on the map
+        Deposit.WildVeg => ResColor(Res.Vegetables),
         _ => Ground,
     };
 

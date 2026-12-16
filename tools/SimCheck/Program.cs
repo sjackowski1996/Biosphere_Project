@@ -21,7 +21,29 @@ int n = m1.Count;
 string Pct(Func<int, bool> f) => $"{100.0 * Enumerable.Range(0, n).Count(f) / n:0.0}%";
 Console.WriteLine($"rock {Pct(i => m1.Terrain[i] == Terrain.Rock)}, water {Pct(i => m1.Terrain[i] == Terrain.Water)}, in dome {Pct(i => m1.InDome[i])}, hives {m1.Hives.Count}, weak spots {m1.WeakSpots.Count}");
 foreach (var kv in MapGenerator.CountDepositsInDome(m1)) Console.WriteLine($"  in dome: {kv.Key} {kv.Value}");
-Check(MapGenerator.CountDepositsInDome(m1).Count == 5, "all five deposit kinds inside the dome");
+Check(MapGenerator.CountDepositsInDome(m1).Keys.Count(k => !MapGenerator.IsWildFood(k)) == 5, "all five deposit kinds inside the dome");
+{
+    // Wild food: 4 small plots of each kind, inside the shield, already grown.
+    foreach (var kind in new[] { Deposit.WildGrain, Deposit.WildFruit, Deposit.WildVeg })
+    {
+        var tiles = Enumerable.Range(0, n).Where(i => m1.Deposit[i] == kind).ToList();
+        int plots = 0;
+        var seen = new System.Collections.Generic.HashSet<int>();
+        foreach (int t in tiles)
+        {
+            if (!seen.Add(t)) continue;
+            plots++;
+            var q = new System.Collections.Generic.Queue<int>(); q.Enqueue(t);
+            while (q.Count > 0) { int c = q.Dequeue(); foreach (int nb in new[] { c - 1, c + 1, c - m1.W, c + m1.W }) if (nb >= 0 && nb < n && m1.Deposit[nb] == kind && seen.Add(nb)) q.Enqueue(nb); }
+        }
+        Console.WriteLine($"  wild {kind}: {tiles.Count} tiles in {plots} patches, {tiles.Sum(i => m1.Amount[i])} items");
+        Check(tiles.Count >= 4 * 3 && tiles.All(i => m1.InDome[i]) && plots >= 4, $"wild {kind} plots spawn inside the shield");
+    }
+    int interior = 0, rockIn = 0;
+    for (int y = 2; y < m1.H - 2; y++) for (int x = 2; x < m1.W - 2; x++) { interior++; if (m1.Terrain[m1.Idx(x, y)] == Terrain.Rock) rockIn++; }
+    Console.WriteLine($"  interior rock {100.0 * rockIn / interior:0.0}% (was about 3.5% before halving)");
+    Check(100.0 * rockIn / interior < 2.6, "unbuildable rock is roughly halved");
+}
 {
     // Fertile soil: present in the dome, and much denser beside water than far from it.
     int near = 0, nearF = 0, far = 0, farF = 0;
@@ -327,6 +349,22 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
 }
 
 
+// ---- Wild food: picked by hand once, never regrows.
+{
+    var w = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    int wt = Enumerable.Range(0, w.Map.Count).Where(i => w.Map.Deposit[i] == Deposit.WildGrain)
+        .OrderBy(i => (i % w.Map.W - w.Map.CenterX) * (i % w.Map.W - w.Map.CenterX) + (i / w.Map.W - w.Map.CenterY) * (i / w.Map.W - w.Map.CenterY)).First();
+    int wx = wt % w.Map.W, wy = wt / w.Map.W;
+    var wz = w.OrderHarvest(wx - 3, wy - 3, wx + 3, wy + 3);
+    Check(wz != null, "harvest order works on wild grain");
+    long left0 = Enumerable.Range(0, w.Map.Count).Where(i => w.Map.Deposit[i] == Deposit.WildGrain).Sum(i => (long)w.Map.Amount[i]);
+    for (int t = 0; t < 360 * Simulation.TickRate; t++) w.Tick();
+    long left1 = Enumerable.Range(0, w.Map.Count).Where(i => w.Map.Deposit[i] == Deposit.WildGrain).Sum(i => (long)w.Map.Amount[i]);
+    Console.WriteLine($"  wild grain left {left0} -> {left1}, stored grain {w.Stock[Res.Grain]:0}");
+    Check(w.Stock[Res.Grain] > 0 && left1 < left0, "picked wild grain counts as normal grain");
+    Check(!w.Map.Fertile[wt] || !w.CanFarmTile(wx, wy, out _) || w.Map.Deposit[wt] == Deposit.None, "no farm on unpicked wild plants");
+}
+
 // ---- Research: a Research Facility makes Blueprints, the A.R.C. studies them.
 {
     var r = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
@@ -377,6 +415,7 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     Check(smelt != null && r.CanUpgrade(smelt), "Smelting II allows the smelter upgrade");
     Check(r.TierUnlocked(2) && !r.CanResearch(Techs.Get("t2_capacitor"), out _), "maxing tier 1 opens tier 2 (its techs are stubs for now)");
     Check(r.TurretDamageMultiplier > 1f, "Turret Calibration boosts turrets");
+    Check(!r.CanPlace(BType.ResearchFacility, (int)r.Map.CenterX + 12, (int)r.Map.CenterY + 12, out var why2) && why2 == "You can only have one", "only one Research Facility");
 }
 
 // ---- Earth: quotas, the launch pad, reputation, offers, punishment.

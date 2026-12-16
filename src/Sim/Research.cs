@@ -23,7 +23,7 @@ public sealed class TechDef
     public Res Item => Techs.TierItem(Tier);
 }
 
-/// <summary>Where a research item comes from (placeholder data for the tiers that aren't built yet).</summary>
+/// <summary>Where a research item comes from (placeholder data for the tiers that aren't built yet). Each research building is one-of-a-kind.</summary>
 public sealed record ResearchItemInfo(Res Item, int Tier, string Building, string Inputs, string Power, bool Built);
 
 /// <summary>The tech tree. All numbers are placeholders.</summary>

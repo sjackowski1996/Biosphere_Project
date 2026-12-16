@@ -347,9 +347,9 @@ public static class BuildingDefs
         Add(new BuildingDef
         {
             Type = BType.ResearchFacility, Name = "Research Facility", Short = "LAB", Category = "Research",
-            Description = "Colonists turn bio-resin into Blueprints, the tier 1 research item. Only colonists can do research. Blueprints wait in a small bin: mark it for Gather (G) so they reach a warehouse, then haulers take them to the A.R.C. Low power.",
+            Description = "Colonists turn bio-resin into Blueprints, the tier 1 research item. Only colonists can do research, and you can only have one. Blueprints wait in a small bin: mark it for Gather (G) so they reach a warehouse, then haulers take them to the A.R.C. Low power.",
             W = 2, H = 2, Cost = new[] { C(Res.Stone, 30), C(Res.Iron, 15), C(Res.Copper, 10) }, BuildWork = 15, MaxHp = 250,
-            Workers = 3, PowerUse = 8, StorageCapacity = 20, BlocksColonists = true, ColonistsOnly = true, UpgradeWork = 20,
+            Workers = 3, PowerUse = 8, StorageCapacity = 20, BlocksColonists = true, ColonistsOnly = true, Unique = true, UpgradeWork = 20,
             Recipes = new[] { new Recipe { Name = "Blueprints", In = new[] { C(Res.Resin, 2) }, Out = new[] { C(Res.Blueprints, 1) }, Time = 15 } },
             UpgradeCost = new[]
             {
