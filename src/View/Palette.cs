@@ -67,6 +67,7 @@ public static class Palette
         "Colony" => new Color(0.72f, 0.70f, 0.62f),
         "Logistics" => new Color(0.62f, 0.66f, 0.72f),
         "Production" => new Color(0.80f, 0.60f, 0.30f),
+        "Research" => new Color(0.45f, 0.65f, 0.95f),
         "Water" => new Color(0.36f, 0.58f, 0.82f),
         "Power" => new Color(0.90f, 0.80f, 0.30f),
         "Defense" => new Color(0.78f, 0.32f, 0.26f),
@@ -101,6 +102,11 @@ public static class Palette
         Res.Xeno or Res.RefXeno => Xeno,
         Res.Resin => Resin,
         Res.AlienRemains => Skitter,
+        Res.Blueprints => new Color(0.45f, 0.70f, 1.00f),
+        Res.Schematics => new Color(0.65f, 0.55f, 1.00f),
+        Res.DnaSamples => new Color(0.40f, 0.95f, 0.70f),
+        Res.FissionCells => new Color(0.95f, 0.90f, 0.35f),
+        Res.AlienTech => new Color(0.95f, 0.40f, 0.85f),
         _ => Colors.White,
     };
 

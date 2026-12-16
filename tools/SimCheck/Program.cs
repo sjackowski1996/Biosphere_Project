@@ -291,6 +291,8 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
         int x = (int)(k.Lander.CenterX + MathF.Cos(a) * r), y = (int)(k.Lander.CenterY + MathF.Sin(a) * r);
         if (k.CanPlace(BType.Kitchen, x, y, out _)) kitchen = k.Place(BType.Kitchen, x, y);
     }
+    Check(!k.CanPlace(BType.Stable, (int)k.Map.CenterX - 14, (int)k.Map.CenterY - 2, out var lockReason) && lockReason.StartsWith("Needs research"), "the stable is locked behind research");
+    k.GrantTech(Techs.Husbandry);
     var stable = k.Place(BType.Stable, (int)k.Map.CenterX - 14, (int)k.Map.CenterY - 2) ?? k.Place(BType.Stable, (int)k.Map.CenterX + 12, (int)k.Map.CenterY + 2);
     k.Lander.Store.Add(Res.Grain, 120);
     k.SetForbidden(Res.Food, true);
@@ -322,6 +324,105 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     while (ni.Day.Phase == DayPhase.Night && (ni.Day.TimeOfDay - ni.Day.NightStart) / (1 - ni.Day.NightStart) < Simulation.RaidSpawnWindow + 0.02f) ni.Tick();
     Check(ni.RaidLeftToSpawn == 0, "the whole raid is out by half way through the night");
     Check(ni.Colonists.Any(c => c.Indoors), $"colonists sleep inside ({ni.Colonists.Count(c => c.Indoors)} indoors)");
+}
+
+
+// ---- Research: a Research Facility makes Blueprints, the A.R.C. studies them.
+{
+    var r = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    Building Near(BType t, float maxR)
+    {
+        for (float rad = 3; rad < maxR; rad += 0.5f)
+        for (float a = 0; a < MathF.Tau; a += 0.15f)
+        {
+            int x = (int)(r.Lander.CenterX + MathF.Cos(a) * rad), y = (int)(r.Lander.CenterY + MathF.Sin(a) * rad);
+            if (r.CanPlace(t, x, y, out _)) return r.Place(t, x, y);
+        }
+        return null;
+    }
+    Check(!r.TierUnlocked(2), "tier 2 starts locked");
+    Check(!r.CanResearch(Techs.Get(Techs.Smelting3), out _), "Smelting III needs Smelting II first");
+    var arc = Near(BType.Arc, 30);
+    var lab = Near(BType.ResearchFacility, 30);
+    Check(arc != null && lab != null, "place the A.R.C. and a Research Facility");
+    Check(!r.CanPlace(BType.Arc, (int)r.Map.CenterX + 12, (int)r.Map.CenterY + 12, out var why) && why == "You can only have one", "only one A.R.C.");
+    // Power them with a chain of poles from the lander.
+    void Wire(Building b)
+    {
+        float lx = r.Lander.CenterX, ly = r.Lander.CenterY;
+        int steps = (int)MathF.Ceiling(MathF.Sqrt((b.CenterX - lx) * (b.CenterX - lx) + (b.CenterY - ly) * (b.CenterY - ly)) / 6f);
+        for (int s = 1; s <= steps; s++)
+        {
+            float f = s / (float)steps;
+            int px = (int)(lx + (b.CenterX - lx) * f), py = (int)(ly + (b.CenterY - ly) * f);
+            for (int d = 0; d < 9; d++) if (r.Place(BType.PowerPole, px + d % 3 - 1, py + d / 3 - 1) != null) break;
+        }
+    }
+    Wire(arc); Wire(lab);
+    r.Lander.Store.Add(Res.Resin, 100);
+    r.Lander.Store.Add(Res.RefCopper, 20);
+    r.SetBuildingGather(lab, true);
+    r.SetResearch(Techs.Husbandry);
+    for (int t = 0; t < 600 * Simulation.TickRate && !r.IsResearched(Techs.Husbandry); t++) r.Tick();
+    Console.WriteLine($"  research: arc power net {arc.Network}, lab {lab.Status}, blueprints made {r.Stock[Res.Blueprints] + lab.Store[Res.Blueprints] + arc.Input[Res.Blueprints] + r.TechProgress(Techs.Husbandry)} (progress {r.TechProgress(Techs.Husbandry)}), day {r.Day.Day}");
+    Check(r.IsResearched(Techs.Husbandry), "Blueprints hauled to the A.R.C. finished Animal Husbandry");
+    int sx = (int)r.Map.CenterX + 10, sy = (int)r.Map.CenterY + 10;
+    bool canStable = false;
+    for (int d = 0; d < 400 && !canStable; d++) canStable = r.CanPlace(BType.Stable, sx + d % 20 - 10, sy + d / 20 - 10, out _);
+    Check(canStable, "the stable unlocks after Animal Husbandry");
+    var smelt = Near(BType.Smelter, 30);
+    if (smelt != null) { smelt.UnderConstruction = false; }
+    Check(smelt != null && !r.CanUpgrade(smelt), "smelter upgrades need Smelting II");
+    foreach (var t in Techs.InTier(1)) r.GrantTech(t.Id);
+    Check(smelt != null && r.CanUpgrade(smelt), "Smelting II allows the smelter upgrade");
+    Check(r.TierUnlocked(2) && !r.CanResearch(Techs.Get("t2_capacitor"), out _), "maxing tier 1 opens tier 2 (its techs are stubs for now)");
+    Check(r.TurretDamageMultiplier > 1f, "Turret Calibration boosts turrets");
+}
+
+// ---- Earth: quotas, the launch pad, reputation, offers, punishment.
+{
+    var e = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    var q = e.CurrentQuota;
+    Check(q != null && q.Lines.Count >= 1 && e.Reputation == EarthRules.StartReputation && e.Standing == "Friendly", $"Earth starts friendly with a quota ({Simulation.LinesText(q.Lines)})");
+    Building pad = null;
+    for (float rad = 5; rad < 30 && pad == null; rad += 0.5f)
+    for (float a = 0; a < MathF.Tau && pad == null; a += 0.15f)
+    {
+        int x = (int)(e.Lander.CenterX + MathF.Cos(a) * rad), y = (int)(e.Lander.CenterY + MathF.Sin(a) * rad);
+        if (e.CanPlace(BType.LaunchPad, x, y, out _)) pad = e.Place(BType.LaunchPad, x, y);
+    }
+    Check(pad != null, "place a launch pad");
+    foreach (var l in q.Lines) e.Lander.Store.Add(l.Res, l.Amount);
+    double refIron0 = e.Stock[Res.RefIron];
+    for (int t = 0; t < 400 * Simulation.TickRate && e.QuotasMet == 0; t++) e.Tick();
+    Check(e.QuotasMet == 1 && e.Reputation > EarthRules.StartReputation, $"haulers loaded the pad, it launched and the quota was met (reputation {e.Reputation:0})");
+    Check(e.Stock[Res.RefIron] > refIron0, "the quota reward supply drop reached storage");
+    Check(e.CurrentQuota == null, "a breather before the next quota");
+
+    // Offer: colonist transfer.
+    var offer = e.MakeOffer(0);
+    e.Offers.Add(offer);
+    e.AcceptOffer(offer, true);
+    e.Lander.Store.Add(Res.RefIron, 60);
+    int pop0 = e.Population;
+    for (int t = 0; t < 400 * Simulation.TickRate && e.Offers.Contains(offer); t++) e.Tick();
+    Check(e.Population == pop0 + 3, $"an accepted colonist-transfer offer brings 3 colonists ({pop0} -> {e.Population})");
+
+    // Missed quota at low reputation: aid suspended and the shield goes dark for a night.
+    var m = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    m.DebugSetReputation(20);
+    m.CurrentQuota.DueTime = m.Time + 0.5f;
+    for (int t = 0; t < 2 * Simulation.TickRate; t++) m.Tick();
+    Check(m.QuotasMissed == 1 && m.Reputation < 20 && m.AidSuspended, $"a missed quota costs reputation and suspends aid ({m.Reputation:0})");
+    Check(m.ShutoffScheduled && m.CurrentQuota != null && m.CurrentQuota.Number == 2, "Earth schedules a shield shutoff and issues the next quota");
+    m.Day.TimeOfDay = m.Day.NightStart - 0.001f;
+    for (int t = 0; t < 3 * Simulation.TickRate; t++) m.Tick();
+    int solid = Enumerable.Range(0, m.Map.Count).First(i => m.Map.Ring[i] == WorldMap.RingSolid && m.Map.Walkable(i));
+    Check(m.ShieldDown && m.Flow.Passable(solid, m.ShieldOpen, m.ShieldDown), "during the shutoff the whole dome edge is open");
+    m.Day.TimeOfDay = 0.999f;
+    for (int t = 0; t < 10 * Simulation.TickRate && m.Day.Phase != DayPhase.Dawn; t++) m.Tick();
+    for (int t = 0; t < 2 * Simulation.TickRate; t++) m.Tick();
+    Check(!m.ShieldDown, "shield power comes back at dawn");
 }
 
 // ---- Stress test: 200 colonists, 600 aliens.

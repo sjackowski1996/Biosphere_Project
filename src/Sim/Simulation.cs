@@ -99,6 +99,7 @@ public sealed partial class Simulation
         UpdateStock();
         AddEvent(EventLevel.Info, $"Landfall. Day 1 of the contract. Night falls in {Math.Round(Day.SecondsUntilNight / 60f)} min.");
         AddEvent(EventLevel.Info, "Supplies are in the lander. Build a well by the pond, then mark production buildings for Gather (G).");
+        SetupEarth();
     }
 
     // ------------------------------------------------------------------ setup
@@ -195,6 +196,7 @@ public sealed partial class Simulation
         UpdateBuildings();
         UpdateColonists();
         UpdateTurrets();
+        UpdateEarth();
         UpdateRaidWaves();
         UpdateAliens();
         Cleanup();
@@ -210,6 +212,7 @@ public sealed partial class Simulation
         switch (phase)
         {
             case DayPhase.Dusk:
+                EarthOnDusk();
                 NextRaidSize = PlannedRaidSize();
                 if (NextRaidSize > 0)
                     AddEvent(EventLevel.Warning, $"Dusk. Tremors outside the dome: about {NextRaidSize} aliens are gathering. Draft colonists (R) and man the weak spots.");
@@ -217,12 +220,14 @@ public sealed partial class Simulation
                     AddEvent(EventLevel.Info, "Dusk. The swarm is quiet tonight. Colonists are heading to bed.");
                 break;
             case DayPhase.Night:
+                EarthOnNight();
                 ShieldOpen = true;
                 RecomputeFlow();
                 if (NextRaidSize > 0) SpawnRaid(NextRaidSize);
                 break;
             case DayPhase.Dawn:
                 ShieldOpen = false;
+                EarthOnDawn();
                 int retreated = 0;
                 foreach (var a in Aliens)
                 {

@@ -391,7 +391,7 @@ public partial class MarksLayer : Node2D
             }
             foreach (var b in sim.Buildings)
             {
-                if (b == null || !b.Alive || b.Def.Type is BType.Wall or BType.Road or BType.Pipe or BType.PowerPole or BType.Pile) continue;
+                if (b == null || !b.Alive || b.Def.Type is BType.Wall or BType.Road or BType.Pipe or BType.PowerPole or BType.Transformer or BType.Pile) continue;
                 int p = sim.PriorityOf(b);
                 var c = new Vector2(b.CenterX * T, b.CenterY * T);
                 DrawCircle(c, 8, new Color(0, 0, 0, 0.75f));

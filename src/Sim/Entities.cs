@@ -84,6 +84,9 @@ public sealed class Building
     public float RepairProgress;
     public int FluidNetwork = -1;
     public float PumpedLastTick;
+    /// <summary>Launch pad: seconds until it can launch again, and whether it launches on its own.</summary>
+    public float Cooldown;
+    public bool AutoLaunch = true;
 
     private static bool[] NewAccepts()
     {

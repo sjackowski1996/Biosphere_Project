@@ -38,7 +38,7 @@ You can also build from a terminal with `dotnet build`.
 - **Priorities:** paint 1 to 10 on tiles with the **Priority** brush (Q, number keys pick the value), like Oxygen Not Included. One job board serves hauling, construction, upgrades and repair, and colonists take the highest priority first, then the nearest. The shield generator starts at 9.
 - **Water:** colonists can't walk on water. Wells (near water, staffed) are the early source and colonists drink from them. Pumps go on the shore or next to a road built out over the water, and pipes carry the water to tanks (counted in the top bar), drink stations (where colonists walk to drink) and buildings.
 - **Fishing:** Harvest by hand on shore water. Colonists fish from the bank, about 3 fish (raw meat) a minute each, and it never runs out.
-- **Food chain:** raw food (grain, fruit, vegetables, meat) only fills hunger. A **Kitchen** (power, 2 cooks) turns 2 raw into 1 prepared food: bread, pie, jarred vegetables or jerky. Prepared food fills 3x as much and lifts morale. A **Stable** eats 30 grain a day and gives a batch of up to 60 meat once a day (it will need tech tier 1 once research exists).
+- **Food chain:** raw food (grain, fruit, vegetables, meat) only fills hunger. A **Kitchen** (power, 2 cooks) turns 2 raw into 1 prepared food: bread, pie, jarred vegetables or jerky. Prepared food fills 3x as much and lifts morale. A **Stable** eats 30 grain a day and gives a batch of up to 60 meat once a day It needs the Animal Husbandry research.
 - **Farm cycle:** a field is tilled once, then planted, grows for one in-game day and is harvested as one batch. Field work goes at the speed of the workers present, and short staff while it grows shrinks the batch. Bio-resin upkeep runs all the time.
 - **Colony rules** (U, or Rules in the top bar): click any food or drink to forbid it. It's still produced and stored, just not consumed.
 - **Pipes are underground:** nobody walks around them and you can build on top. They show with the pipe overlay (O), while placing water buildings, or with a water building selected.
@@ -65,6 +65,9 @@ You can also build from a terminal with `dotnet build`.
 
 ![Painting a fruit farm](docs/farm-paint.png)
 
+- **Earth (K):** Director Hale sets a quota (2-3 resources and a deadline; the first is small and due in 4 days, later ones grow and move up to refined goods). Build a **Launch Pad** (Logistics): haulers load what the quota and any accepted special offers still need (up to 200 items) and it launches on its own once everything is loaded, or press Launch now. The rocket takes 90 s to come back. Meeting a quota raises reputation (more if early) and lands a supply drop at the pad. Missing one costs reputation, less if you shipped part of it. Earth starts **Friendly (60/100)**. Now and then at dawn Earth makes a **special offer** that lasts a day (colonists, refined copper, rations or blueprints in exchange for a shipment); accept it in the Earth panel. Below 25 reputation aid is suspended (no drops, no offers). Below 15, a missed quota gets the shield's power cut for a night: the whole dome edge opens, not just the weak spots.
+- **Research (T):** build **The A.R.C.** (one only, needs power) and **Research Facilities** (3 colonists, bio-resin, low power, upgradable to level 3). Only colonists can do research. Facilities make **Blueprints**; gather them to a warehouse and haulers carry them to the A.R.C., which studies one every 3 s toward the tech you picked. Tier 1 techs: Animal Husbandry (Stable), Power Transformers (a pole with twice the coverage and wire reach), Smelting II and III (smelter upgrades), Research Methods and Advanced Research Methods (facility upgrades), Turret Calibration (+25% turret damage). A tier opens once the one before it is maxed out. Tiers 2 to 5 (Schematics, DNA samples, Fission cells, Alien technology) are listed so you can see the tree, but aren't playable yet.
+
 ## Controls
 
 | Input | Action |
@@ -82,6 +85,8 @@ You can also build from a terminal with `dotnet build`.
 | E | Repair order (drag or click damaged buildings) |
 | M | Harvest by hand (drag over deposits, or shore water to fish) |
 | U | Colony rules |
+| T | Research panel |
+| K | Earth panel (quota, launch pad, offers) |
 | O | Pipe overlay |
 | Ctrl+C / Ctrl+V | Copy the selected building / place a copy |
 | Hold right-click | Inspect a tile |

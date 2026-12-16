@@ -207,6 +207,8 @@ public partial class GameScreen : Node2D
     public (int x, int y)? InspectTile { get; private set; }
     public void DevInspect(int x, int y) => InspectTile = (x, y);
     public void DevRules() => _hud.ToggleRules();
+    public void DevResearch() => _hud.ToggleResearch();
+    public void DevEarth() => _hud.ToggleEarth();
     private bool _rightHeld;
     private ulong _rightDownAt;
     private const ulong InspectHoldMs = 250;
@@ -439,6 +441,8 @@ public partial class GameScreen : Node2D
             case Key.P: TogglePowerOverlay(); return true;
             case Key.O: TogglePipeOverlay(); return true;
             case Key.U: _hud.ToggleRules(); return true;
+            case Key.T: _hud.ToggleResearch(); return true;
+            case Key.K: _hud.ToggleEarth(); return true;
             case Key.R: ToggleDraft(); return true;
             case Key.B: _hud.ToggleBuildMenu(); return true;
             case Key.F1: _hud.ToggleHelp(); return true;
@@ -622,7 +626,7 @@ public partial class GameScreen : Node2D
         if (BuildType is not BType bt) return;
         var def = BuildingDefs.Get(bt);
         var end = GhostOrigin(MouseTile());
-        bool draggable = bt is BType.Wall or BType.PowerPole or BType.Road or BType.Pipe;
+        bool draggable = bt is BType.Wall or BType.PowerPole or BType.Transformer or BType.Road or BType.Pipe;
         if (!_leftDown || !draggable)
         {
             _ghost.Add(end);
@@ -635,10 +639,11 @@ public partial class GameScreen : Node2D
         bool horizontal = Math.Abs(dx) >= Math.Abs(dy);
         int len = horizontal ? Math.Abs(dx) : Math.Abs(dy);
         int dir = Math.Sign(horizontal ? dx : dy);
-        int step = bt == BType.PowerPole ? (int)def.WireReach - 1 : 1;
+        bool pole = bt is BType.PowerPole or BType.Transformer;
+        int step = pole ? (int)def.WireReach - 1 : 1;
         for (int k = 0; k <= len; k += step)
             _ghost.Add(horizontal ? (start.x + k * dir, start.y) : (start.x, start.y + k * dir));
-        if (bt == BType.PowerPole && len % step != 0)
+        if (pole && len % step != 0)
             _ghost.Add(horizontal ? (start.x + len * dir, start.y) : (start.x, start.y + len * dir));
     }
 
