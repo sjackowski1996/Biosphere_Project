@@ -541,6 +541,7 @@ public partial class Hud : CanvasLayer
         // The key includes construction state and level so the panel rebuilds when those change.
         var sb = _game.SelectedBuilding;
         object target = sb != null ? (sb.Id, sb.UnderConstruction, sb.Level, sb.UpgradePending, sb.Planned)
+            : _game.SelectedMech != null ? (object)(_game.SelectedMech, _game.SelectedMech.Level)
             : _game.SelectedColonists.Count == 1 ? _game.SelectedColonists[0]
             : _game.SelectedColonists.Count > 1 ? (object)_game.SelectedColonists
             : null;
@@ -552,6 +553,7 @@ public partial class Hud : CanvasLayer
             foreach (var child in _info.GetChildren()) child.QueueFree();
             _infoUpdate = null;
             if (_game.SelectedBuilding != null) BuildBuildingInfo(_game.SelectedBuilding);
+            else if (_game.SelectedMech != null) BuildMechInfo(_game.SelectedMech);
             else if (_game.SelectedColonists.Count == 1) BuildColonistInfo(_game.SelectedColonists[0]);
             else if (_game.SelectedColonists.Count > 1) BuildGroupInfo();
             // Shrink back to content.
@@ -620,6 +622,8 @@ public partial class Hud : CanvasLayer
         }
         if (b.Type == BType.Arc && !b.UnderConstruction)
             _info.AddChild(Ui.Button("Open research (T)", ToggleResearch));
+        if (def.IsMechBay && !b.UnderConstruction && !b.Planned)
+            BuildBayInfo(b);
 
         if (b.Type == BType.Farm)
         {
@@ -738,7 +742,9 @@ public partial class Hud : CanvasLayer
                     : !Sim.IsResearched(tech) ? $"Upgrade needs research: {Techs.Get(tech)?.Name}" : $"Upgrade: {CostText(next)}";
                 if (upgrade.Text != text) upgrade.Text = text;
                 upgrade.TooltipText = "Orders an upgrade: materials are hauled here, then the crew works on it. It keeps running meanwhile.\n" +
-                    "Level 2: 1.5x speed. Level 3: 2x speed (smelter: unlocks xeno-crystal refining).";
+                    (def.MechBay == MechKind.Worker ? "Upgrades the mech too. Level 2: no pilot, 1.5x work and move speed. Level 3: Work Horse, half the power."
+                    : def.MechBay == MechKind.Battle ? "Upgrades the mech too, with the loadout picked above. Level 2: no pilot, rocket pods. Level 3: laser."
+                    : "Level 2: 1.5x speed. Level 3: 2x speed (smelter: unlocks xeno-crystal refining).");
             }
         };
     }
@@ -1240,6 +1246,9 @@ public partial class Hud : CanvasLayer
             "and a missed quota at very low reputation gets the shield's power cut for a night.\n\n" +
             "Research (T): build The A.R.C. and a Research Facility. Colonists turn bio-resin into Blueprints; gather them to a warehouse and haulers " +
             "carry them to the A.R.C. for the tech you picked. Max out a tier to open the next. The Stable, the Transformer and building upgrades need research.\n\n" +
+            "Mechs (research Worker Mechs / Battle Mechs): each bay holds one mech and powers it day and night; haulers keep it stocked with refined iron for upkeep and repairs " +
+            "(no power or no parts powers it down). Level 1 mechs need a colonist pilot. Worker mechs work by day: click one, then right-click a building to run it (10 colonists' worth) " +
+            "or a harvest zone to drill it; otherwise they haul 100 at a time, build and repair. Battle mechs fight at night: right-click to set a guard post, even outside the shield.\n\n" +
             "Hold right-click on any tile to see what's there: soil, deposits, pipes, items on the ground. Ctrl+C on a building copies it, Ctrl+V places another.\n\n" +
             "Camera: WASD/arrows to pan (Shift for fast), mouse wheel to zoom, middle mouse to drag, H to jump home.",
             Ui.FontSize);

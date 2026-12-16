@@ -483,6 +483,178 @@ for (int t = 0; t < 600; t++) { stress.Tick(); stress.PendingShots.Clear(); }
 Console.WriteLine($"Stress (200 colonists, 600 aliens, night): {sw.Elapsed.TotalMilliseconds / 600:0.000} ms/tick, {stress.Aliens.Count} aliens left, {stress.Population} colonists left");
 Check(sw.Elapsed.TotalMilliseconds / 600 < 5, "stress tick under 5 ms");
 
+// ---- Mechs: bays, pilots, worker jobs, battle shifts, upgrades, refits, rebuilds.
+Simulation mechSim;
+{
+    var mk = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    mechSim = mk;
+    Building Near(BType t, float minR, float maxR = 30)
+    {
+        for (float rad = minR; rad < maxR; rad += 0.5f)
+        for (float a = 0; a < MathF.Tau; a += 0.15f)
+        {
+            int x = (int)(mk.Lander.CenterX + MathF.Cos(a) * rad), y = (int)(mk.Lander.CenterY + MathF.Sin(a) * rad);
+            if (mk.CanPlace(t, x, y, out _)) return mk.Place(t, x, y);
+        }
+        return null;
+    }
+    void Wire(Building b)
+    {
+        float lx = mk.Lander.CenterX, ly = mk.Lander.CenterY;
+        int steps = (int)MathF.Ceiling(MathF.Sqrt((b.CenterX - lx) * (b.CenterX - lx) + (b.CenterY - ly) * (b.CenterY - ly)) / 6f);
+        for (int s = 1; s <= steps; s++)
+        {
+            float f = s / (float)steps;
+            int px = (int)(lx + (b.CenterX - lx) * f), py = (int)(ly + (b.CenterY - ly) * f);
+            for (int d = 0; d < 9; d++) if (mk.Place(BType.PowerPole, px + d % 3 - 1, py + d / 3 - 1) != null) break;
+        }
+    }
+    void Run(float seconds, Func<bool> until = null)
+    {
+        for (int t = 0; t < seconds * Simulation.TickRate; t++)
+        {
+            mk.Tick();
+            mk.PendingShots.Clear();
+            if (until != null && until()) return;
+        }
+    }
+    Check(!mk.CanPlace(BType.WorkerBay, (int)mk.Map.CenterX + 8, (int)mk.Map.CenterY + 8, out var lockWhy) && lockWhy.StartsWith("Needs research"), "mech bays are locked behind research");
+    mk.GrantTech(Techs.WorkerMechs);
+    mk.GrantTech(Techs.BattleMechs);
+    var s0 = mk.Lander.Store;
+    s0.Add(Res.RefIron, 400); s0.Add(Res.RefCopper, 200); s0.Add(Res.Resin, 200); s0.Add(Res.RefStone, 100); s0.Add(Res.Food, 200);
+    var store = Near(BType.Warehouse, 4);
+    var wbay = Near(BType.WorkerBay, 10);
+    var bbay = Near(BType.BattleBay, 10);
+    var burner = Near(BType.BiomassBurner, 4);
+    Check(store != null && wbay != null && bbay != null && burner != null, "place a warehouse, a worker bay, a battle bay and a burner");
+    Wire(wbay); Wire(bbay); Wire(burner);
+    mk.Day.TimeOfDay = mk.Day.DayStart + 0.02f; // morning
+    Run(240, () => mk.Mechs.Count == 2);
+    Check(mk.Mechs.Count == 2, "finished bays each get a mech");
+    var worker = mk.MechOf(wbay);
+    var battle = mk.MechOf(bbay);
+    Check(worker?.Kind == MechKind.Worker && battle?.Kind == MechKind.Battle && Simulation.NeedsPilot(worker), "level 1 mechs need pilots");
+
+    // Day: a pilot climbs into the worker mech; it goes out and does logistics.
+    Run(90, () => worker.PilotId >= 0 && !worker.Docked);
+    var wpilot = mk.PilotOf(worker);
+    Console.WriteLine($"  worker mech: {worker.Activity} / bay {wbay.Status}, power {wbay.PowerSatisfaction:0.00}, parts {wbay.Input[Res.RefIron]:0}");
+    Check(wpilot != null && wpilot.Indoors && !worker.Docked, "a colonist pilots the worker mech out by day");
+    Check(battle.Docked && battle.PilotId < 0, "the battle mech stays in its bay by day");
+
+    // A manual harvest zone run by the worker mech: loads of up to 100 at drill speed.
+    Building zone = null;
+    for (float rad = 4; rad < 40 && zone == null; rad += 1)
+    for (float a = 0; a < MathF.Tau && zone == null; a += 0.1f)
+    {
+        int x = (int)(mk.Map.CenterX + MathF.Cos(a) * rad), y = (int)(mk.Map.CenterY + MathF.Sin(a) * rad);
+        if (!mk.Map.InBounds(x, y) || mk.Map.Deposit[mk.Map.Idx(x, y)] != Deposit.Stone || !mk.CanHarvestTile(x, y)) continue;
+        zone = mk.OrderHarvest(x - 1, y - 1, x + 1, y + 1);
+    }
+    Check(zone != null, "order a stone harvest zone");
+    mk.SetDesiredWorkers(zone, 0);
+    mk.Day.TimeOfDay = mk.Day.DayStart + 0.02f;
+    Check(mk.AssignMech(worker, zone), "assign the worker mech to the harvest zone");
+    int maxCarry = 0;
+    int delivered = 0, lastCarry = 0;
+    Run(330, () =>
+    {
+        maxCarry = Math.Max(maxCarry, worker.CarryAmount);
+        if (worker.CarryAmount == 0 && lastCarry > 0 && !mk.Buildings.Any(p => p != null && p.Alive && p.Def.IsPile)) delivered += lastCarry;
+        lastCarry = worker.CarryAmount;
+        return false;
+    });
+    Console.WriteLine($"  mech harvest: carried up to {maxCarry}, delivered {delivered}");
+    Check(maxCarry > Simulation.HandCarry && maxCarry <= Simulation.MechCarry, "the worker mech carries more than a colonist (up to 100)");
+    Check(delivered >= 50, "the worker mech's harvest reaches a warehouse");
+
+    // Running a building: stands in for 10 colonists.
+    var mmine = Near(BType.Mine, 4, 40);
+    Check(mmine != null, "place a mmine");
+    Run(120, () => mmine.Operational);
+    mk.Day.TimeOfDay = mk.Day.DayStart + 0.02f;
+    mk.AssignMech(worker, mmine);
+    Run(30);
+    Console.WriteLine($"  mech at mmine: {worker.Activity}, workers present {mmine.WorkersPresent}, colonists assigned {mk.WorkersAssigned(mmine)}, status {mmine.Status}");
+    Check(mmine.MechsPresent == 1 && mmine.WorkersPresent >= Simulation.MechWorkEquivalent, "a worker mech at a mmine counts as 10 workers");
+    Check(mk.WorkersAssigned(mmine) == 0, "colonists aren't assigned where a worker mech already works");
+    Check(!Simulation.CanMechWorkAt(mk.Lander) && !mk.AssignMech(worker, mk.Lander), "worker mechs can't be assigned to storage");
+    mk.AssignMech(worker, null);
+
+    // Dusk: worker home, pilot out. Battle mech goes out with its pilot and fights.
+    mk.Day.TimeOfDay = mk.Day.DuskStart + 0.005f;
+    Run(60, () => worker.Docked && battle.PilotId >= 0 && !battle.Docked);
+    Check(worker.Docked && worker.PilotId < 0 && wpilot.Alive && !wpilot.Indoors, "at dusk the worker mech docks and its pilot climbs out");
+    var bpilot = mk.PilotOf(battle);
+    Check(bpilot != null && !battle.Docked, "at dusk the battle mech heads out with its pilot");
+    int kills0 = mk.AliensKilled;
+    for (int i = 0; i < 6; i++) mk.SpawnAlien(AlienKind.Skitter, battle.X + 5 + i * 0.3f, battle.Y + 1);
+    Run(20);
+    Check(mk.AliensKilled >= kills0 + 4, $"the battle mech shoots aliens on its own ({mk.AliensKilled - kills0} killed)");
+    float hp0 = battle.Hp;
+    mk.DamageMech(battle, 200);
+    // Guard post outside the shield: mechs can cross it.
+    int ox = -1, oy = -1;
+    for (int rad = 2; rad < 80 && ox < 0; rad++)
+    for (float a = 0; a < MathF.Tau && ox < 0; a += 0.05f)
+    {
+        int x = (int)(mk.Map.CenterX + MathF.Cos(a) * (mk.Map.DomeRadius + rad)), y = (int)(mk.Map.CenterY + MathF.Sin(a) * (mk.Map.DomeRadius + rad));
+        if (mk.Map.InBounds(x, y) && !mk.Map.InDome[mk.Map.Idx(x, y)] && mk.MechPassable(mk.Map.Idx(x, y))) { ox = x; oy = y; }
+    }
+    mk.OrderMechMove(battle, ox + 0.5f, oy + 0.5f);
+    bool crossed = false;
+    Run(90, () => { int t = mk.TileOf(battle.X, battle.Y); crossed |= t >= 0 && !mk.Map.InDome[t]; return crossed; });
+    Check(crossed, "a battle mech can cross the shield to its guard post");
+
+    // Dawn: the battle mech docks, its pilot gets out and sleeps by day; the bay repairs it with spare parts.
+    mk.Day.TimeOfDay = 0.999f;
+    double parts0 = bbay.Input[Res.RefIron];
+    Run(120, () => battle.Docked);
+    Check(battle.Docked && battle.PilotId < 0, "at dawn the battle mech returns to its bay");
+    float hpDocked = battle.Hp;
+    Run(20);
+    Check(battle.Hp > hpDocked && battle.Hp <= battle.MaxHp, $"the bay repairs the docked mech ({hpDocked:0} -> {battle.Hp:0} of {battle.MaxHp:0})");
+    mk.Day.TimeOfDay = mk.Day.DayStart + 0.1f;
+    Run(60);
+    Check(bpilot.State == ColonistState.Sleeping, "the battle mech's pilot sleeps by day");
+
+    // Upgrade: level 2 runs without a pilot and takes the loadout picked for it.
+    mk.GrantTech(Techs.MechAutonomy);
+    mk.SetUpgradeLoadout(bbay, MechWeapon.Rockets, MechModule.HeavyArmor);
+    mk.SetUpgradeLoadout(bbay, MechWeapon.Laser, MechModule.HeavyArmor); // not allowed yet: ignored
+    Check(bbay.UpgradeWeapon == MechWeapon.Rockets, "a level 2 bay can't pick the laser");
+    mk.RequestUpgrade(bbay);
+    Run(240, () => bbay.Level == 2);
+    Check(bbay.Level == 2 && battle.Level == 2 && battle.Weapon == MechWeapon.Rockets && battle.Module == MechModule.HeavyArmor, "upgrading the bay upgrades its battle mech with the picked loadout");
+    Check(!Simulation.NeedsPilot(battle) && bbay.MaxWorkers == 0, "level 2 mechs need no pilot");
+    Run(5);
+    Check(mk.WorkersAssigned(bbay) == 0, "the old pilot goes back to the colony");
+    Check(!mk.RequestRefit(bbay, MechWeapon.Laser, MechModule.None), "no laser refit before level 3");
+    Check(mk.RequestRefit(bbay, MechWeapon.MachineGun, MechModule.Hotshot), "order a refit");
+    Run(120, () => bbay.BayTask == BayTask.None);
+    Check(battle.Weapon == MechWeapon.MachineGun && battle.Module == MechModule.Hotshot, "the refit swaps weapon and module after parts and time");
+
+    // Destroyed: the bay builds a replacement from parts.
+    mk.Day.TimeOfDay = mk.Day.DuskStart + 0.005f;
+    Run(30, () => !battle.Docked);
+    mk.DamageMech(battle, 1e6f);
+    Check(!battle.Alive && bbay.BayTask == BayTask.Rebuild, "a destroyed mech is rebuilt by its bay");
+    mk.Day.TimeOfDay = mk.Day.DayStart + 0.02f; // haulers bring the parts by day
+    Run(240, () => mk.MechOf(bbay) != null);
+    var rebuilt = mk.MechOf(bbay);
+    Console.WriteLine($"  rebuild: bay task {bbay.BayTask}, materials {bbay.Materials.Total():0}, status {bbay.Status}");
+    Check(rebuilt != null && rebuilt.Level == 2 && rebuilt.Module == MechModule.Hotshot, "the replacement keeps the bay's level and loadout");
+
+    // No power: the mech powers down.
+    foreach (var pole in mk.Buildings.Where(b => b != null && b.Alive && b.Type == BType.PowerPole).ToList()) mk.Deconstruct(pole);
+    Run(3);
+    Check(rebuilt.Down != null && rebuilt.Down.StartsWith("Powered down"), "a mech powers down when its bay loses power");
+    Wire(wbay); Wire(bbay); Wire(burner);
+    mk.Day.TimeOfDay = mk.Day.DayStart + 0.02f;
+    Run(60);
+}
+
 // ---- Save games: a loaded game carries on exactly like the original.
 {
     byte[] Bytes(Simulation s)
@@ -528,6 +700,10 @@ Check(sw.Elapsed.TotalMilliseconds / 600 < 5, "stress tick under 5 ms");
     Check(rl.IsForbidden(Res.Meat) && rl.Priority.AsSpan().SequenceEqual(rs.Priority), "save/load keeps colony rules and painted priorities");
     Check(rl.Map.Amount.AsSpan().SequenceEqual(rs.Map.Amount) && rl.Settings.ToExchangeString() == rs.Settings.ToExchangeString(), "save/load keeps the map and its settings");
     RoundTrip(rs, "research + Earth", 30 * Simulation.TickRate);
+    RoundTrip(mechSim, "mechs", 30 * Simulation.TickRate);
+    var ml = FromBytes(Bytes(mechSim));
+    Check(ml.Mechs.Count == mechSim.Mechs.Count && ml.Mechs.Zip(mechSim.Mechs).All(p => p.First.Kind == p.Second.Kind && p.First.Bay == p.Second.Bay && p.First.Weapon == p.Second.Weapon && p.First.Docked == p.Second.Docked),
+        $"save/load keeps the mechs ({ml.Mechs.Count})");
 
     // Save slots on disk: list, newest first, continue, delete, damaged files, autosave rotation.
     string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "biosave-check-" + Environment.ProcessId);

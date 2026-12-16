@@ -53,6 +53,8 @@ public partial class GameScreen : Node2D
     // Interaction state (read by the overlay and HUD)
     public Building SelectedBuilding { get; private set; }
     public readonly List<Colonist> SelectedColonists = new();
+    /// <summary>A selected mech (one at a time). Right-click orders it.</summary>
+    public Mech SelectedMech { get; private set; }
     public BType? BuildType { get; private set; }
     public Tool CurrentTool { get; private set; } = Tool.Select;
     public int PriorityBrush { get; private set; } = 7;
@@ -263,6 +265,14 @@ public partial class GameScreen : Node2D
     {
         if (SelectedBuilding != null && !SelectedBuilding.Alive) SelectedBuilding = null;
         SelectedColonists.RemoveAll(c => !c.Alive);
+        if (SelectedMech != null && !SelectedMech.Alive) SelectedMech = null;
+    }
+
+    public void SelectMech(Mech m)
+    {
+        SelectedBuilding = null;
+        SelectedColonists.Clear();
+        SelectedMech = m;
     }
 
     // ------------------------------------------------------------------ commands from the HUD
@@ -313,7 +323,7 @@ public partial class GameScreen : Node2D
         CurrentTool = Tool.Build;
         BuildType = type;
         SelectedBuilding = null;
-        SelectedColonists.Clear();
+        SelectedColonists.Clear(); SelectedMech = null;
         SetPowerOverlay(PowerOverlayOn);
     }
 
@@ -332,7 +342,7 @@ public partial class GameScreen : Node2D
         CurrentTool = CurrentTool == tool ? Tool.Select : tool;
         Marqueeing = false;
         if (CurrentTool != Tool.FarmPaint) FarmTiles.Clear();
-        if (CurrentTool != Tool.Select) { SelectedColonists.Clear(); }
+        if (CurrentTool != Tool.Select) { SelectedColonists.Clear(); SelectedMech = null; }
     }
 
     public void SetPriorityBrush(int value) => PriorityBrush = Math.Clamp(value, 1, 10);
@@ -367,7 +377,7 @@ public partial class GameScreen : Node2D
         if (BuildType != null) CancelBuild();
         CurrentTool = Tool.FarmPaint;
         SelectedBuilding = null;
-        SelectedColonists.Clear();
+        SelectedColonists.Clear(); SelectedMech = null;
     }
 
     public void ClearFarmTiles() => FarmTiles.Clear();
@@ -389,13 +399,13 @@ public partial class GameScreen : Node2D
     public void SelectBuilding(Building b)
     {
         SelectedBuilding = b;
-        SelectedColonists.Clear();
+        SelectedColonists.Clear(); SelectedMech = null;
     }
 
     public void ClearSelection()
     {
         SelectedBuilding = null;
-        SelectedColonists.Clear();
+        SelectedColonists.Clear(); SelectedMech = null;
     }
 
     public void ToggleDraft()
@@ -541,7 +551,7 @@ public partial class GameScreen : Node2D
                 if (CurrentTool == Tool.FarmPaint) { FarmTiles.Clear(); CurrentTool = Tool.Select; }
                 else if (BuildType != null) CancelBuild();
                 else if (CurrentTool != Tool.Select) CurrentTool = Tool.Select;
-                else if (SelectedBuilding != null || SelectedColonists.Count > 0) ClearSelection();
+                else if (SelectedBuilding != null || SelectedColonists.Count > 0 || SelectedMech != null) ClearSelection();
                 else _hud.OnEscape();
                 return true;
             case Key.Home:
@@ -653,6 +663,11 @@ public partial class GameScreen : Node2D
     {
         if (BuildType != null) { CancelBuild(); return; }
         if (IsMarkTool) { CurrentTool = Tool.Select; Marqueeing = false; FarmTiles.Clear(); return; }
+        if (SelectedMech != null && SelectedMech.Alive)
+        {
+            OrderSelectedMech();
+            return;
+        }
         if (SelectedColonists.Count > 0)
         {
             // Right-click drafts the selected colonists and sends them there.
@@ -667,9 +682,47 @@ public partial class GameScreen : Node2D
         ClearSelection();
     }
 
+    /// <summary>
+    /// Right-click with a mech selected. Battle mechs: move there and guard that spot every night.
+    /// Worker mechs: run the building clicked (or its harvest zone), or go back to logistics on open ground.
+    /// </summary>
+    private void OrderSelectedMech()
+    {
+        var m = SelectedMech;
+        var p = GetGlobalMousePosition() / Palette.TileSize;
+        LastOrderPos = GetGlobalMousePosition();
+        LastOrderTime = _fx.Now;
+        if (m.Kind == MechKind.Battle)
+        {
+            Sim.OrderMechMove(m, p.X, p.Y);
+            return;
+        }
+        var (tx, ty) = MouseTile();
+        var b = Sim.BuildingAtTile(tx, ty) ?? Sim.ZoneAtTile(tx, ty);
+        if (b == null || b.Def.IsMechBay)
+        {
+            if (m.Assigned >= 0) { Sim.AssignMech(m, null); Sim.AddEvent(EventLevel.Info, $"{m.Name} is back on logistics: hauling, building and repairs."); }
+            return;
+        }
+        if (Sim.AssignMech(m, b))
+            Sim.AddEvent(EventLevel.Info, $"{m.Name} will run the {b.Def.Name.ToLowerInvariant()} by day.", b.CenterX, b.CenterY);
+        else
+            Sim.AddEvent(EventLevel.Warning, b.Def.ColonistsOnly ? "Mechs can't do research." : $"A worker mech can't run the {b.Def.Name.ToLowerInvariant()}.", b.CenterX, b.CenterY);
+    }
+
     private void ClickSelect()
     {
         var p = GetGlobalMousePosition() / Palette.TileSize;
+        // Mechs first: they're big and few.
+        Mech mech = null;
+        float mechD = 1.0f;
+        foreach (var m in Sim.Mechs)
+        {
+            if (!m.Alive || m.Docked) continue;
+            float d = (m.X - p.X) * (m.X - p.X) + (m.Y - p.Y) * (m.Y - p.Y);
+            if (d < mechD) { mechD = d; mech = m; }
+        }
+        if (mech != null) { SelectMech(mech); return; }
         Colonist best = null;
         float bestD = 0.7f * 0.7f;
         foreach (var c in Sim.Colonists)
@@ -678,7 +731,7 @@ public partial class GameScreen : Node2D
             float d = (c.X - p.X) * (c.X - p.X) + (c.Y - p.Y) * (c.Y - p.Y);
             if (d < bestD) { bestD = d; best = c; }
         }
-        SelectedColonists.Clear();
+        SelectedColonists.Clear(); SelectedMech = null;
         SelectedBuilding = null;
         if (best != null)
         {
@@ -692,7 +745,7 @@ public partial class GameScreen : Node2D
     private void SelectInBox(Rect2 worldRect)
     {
         SelectedBuilding = null;
-        SelectedColonists.Clear();
+        SelectedColonists.Clear(); SelectedMech = null;
         const float T = Palette.TileSize;
         foreach (var c in Sim.Colonists)
             if (c.Alive && !c.Indoors && worldRect.HasPoint(new Vector2(c.X * T, c.Y * T))) SelectedColonists.Add(c);

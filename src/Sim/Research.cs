@@ -39,6 +39,10 @@ public static class Techs
     public const string Labs2 = "t1_labs2";
     public const string Labs3 = "t1_labs3";
     public const string TurretCalibration = "t1_turrets";
+    public const string WorkerMechs = "t1_workermechs";
+    public const string BattleMechs = "t1_battlemechs";
+    public const string MechAutonomy = "t1_mechautonomy";
+    public const string MechMk3 = "t1_mechmk3";
 
     /// <summary>How long the A.R.C. takes to study one research item, in seconds at 1x.</summary>
     public const float ArcSecondsPerItem = 3f;
@@ -85,23 +89,22 @@ public static class Techs
         Add(Labs2, "Research Methods", "Science", 1, 15, "Research Facilities can be upgraded to level 2 (1.5x speed).");
         Add(Labs3, "Advanced Research Methods", "Science", 1, 30, "Research Facilities can be upgraded to level 3 (2x speed).", Labs2);
         Add(TurretCalibration, "Turret Calibration", "Defense", 1, 20, "Gun turrets deal 25% more damage.");
+        // Mechs sit in tier 1 for now so they can be played before tiers 2-4 exist.
+        Add(WorkerMechs, "Worker Mechs", "Mechs", 1, 15, "Unlocks the Worker Mech Bay: a piloted mech that runs a building like 10 colonists, or hauls 100 at a time.");
+        Add(BattleMechs, "Battle Mechs", "Mechs", 1, 15, "Unlocks the Battle Mech Bay: a piloted mech with a machine gun that fights at night.");
+        Add(MechAutonomy, "Mech Autonomy", "Mechs", 1, 25, "Mech bays can be upgraded to level 2: mechs no longer need pilots. Worker mechs move and work faster; battle mechs can mount rocket pods.");
+        Add(MechMk3, "Mech Mk III", "Mechs", 1, 30, "Mech bays can be upgraded to level 3: worker mechs become Work Horses (half the power); battle mechs can mount a laser.", MechAutonomy);
 
         // ------------------------------------------------ later tiers: listed, not built yet
         Stub("t2_capacitor", "Capacitors", "Power", 2, 20, "Capacitor: 10 batteries' worth of storage in one building.");
-        Stub("t2_workerbay", "Worker Mech Bay", "Mechs", 2, 25, "Worker mechs: piloted, do the work of about 10 colonists at a building.");
-        Stub("t2_battlebay", "Battle Mech Bay", "Mechs", 2, 25, "Battle mechs: piloted, fight at night with a machine gun.");
         Stub("t2_scrubbers", "Air Scrubbers", "Environment", 2, 20, "Filters that burn raw stone to cut pollution.");
         Stub("t2_radar", "Radar Tower", "Defense", 2, 20, "Early raid warnings.");
 
         Stub("t3_empoles", "Electromagnetic Poles", "Power", 3, 25, "Poles with twice a transformer's reach. Needs alien remains.");
-        Stub("t3_autonomy", "Mech Autonomy", "Mechs", 3, 30, "Bay level 2: mechs no longer need pilots.");
-        Stub("t3_rockets", "Rocket Pods", "Mechs", 3, 25, "Battle mech level 2 weapon.");
         Stub("t3_weather", "Weather Radar", "Defense", 3, 20, "Warns of weather anomalies and solar flares.");
 
         Stub("t4_datacenter", "Data Center", "Power", 4, 30, "Huge storage: 4 capacitors and a fission cell.");
         Stub("t4_fission", "Fission Reactor", "Power", 4, 35, "Big, clean, steady power.");
-        Stub("t4_lasers", "Mech Lasers", "Mechs", 4, 30, "Battle mech level 3 weapon.");
-        Stub("t4_workhorse", "Work Horse", "Mechs", 4, 30, "Worker mech level 3: half the energy.");
 
         Stub("t5_emp", "EMP Hardening", "Mechs", 5, 40, "Mechs shrug off the EMP scream.");
         Stub("t5_xenocore", "Xeno-crystal Cores", "Power", 5, 40, "Power from refined xeno-crystal.");

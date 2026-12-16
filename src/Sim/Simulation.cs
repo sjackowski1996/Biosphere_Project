@@ -22,6 +22,8 @@ public sealed partial class Simulation
     public readonly PowerGrid Power = new();
     public readonly FlowField Flow;
     public readonly Pathfinder Paths;
+    /// <summary>Mechs path like colonists but may cross the shield.</summary>
+    public readonly Pathfinder MechPaths;
     private readonly Rng _rng;
 
     /// <summary>
@@ -97,6 +99,7 @@ public sealed partial class Simulation
         _lastPhase = Day.Phase;
         Flow = new FlowField(Map);
         Paths = new Pathfinder(Map.W, Map.H, ColonistPassable);
+        MechPaths = new Pathfinder(Map.W, Map.H, MechPassable);
         if (loadedMap != null) return;
 
         SetupStart();
@@ -202,6 +205,7 @@ public sealed partial class Simulation
         TickFluids();
         UpdateBuildings();
         UpdateColonists();
+        UpdateMechs();
         UpdateTurrets();
         UpdateEarth();
         UpdateRaidWaves();
@@ -259,6 +263,9 @@ public sealed partial class Simulation
 
     private void Cleanup()
     {
+        for (int i = Mechs.Count - 1; i >= 0; i--)
+            if (!Mechs[i].Alive) Mechs.RemoveAt(i);
+
         for (int i = Aliens.Count - 1; i >= 0; i--)
             if (!Aliens[i].Alive) { Aliens[i] = Aliens[^1]; Aliens.RemoveAt(Aliens.Count - 1); }
 
@@ -320,7 +327,7 @@ public sealed partial class Simulation
 
     /// <summary>
     /// Colonists stay inside the shield, off water (unless a road bridges it) and out of solid buildings.
-    /// Mechs will be allowed to cross the shield once they exist; colonists never are.
+    /// Mechs may cross the shield (see <see cref="MechPassable"/>); colonists never can.
     /// </summary>
     public bool ColonistPassable(int i)
     {

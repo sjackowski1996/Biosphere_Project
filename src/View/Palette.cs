@@ -31,6 +31,8 @@ public static class Palette
     public static readonly Color Hive = new(0.90f, 0.20f, 0.75f);
 
     public static readonly Color Colonist = new(1.00f, 0.72f, 0.38f);
+    public static readonly Color WorkerMech = new(0.98f, 0.70f, 0.18f);
+    public static readonly Color BattleMech = new(0.55f, 0.75f, 0.95f);
     public static readonly Color ColonistSleeping = new(0.62f, 0.52f, 0.42f);
     public static readonly Color Soldier = new(1.00f, 0.95f, 0.30f);
     public static readonly Color Skitter = new(0.95f, 0.25f, 0.85f);
@@ -74,6 +76,7 @@ public static class Palette
         "Water" => new Color(0.36f, 0.58f, 0.82f),
         "Power" => new Color(0.90f, 0.80f, 0.30f),
         "Defense" => new Color(0.78f, 0.32f, 0.26f),
+        "Mechs" => new Color(0.95f, 0.62f, 0.20f),
         _ => new Color(0.6f, 0.6f, 0.6f),
     };
 
@@ -82,6 +85,8 @@ public static class Palette
         BType.ShieldGenerator => Shield,
         BType.Lander => new Color(0.82f, 0.84f, 0.88f),
         BType.Wall => new Color(0.50f, 0.46f, 0.42f),
+        BType.WorkerBay => WorkerMech.Darkened(0.25f),
+        BType.BattleBay => BattleMech.Darkened(0.25f),
         _ => CategoryColor(def.Category),
     };
 
@@ -128,14 +133,14 @@ public static class Palette
         BuildingStatus.UnderConstruction => "Under construction",
         BuildingStatus.NoPower => b.Network < 0 ? "No power: not near a power pole" : "No power: grid is out",
         BuildingStatus.LowPower => "Low power: running slow",
-        BuildingStatus.NoWorkers => "No workers",
-        BuildingStatus.MissingInput => b.Type == BType.Farm ? "No bio-resin for upkeep" : "Missing input materials",
+        BuildingStatus.NoWorkers => b.Def.IsMechBay ? "No pilot: needs a free colonist" : "No workers",
+        BuildingStatus.MissingInput => b.Type == BType.Farm ? "No bio-resin for upkeep" : b.Def.IsMechBay ? "No spare parts: the mech is powered down" : "Missing input materials",
         BuildingStatus.Depleted => "Deposit depleted",
         BuildingStatus.NoFuel => "Out of bio-resin fuel",
-        BuildingStatus.Idle => b.Paused ? "Paused" : b.Def.PumpRate > 0 ? "Idle: nowhere to send water" : "Idle",
+        BuildingStatus.Idle => b.Paused ? "Paused" : b.Def.IsMechBay ? "Mech parked: off shift" : b.Def.PumpRate > 0 ? "Idle: nowhere to send water" : "Idle",
         BuildingStatus.Planned => "Planned: use Start Job (J) to have it built",
         BuildingStatus.OutputFull => "Output bin full: mark it for Gather (G) or add warehouse workers",
-        BuildingStatus.WaitingForMaterials => "Waiting for materials to be hauled here",
+        BuildingStatus.WaitingForMaterials => b.Def.IsMechBay ? "No mech: waiting for parts to build one" : "Waiting for materials to be hauled here",
         _ => b.Status.ToString(),
     };
 }

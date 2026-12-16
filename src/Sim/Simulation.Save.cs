@@ -19,7 +19,7 @@ namespace Biosphere.Sim;
 public sealed partial class Simulation
 {
     /// <summary>Format version of the simulation body. Bump when the layout changes.</summary>
-    public const int SaveVersion = 1;
+    public const int SaveVersion = 2;
 
     public void WriteState(BinaryWriter w)
     {
@@ -166,6 +166,167 @@ public sealed partial class Simulation
         }
         w.Write(OpenDeliveries);
         w.Write(OpenGathers);
+
+        // ---- version 2: mechs and their bays
+        WriteMechState(w);
+    }
+
+    private void WriteMechState(BinaryWriter w)
+    {
+        int bays = 0;
+        foreach (var b in Buildings) if (b != null) bays++;
+        w.Write(bays);
+        foreach (var b in Buildings)
+        {
+            if (b == null) continue;
+            w.Write(b.Id);
+            w.Write((int)b.BayTask);
+            w.Write(b.BayTaskProgress);
+            w.Write((int)b.RefitWeapon);
+            w.Write((int)b.RefitModule);
+            w.Write((int)b.UpgradeWeapon);
+            w.Write((int)b.UpgradeModule);
+            w.Write(b.MechsPresent);
+            w.Write(b.MechBoost);
+        }
+        w.Write(_nextMechId);
+        w.Write(Mechs.Count);
+        foreach (var m in Mechs)
+        {
+            w.Write(m.Id);
+            w.Write(m.Name ?? "");
+            w.Write((int)m.Kind);
+            w.Write(m.Bay);
+            w.Write(m.Level);
+            w.Write(m.Alive);
+            w.Write(m.X); w.Write(m.Y); w.Write(m.PrevX); w.Write(m.PrevY);
+            w.Write(m.Hp); w.Write(m.MaxHp);
+            w.Write((int)m.State);
+            w.Write(m.Activity ?? "");
+            WriteString(w, m.Down);
+            w.Write(m.Docked);
+            w.Write(m.PilotId);
+            w.Write(m.StandDown);
+            w.Write(m.Assigned);
+            w.Write(m.HasGuard);
+            w.Write(m.GuardX); w.Write(m.GuardY);
+            w.Write((int)m.Weapon);
+            w.Write((int)m.Module);
+            w.Write(m.RepairProgress);
+            WriteJob(w, m.Job);
+            w.Write((int)m.CarryRes);
+            w.Write(m.CarryAmount);
+            w.Write(m.JobSearchTimer);
+            w.Write(m.HarvestTile);
+            w.Write(m.HarvestProgress);
+            w.Write(m.HasOrder);
+            w.Write(m.OrderX); w.Write(m.OrderY);
+            w.Write(m.AttackCooldown);
+            w.Write(m.TargetAlien);
+            w.Write(m.Path.Count);
+            foreach (int p in m.Path) w.Write(p);
+            w.Write(m.PathIndex);
+            w.Write(m.PathGoal);
+            w.Write(m.RepathTimer);
+        }
+    }
+
+    private void ReadMechState(BinaryReader r)
+    {
+        int bays = r.ReadInt32();
+        for (int i = 0; i < bays; i++)
+        {
+            var b = GetBuilding(r.ReadInt32());
+            var task = (BayTask)r.ReadInt32();
+            float progress = r.ReadSingle();
+            var rw = (MechWeapon)r.ReadInt32();
+            var rm = (MechModule)r.ReadInt32();
+            var uw = (MechWeapon)r.ReadInt32();
+            var um = (MechModule)r.ReadInt32();
+            int present = r.ReadInt32();
+            float boost = r.ReadSingle();
+            if (b == null) continue;
+            b.BayTask = task; b.BayTaskProgress = progress;
+            b.RefitWeapon = rw; b.RefitModule = rm;
+            b.UpgradeWeapon = uw; b.UpgradeModule = um;
+            b.MechsPresent = present; b.MechBoost = boost;
+        }
+        _nextMechId = r.ReadInt32();
+        int nm = r.ReadInt32();
+        for (int i = 0; i < nm; i++)
+        {
+            var m = new Mech
+            {
+                Id = r.ReadInt32(),
+                Name = r.ReadString(),
+                Kind = (MechKind)r.ReadInt32(),
+                Bay = r.ReadInt32(),
+                Level = r.ReadInt32(),
+                Alive = r.ReadBoolean(),
+                X = r.ReadSingle(), Y = r.ReadSingle(), PrevX = r.ReadSingle(), PrevY = r.ReadSingle(),
+                Hp = r.ReadSingle(), MaxHp = r.ReadSingle(),
+                State = (ColonistState)r.ReadInt32(),
+                Activity = r.ReadString(),
+                Down = ReadString(r),
+                Docked = r.ReadBoolean(),
+                PilotId = r.ReadInt32(),
+                StandDown = r.ReadBoolean(),
+                Assigned = r.ReadInt32(),
+                HasGuard = r.ReadBoolean(),
+                GuardX = r.ReadSingle(), GuardY = r.ReadSingle(),
+                Weapon = (MechWeapon)r.ReadInt32(),
+                Module = (MechModule)r.ReadInt32(),
+                RepairProgress = r.ReadSingle(),
+            };
+            m.Job = ReadJob(r);
+            m.CarryRes = (Res)r.ReadInt32();
+            m.CarryAmount = r.ReadInt32();
+            m.JobSearchTimer = r.ReadSingle();
+            m.HarvestTile = r.ReadInt32();
+            m.HarvestProgress = r.ReadSingle();
+            m.HasOrder = r.ReadBoolean();
+            m.OrderX = r.ReadSingle(); m.OrderY = r.ReadSingle();
+            m.AttackCooldown = r.ReadSingle();
+            m.TargetAlien = r.ReadInt32();
+            int np = r.ReadInt32();
+            for (int k = 0; k < np; k++) m.Path.Add(r.ReadInt32());
+            m.PathIndex = r.ReadInt32();
+            m.PathGoal = r.ReadInt32();
+            m.RepathTimer = r.ReadSingle();
+            Mechs.Add(m);
+        }
+    }
+
+    private static void WriteJob(BinaryWriter w, Job j)
+    {
+        w.Write(j != null);
+        if (j == null) return;
+        w.Write((int)j.Kind);
+        w.Write(j.Target);
+        w.Write(j.Source);
+        w.Write((int)j.Res);
+        w.Write(j.Amount);
+        w.Write((int)j.Slot);
+        w.Write(j.Stage);
+        w.Write(j.Priority);
+        w.Write(j.Gather);
+    }
+
+    private static Job ReadJob(BinaryReader r)
+    {
+        if (!r.ReadBoolean()) return null;
+        return new Job
+        {
+            Kind = (JobKind)r.ReadInt32(),
+            Target = r.ReadInt32(),
+            Source = r.ReadInt32(),
+            Res = (Res)r.ReadInt32(),
+            Amount = r.ReadInt32(),
+            Slot = (Slot)r.ReadInt32(),
+            Stage = r.ReadInt32(),
+            Priority = r.ReadInt32(),
+            Gather = r.ReadBoolean(),
+        };
     }
 
     /// <summary>Reads a simulation written by <see cref="WriteState"/>. Throws <see cref="InvalidDataException"/> on a bad or newer file.</summary>
@@ -308,6 +469,7 @@ public sealed partial class Simulation
         }
         OpenDeliveries = r.ReadInt32();
         OpenGathers = r.ReadInt32();
+        if (version >= 2) ReadMechState(r);
         UpdateStock();
         BuildingsVersion++;
         BuildingsVisualVersion++;

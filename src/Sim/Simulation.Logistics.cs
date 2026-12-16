@@ -128,6 +128,7 @@ public sealed partial class Simulation
         if (b.UnderConstruction) return b.BuildCost;
         if (b.UpgradePending) return NextUpgradeCost(b);
         if (b.Repairing) return BuildingDefs.RepairStepCost(b);
+        if (b.BayTask != BayTask.None) return BayTaskCost(b);
         return null;
     }
 
@@ -150,6 +151,12 @@ public sealed partial class Simulation
         if (b.Type == BType.LaunchPad)
         {
             foreach (var c in PadInputTargets(b)) yield return c;
+            yield break;
+        }
+        if (b.Def.IsMechBay)
+        {
+            // Spare parts for the mech's upkeep and repairs.
+            yield return new Cost(Res.RefIron, BayPartsStock);
             yield break;
         }
         if (b.Type == BType.Stable)
@@ -189,8 +196,8 @@ public sealed partial class Simulation
                     _offers.Add(new Offer { Kind = JobKind.Haul, Target = b.Id, Res = c.Res, Amount = need, Slot = Slot.Materials, Priority = prio, X = b.CenterX, Y = b.CenterY });
                     deliveries++;
                 }
-                // Work, once everything is on site.
-                if (complete)
+                // Work, once everything is on site. (A bay's own workshop does refits and rebuilds.)
+                if (complete && (b.UnderConstruction || b.UpgradePending || b.Repairing))
                 {
                     var kind = b.UnderConstruction ? JobKind.Build : b.UpgradePending ? JobKind.Upgrade : JobKind.Repair;
                     int slots = MaxWorkersPerSite - WorkersOnSite(b);
@@ -241,7 +248,7 @@ public sealed partial class Simulation
     /// Finds and claims the best job for a colonist. Warehouse workers only gather
     /// into their own warehouse; grocery clerks only restock their own store.
     /// </summary>
-    private bool TryClaimJob(Colonist c, Building own)
+    private bool TryClaimJob(Unit c, Building own)
     {
         Building ownWarehouse = own != null && own.Def.IsWarehouse ? own : null;
         Building ownShop = own != null && own.Def.IsShop ? own : null;
@@ -297,7 +304,7 @@ public sealed partial class Simulation
         var job = new Job { Kind = offer.Kind, Target = offer.Target, Res = offer.Res, Slot = offer.Slot, Priority = offer.Priority, Gather = offer.Gather };
         if (offer.Kind == JobKind.Haul)
         {
-            int amount = Math.Min(CarryCapacity, offer.Amount);
+            int amount = Math.Min(CarryCapacityOf(c), offer.Amount);
             amount = Math.Min(amount, (int)Math.Floor(Available(bestSource, offer.Res) + 1e-6));
             if (offer.Gather) amount = Math.Min(amount, FreeSpace(bestDest));
             if (amount <= 0) return false;
@@ -349,7 +356,7 @@ public sealed partial class Simulation
     /// <summary>Work-seconds for one repair step (each step restores 25% health).</summary>
     public static float RepairStepWork(BuildingDef d) => Math.Max(2f, d.MaxHp * 0.25f / 100f);
 
-    public void AbortJob(Colonist c)
+    public void AbortJob(Unit c)
     {
         var j = c.Job;
         c.Job = null;
@@ -382,11 +389,12 @@ public sealed partial class Simulation
     // ------------------------------------------------------------------ doing jobs
 
     /// <summary>Advances a colonist's job by one tick. Returns false when the job is over.</summary>
-    private bool RunJob(Colonist c)
+    private bool RunJob(Unit u)
     {
-        var j = c.Job;
+        var j = u.Job;
         var target = GetBuilding(j.Target);
-        if (target == null || !target.Alive) { AbortJob(c); return false; }
+        if (target == null || !target.Alive) { AbortJob(u); return false; }
+        var c = u;
 
         switch (j.Kind)
         {
@@ -428,6 +436,7 @@ public sealed partial class Simulation
             case JobKind.Eat:
             case JobKind.Drink:
             {
+                if (u is not Colonist col) { AbortJob(u); return false; }
                 bool eat = j.Kind == JobKind.Eat;
                 c.State = ColonistState.Eating;
                 c.Activity = eat ? $"Going to eat at {target.Def.Name}" : $"Going to drink at {target.Def.Name}";
@@ -437,12 +446,12 @@ public sealed partial class Simulation
                 target.Store.Add(j.Res, -got);
                 if (eat && got > 0)
                 {
-                    c.Food = Math.Min(1f, c.Food + ResInfo.FoodValue(j.Res) * got);
+                    col.Food = Math.Min(1f, col.Food + ResInfo.FoodValue(j.Res) * got);
                     // Raw food only fills hunger; prepared food also lifts morale. Where you eat matters too.
                     float boost = (target.Def.IsShop ? GroceryMorale : WarehouseMorale) + (ResInfo.IsPrepared(j.Res) ? PreparedMorale : 0f);
-                    c.Morale = Math.Clamp(c.Morale + boost, 0f, 1f);
+                    col.Morale = Math.Clamp(col.Morale + boost, 0f, 1f);
                 }
-                else c.Water = Math.Min(1f, c.Water + 0.5f * got);
+                else col.Water = Math.Min(1f, col.Water + 0.5f * got);
                 c.Job = null;
                 return false;
             }
@@ -451,7 +460,7 @@ public sealed partial class Simulation
         return false;
     }
 
-    private bool RunWorkJob(Colonist c, Building b)
+    private bool RunWorkJob(Unit c, Building b)
     {
         var j = c.Job;
         bool stillWanted = j.Kind switch
@@ -472,7 +481,7 @@ public sealed partial class Simulation
         }
         c.State = ColonistState.Building;
         c.Activity = $"{what} {b.Def.Name}";
-        float speed = (c.Rest < 0.2f ? 0.6f : 1f) * MoraleFactor(c);
+        float speed = WorkFactor(c) * (c is Mech ? MechBuildPower : 1f);
 
         switch (j.Kind)
         {
@@ -497,6 +506,7 @@ public sealed partial class Simulation
                 b.Materials.Clear();
                 b.Level++;
                 AddEvent(EventLevel.Good, $"{b.Def.Name} upgraded to level {b.Level}.", b.CenterX, b.CenterY);
+                if (b.Def.IsMechBay) OnBayUpgraded(b);
                 break;
             default:
                 float stepWork = RepairStepWork(b.Def);
@@ -514,7 +524,7 @@ public sealed partial class Simulation
         return false;
     }
 
-    private static int JobKey(Colonist c, int stage) => 100000 + (c.Job.Target * 8 + stage) * 4 + (int)c.Job.Kind % 4 + (c.Job.Source + 1) * 7919;
+    private static int JobKey(Unit c, int stage) => 100000 + (c.Job.Target * 8 + stage) * 4 + (int)c.Job.Kind % 4 + (c.Job.Source + 1) * 7919;
 
     /// <summary>Reserves food or water at the nearest place that has it.</summary>
     private bool TryClaimConsume(Colonist c, bool food)
