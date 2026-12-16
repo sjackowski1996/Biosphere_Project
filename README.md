@@ -25,7 +25,7 @@ You can also build from a terminal with `dotnet build`.
 ## What's in the prototype
 
 - **Title screen:** Continue (the newest save), New Game (the New Biosphere screen; Back or Esc returns), Load Game, Settings and Quit.
-- **Saving and loading:** Esc opens the pause menu with **Save game** (type a name, or overwrite an existing save) and **Load game**. Both lists can delete saves, after a confirm. **F5** quick saves to a "Quicksave" slot and **F9** loads it. The game **autosaves at every dawn** into three rotating slots (turn it off in Settings). A save holds the whole game: map, buildings, colonists and what they carry, items on the ground, orders, zones, plans, painted priorities, colony rules, research, Earth reputation, quota and offers, the time of day and any raid in progress, plus where the camera was. A loaded game opens paused and plays out exactly as the saved one would have. Quitting or loading asks first if you have unsaved progress. Saves live in `%APPDATA%\Godot\app_userdata\The Biosphere Project\saves` on Windows.
+- **Saving and loading:** Esc opens the pause menu with **Save game** (type a name, or overwrite an existing save) and **Load game**. Both lists can delete saves, after a confirm. **F5** quick saves to a "Quicksave" slot and **F9** loads it. The game **autosaves at every dawn** into three rotating slots (turn it off in Settings). A save holds the whole game: map, buildings, colonists and what they carry, mechs (pilots, loadouts, guard posts, refits), items on the ground, orders, zones, plans, painted priorities, colony rules, research, Earth reputation, quota and offers, the time of day and any raid in progress, plus where the camera was. A loaded game opens paused and plays out exactly as the saved one would have. Quitting or loading asks first if you have unsaved progress. Saves live in `%APPDATA%\Godot\app_userdata\The Biosphere Project\saves` on Windows.
 - **Settings:** fullscreen, VSync, interface scale, autosave, edge scrolling, master volume (ready for when there's sound). They save to `settings.cfg` next to the saves folder.
 - **New Biosphere screen:** seed (any text or number), difficulty preset, and Factorio-style sliders for map size, dome size, terrain roughness, water, fertile soil, frequency, patch size and richness of each resource (stone, iron, copper, xeno-crystal, bio-resin), starting area richness, hive density and distance, starting crew and day length. A live preview redraws as you move sliders. The **map string** packs the seed and every slider into one line you can share.
 - **The Biosphere:** a circular dome with the shield generator in the middle, 2 to 5 weak spots in the shield (by difficulty), alien hives outside, richer deposits outside the dome. About 4 small patches each of **wild grain** (yellow), **wild fruit** (pink) and **wild vegetables** (green) grow inside the shield at landfall: pick them with Harvest by hand (M). They count as normal grain, fruit and vegetables and never grow back. Unbuildable rock is about half what it was.
@@ -72,6 +72,15 @@ You can also build from a terminal with `dotnet build`.
 
 - **Earth (K):** Director Hale sets a quota (2-3 resources and a deadline; the first is small and due in 4 days, later ones grow and move up to refined goods). Build a **Launch Pad** (Logistics): haulers load what the quota and any accepted special offers still need (up to 200 items) and it launches on its own once everything is loaded, or press Launch now. The rocket takes 90 s to come back. Meeting a quota raises reputation (more if early) and lands a supply drop at the pad. Missing one costs reputation, less if you shipped part of it. Earth starts **Friendly (60/100)**. Now and then at dawn Earth makes a **special offer** that lasts a day (colonists, refined copper, rations or blueprints in exchange for a shipment); accept it in the Earth panel. Below 25 reputation aid is suspended (no drops, no offers). Below 15, a missed quota gets the shield's power cut for a night: the whole dome edge opens, not just the weak spots.
 - **Research (T):** build **The A.R.C.** (one only, needs power) and a **Research Facility** (one only, 3 colonists, bio-resin, low power, upgradable to level 3). Only colonists can do research. Facilities make **Blueprints**; gather them to a warehouse and haulers carry them to the A.R.C., which studies one every 3 s toward the tech you picked. Tier 1 techs: Animal Husbandry (Stable), Power Transformers (a pole with twice the coverage and wire reach), Smelting II and III (smelter upgrades), Research Methods and Advanced Research Methods (facility upgrades), Turret Calibration (+25% turret damage). A tier opens once the one before it is maxed out. Tiers 2 to 5 (Schematics, DNA samples, Fission cells, Alien technology) are listed so you can see the tree, but aren't playable yet.
+- **Mechs (Mechs tab):** research **Worker Mechs** or **Battle Mechs** to unlock their bays (refined iron + refined copper). Each bay holds one mech and is its home, charger and workshop: it draws power day and night, and haulers keep it stocked with refined iron (2 per shift for upkeep, 1 per 40 health for repairs). No power or no parts and the mech powers down. Repairs only happen in the bay after a shift. **Level 1 mechs need a colonist pilot** (the bay's one worker, who rides inside); levels 2 and 3 (Mech Autonomy, Mech Mk III) run on their own. Mechs can cross the shield; colonists still can't. No hard cap: upkeep is the limit.
+  - **Worker mech** (day shift): click it, then right-click a building to have it run it by day. It counts as 10 colonists there, so colonists are freed up (not research: mechs can't research). Right-click a harvest zone and it drills it at drill speed, 100 a load. Right-click open ground and it does logistics: hauling 100 a trip, building and repairs (3x a colonist). Level 2: 1.5x work and move speed. Level 3 (Work Horse): half the power.
+  - **Battle mech** (night shift): goes out at dusk and fights aliens in range on its own; right-click the map to set a guard post (inside or outside the shield) it returns to every night. Level 1 machine gun, level 2 rocket pods (blast damage), level 3 laser. One support module: heavy armor (+50% health, slower), hotshot (+30% damage) or greased & tuned (faster fire and movement). Pick the weapon and module for the next upgrade (free) in the bay's panel, or refit any time for 10 refined iron + 10 refined copper and 20 s in the bay. A destroyed mech is rebuilt by its bay from parts; a pilot inside the shield crawls out hurt, one outside is lost.
+
+![Worker mech selected, with its pilot on board](docs/mech-worker.png)
+
+![Battle mech panel: loadout for the next upgrade and refits](docs/mech-bay.png)
+
+![Battle mech at its guard post during a raid, weapon range shown](docs/mech-battle.png)
 
 ## Controls
 
@@ -124,6 +133,7 @@ src/Sim/      Pure C# simulation. No Godot types, so it can be tested on its own
   Simulation*.cs     Fixed 20 ticks per second. 2x and 3x run more ticks, never bigger steps.
   Simulation.Logistics.cs  Items, storage and the job board (haul, build, upgrade, repair).
   Simulation.Fluids.cs     Pipe networks, pumps, tanks, drink stations.
+  Simulation.Mechs.cs      Mech bays, worker and battle mechs, pilots, upkeep, refits. Units (colonists and mechs) share the job code.
   PowerGrid.cs       Poles, wires, networks, batteries.
   FlowField.cs       One Dijkstra pass toward the shield generator steers every alien.
   Pathfinder.cs      A* for colonists.
@@ -165,14 +175,16 @@ These weren't decided yet, so they're best guesses:
 - **Carrying:** 15 items per trip. Default crew is 4 colonists.
 - **Needs:** a colonist eats about 3 food and drinks about 4 water per 12-minute day.
 - **Speed:** the game drops to 1x when a raid starts.
+- **Mechs (placeholders, all in `Simulation.Mechs.cs` and `BuildingDefs.cs`):** mech research sits in tier 1 for now (tier 2+ isn't playable yet). Worker bay 30 refined iron + 20 refined copper, 20 kW (10 kW at level 3). Battle bay 40 refined iron + 20 refined copper, 25 kW. Worker mech 300 health, battle mech 700 (+100 / +150 a level). Machine gun range 8, 30 damage/s; rockets range 10, 40 per shot in a 1.8-tile blast every 1.5 s; laser range 11, 80 damage/s. Worker mechs work dawn to dusk, battle mechs dusk to dawn. A mech won't go out below 30% health. Pilots come home for a break when hungry, thirsty or exhausted. Battle mech pilots sleep by day.
 
 ## Dev flags
 
 Pass these after `--` on the Godot command line (or in Project Settings > Run > Main Run Args) to skip straight into a game for testing:
 `--autostart --seed=TEXT --demo --run=120 --tool=priority --focus=Farm --speed=3 --skip-to=0.69 --day=4 --zoom=0.5 --select=Smelter --overlay --screenshot=out.png --shot-delay=5`.
+Mechs: `--mechs` (powered worker and battle bays), `--mech-work` (worker mech on the first harvest zone), `--mech-guard`, `--select-mech=worker|battle`.
 Saves: `--save=NAME` (after setup), `--load=NAME`, `--title=load|settings|delete`, `--pause=menu|save|load|settings`.
 See `src/DevFlags.cs`.
 
 ## Not in this prototype yet
 
-Mechs, conveyors, buildings that take piped water, research tiers 2 to 5, Line-Man depot and the train, ironman mode, sound, and real art.
+Conveyors, buildings that take piped water, research tiers 2 to 5, Line-Man depot and the train, ironman mode, sound, and real art.

@@ -88,6 +88,20 @@ public sealed class Building
     public float Cooldown;
     public bool AutoLaunch = true;
 
+    // ---- Mech bays
+    /// <summary>Workshop job in progress: a refit (new weapon or module) or building a replacement mech.</summary>
+    public BayTask BayTask;
+    public float BayTaskProgress;
+    /// <summary>Loadout the refit (or the replacement mech) will get.</summary>
+    public MechWeapon RefitWeapon;
+    public MechModule RefitModule;
+    /// <summary>Loadout the battle mech switches to, free, when the bay is upgraded.</summary>
+    public MechWeapon UpgradeWeapon;
+    public MechModule UpgradeModule;
+    /// <summary>Worker mechs running this building this tick, and the speed bonus they give.</summary>
+    public int MechsPresent;
+    public float MechBoost = 1f;
+
     private static bool[] NewAccepts()
     {
         var a = new bool[(int)Res.Count];
@@ -121,6 +135,13 @@ public sealed class Building
     public bool IsFloor => Planned || Type is BType.Road or BType.Farm or BType.HarvestZone or BType.Pile;
     /// <summary>Order markers that are not real structures (harvest zones, piles on the ground).</summary>
     public bool IsFloorOrder => Type is BType.HarvestZone or BType.Pile;
+}
+
+public enum BayTask
+{
+    None,
+    Refit,
+    Rebuild,
 }
 
 public enum ColonistState
@@ -171,23 +192,22 @@ public sealed class Job
     public override string ToString() => Kind.ToString();
 }
 
-public sealed class Colonist
+/// <summary>
+/// Anything that walks the map and does jobs: colonists and mechs. Hauling,
+/// construction, repair and hand harvesting work on this, so a worker mech
+/// runs the same errands as a colonist.
+/// </summary>
+public abstract class Unit
 {
     public int Id;
     public string Name;
-    public string Backstory;
     public bool Alive = true;
 
     public float X, Y, PrevX, PrevY;
     public float Hp = 100f;
-    public float Food = 1f, Water = 1f, Rest = 1f;
-    /// <summary>0..1. Eating at a grocery store raises it, eating from a warehouse lowers it. Scales work and walking speed.</summary>
-    public float Morale = 0.6f;
 
     public ColonistState State;
     public string Activity = "Idle";
-    public int Workplace = -1;   // building id
-    public int Bed = -1;         // building id
     public Job Job;
     public Res CarryRes;
     public int CarryAmount;
@@ -195,7 +215,6 @@ public sealed class Colonist
     /// <summary>Manual harvest: the deposit tile being worked (-1 = none) and progress on the next item.</summary>
     public int HarvestTile = -1;
     public float HarvestProgress;
-    public bool Drafted;
     public bool HasOrder;
     public float OrderX, OrderY;
     public float AttackCooldown;
@@ -205,12 +224,75 @@ public sealed class Colonist
     public readonly List<int> Path = new();
     public int PathIndex;
     public int PathGoal = -1;
-    public float NeedRetryTimer;
-    /// <summary>Asleep inside a habitat (or the lander): hidden, and aliens can't reach them.</summary>
-    public bool Indoors;
     public float RepathTimer;
 
     public bool Moving => PathIndex < Path.Count;
+}
+
+public sealed class Colonist : Unit
+{
+    public string Backstory;
+    public float Food = 1f, Water = 1f, Rest = 1f;
+    /// <summary>0..1. Eating at a grocery store raises it, eating from a warehouse lowers it. Scales work and walking speed.</summary>
+    public float Morale = 0.6f;
+
+    public int Workplace = -1;   // building id
+    public int Bed = -1;         // building id
+    public bool Drafted;
+    public float NeedRetryTimer;
+    /// <summary>Asleep inside a habitat (or the lander), or riding in a mech: hidden, and aliens can't reach them.</summary>
+    public bool Indoors;
+}
+
+public enum MechKind
+{
+    Worker,
+    Battle,
+}
+
+public enum MechWeapon
+{
+    MachineGun,
+    Rockets,
+    Laser,
+}
+
+public enum MechModule
+{
+    None,
+    HeavyArmor,
+    Hotshot,
+    GreasedAndTuned,
+}
+
+/// <summary>
+/// A worker or battle mech. Each lives in its own bay, which powers it,
+/// stores its spare parts and repairs it between shifts. Level 1 mechs need
+/// a colonist pilot; levels 2 and 3 run on their own.
+/// </summary>
+public sealed class Mech : Unit
+{
+    public MechKind Kind;
+    /// <summary>The bay (building id) this mech belongs to.</summary>
+    public int Bay = -1;
+    public int Level = 1;
+    public float MaxHp;
+    /// <summary>Parked inside its bay: hidden, safe, charging and being repaired.</summary>
+    public bool Docked = true;
+    /// <summary>The colonist riding inside (-1 = none).</summary>
+    public int PilotId = -1;
+    /// <summary>Player order: stay in the bay even on shift.</summary>
+    public bool StandDown;
+    /// <summary>Worker mechs: the building it runs (-1 = logistics: hauling, building, repairs).</summary>
+    public int Assigned = -1;
+    /// <summary>Battle mechs: where it stands guard each night (set with a move order).</summary>
+    public bool HasGuard;
+    public float GuardX, GuardY;
+    public MechWeapon Weapon;
+    public MechModule Module;
+    /// <summary>Why it is not working (null = fine), shown in its panel.</summary>
+    public string Down;
+    public float RepairProgress;
 }
 
 public enum AlienKind

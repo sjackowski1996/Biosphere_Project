@@ -12,7 +12,7 @@ public sealed partial class Simulation
     // Manual harvesting (placeholders). A drill with a full crew makes 1 item every 3 s.
     public const int HandCarry = 10;                  // colonists carry this much before a warehouse trip
     public const float HandHarvestSeconds = 12f;      // per item, per colonist: slower than a drill
-    public const int MechCarry = 100;                 // worker mechs (not in the game yet)
+    public const int MechCarry = 100;                 // worker mechs: per harvest load and per hauling trip
     public const float MechHarvestSeconds = 3f;       // drill speed
 
     // Ground piles decay: a share per second plus a small fixed amount.
@@ -185,13 +185,13 @@ public sealed partial class Simulation
     /// time, and once carrying 10 (or the tile runs dry) take the load to the
     /// closest warehouse that accepts it.
     /// </summary>
-    private void DoHarvest(Colonist c, Building z)
+    private void DoHarvest(Unit c, Building z)
     {
         bool tileOk = c.HarvestTile >= 0 && ZoneAt[c.HarvestTile] == z.Id + 1 && Harvestable(c.HarvestTile);
         if (!tileOk) c.HarvestTile = PickHarvestTile(c, z);
 
         Res tileRes = c.HarvestTile >= 0 ? HarvestRes(c.HarvestTile) : Res.Count;
-        if (c.CarryAmount > 0 && (c.CarryAmount >= HandCarry || c.HarvestTile < 0 || tileRes != c.CarryRes))
+        if (c.CarryAmount > 0 && (c.CarryAmount >= HarvestCarry(c) || c.HarvestTile < 0 || tileRes != c.CarryRes))
         {
             DeliverHarvest(c);
             return;
@@ -215,8 +215,11 @@ public sealed partial class Simulation
         }
         z.WorkersPresent++;
         c.State = ColonistState.Working;
-        c.Activity = fishing ? $"Fishing from the shore ({c.CarryAmount}/{HandCarry})" : $"Harvesting {ResInfo.Name(tileRes).ToLowerInvariant()} by hand ({c.CarryAmount}/{HandCarry})";
-        c.HarvestProgress += Dt * MoraleFactor(c) * (c.Rest < 0.2f ? 0.6f : 1f) / (fishing ? FishSeconds : HandHarvestSeconds);
+        int carry = HarvestCarry(c);
+        string how = c is Mech ? "with the mech's drill" : "by hand";
+        c.Activity = fishing ? $"Fishing from the shore ({c.CarryAmount}/{carry})" : $"Harvesting {ResInfo.Name(tileRes).ToLowerInvariant()} {how} ({c.CarryAmount}/{carry})";
+        float seconds = c is Mech ? (fishing ? FishSeconds / 3f : MechHarvestSeconds) : (fishing ? FishSeconds : HandHarvestSeconds);
+        c.HarvestProgress += Dt * WorkFactor(c) / seconds;
         if (c.HarvestProgress < 1f) return;
         c.HarvestProgress = 0f;
         int got = fishing ? 1 : Map.TakeFromDeposit(c.HarvestTile, 1);
@@ -225,7 +228,7 @@ public sealed partial class Simulation
         c.CarryAmount += got;
     }
 
-    private int PickHarvestTile(Colonist c, Building z)
+    private int PickHarvestTile(Unit c, Building z)
     {
         // One worker per tile: prefer tiles nobody else is on, then the closest.
         int best = -1;
@@ -236,6 +239,8 @@ public sealed partial class Simulation
             bool taken = false;
             foreach (var o in Colonists)
                 if (o != c && o.Alive && o.HarvestTile == i) { taken = true; break; }
+            foreach (var o in Mechs)
+                if (o != c && o.Alive && o.HarvestTile == i) { taken = true; break; }
             float d = Dist2(c.X, c.Y, i % Map.W + 0.5f, i / Map.W + 0.5f) + (taken ? 1e6f : 0f);
             if (d < bestScore) { bestScore = d; best = i; }
         });
@@ -243,7 +248,7 @@ public sealed partial class Simulation
     }
 
     /// <summary>Takes a carried load (from harvesting) to the closest warehouse that accepts it.</summary>
-    private void DeliverHarvest(Colonist c)
+    private void DeliverHarvest(Unit c)
     {
         CollectWarehouses();
         var w = NearestWarehouse(c.X, c.Y, b => WarehouseTakes(b, c.CarryRes));
@@ -308,6 +313,7 @@ public sealed partial class Simulation
             if (b.Planned || b.UnderConstruction) { Deconstruct(b); n++; continue; }
             if (b.UpgradePending) { CancelUpgrade(b); n++; }
             if (b.RepairOrdered) { SetRepairOrder(b, false); n++; }
+            if (b.BayTask == BayTask.Refit) { CancelRefit(b); n++; }
         }
         _boardTimer = 0;
         return n;
@@ -422,6 +428,10 @@ public sealed partial class Simulation
         foreach (var c in Colonists)
             if (c.Alive && !c.Indoors && (int)MathF.Floor(c.X) == tx && (int)MathF.Floor(c.Y) == ty) people++;
         if (people > 0) sb.Append($"\n{people} colonist{(people > 1 ? "s" : "")} here");
+        int mechs = 0;
+        foreach (var m in Mechs)
+            if (m.Alive && !m.Docked && (int)MathF.Floor(m.X) == tx && (int)MathF.Floor(m.Y) == ty) mechs++;
+        if (mechs > 0) sb.Append($"\n{mechs} mech{(mechs > 1 ? "s" : "")} here");
         int aliens = 0;
         foreach (var a in Aliens)
             if (a.Alive && (int)MathF.Floor(a.X) == tx && (int)MathF.Floor(a.Y) == ty) aliens++;

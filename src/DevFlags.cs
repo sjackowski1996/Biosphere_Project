@@ -34,6 +34,10 @@ namespace Biosphere;
 ///   --load=NAME            open the title screen's newest save of this name instead of --autostart
 ///   --title=load|settings|delete  open a title screen panel (delete: the first save's delete confirm)
 ///   --pause=save|load|settings  open the pause menu's save list, load list or settings
+///   --mechs                research mechs and add a powered worker bay and battle bay (before --run)
+///   --mech-work            after --run, put the worker mech on the first harvest zone (use with --harvest)
+///   --mech-guard           after --run, give the battle mech a guard post a few tiles out from its bay
+///   --select-mech=worker|battle  after --run, select that mech
 /// </summary>
 public static class DevFlags
 {
@@ -70,11 +74,18 @@ public static class DevFlags
             if (args.ContainsKey("food")) DemoFood(game.Sim);
             if (args.ContainsKey("research")) DemoResearch(game.Sim);
             if (args.ContainsKey("earth")) DemoEarth(game.Sim);
+            if (args.ContainsKey("mechs")) DemoMechs(game.Sim);
             if (args.TryGetValue("run", out var run))
             {
                 int ticks = (int)(float.Parse(run, System.Globalization.CultureInfo.InvariantCulture) * Simulation.TickRate);
                 for (int i = 0; i < ticks && !game.Sim.IsGameOver; i++) { game.Sim.Tick(); game.Sim.PendingShots.Clear(); }
             }
+            if (args.ContainsKey("mech-work"))
+                foreach (var b in game.Sim.Buildings)
+                    if (b != null && b.Alive && b.Type == BType.HarvestZone && game.Sim.Mechs.Find(m => m.Kind == MechKind.Worker) is { } wm)
+                    { game.Sim.SetDesiredWorkers(b, 0); game.Sim.AssignMech(wm, b); break; }
+            if (args.ContainsKey("mech-guard") && game.Sim.Mechs.Find(m => m.Kind == MechKind.Battle) is { } gm && game.Sim.GetBuilding(gm.Bay) is { } gbay)
+                game.Sim.OrderMechMove(gm, gbay.CenterX + 6, gbay.CenterY + 4);
             if (args.TryGetValue("skip-to", out var t)) game.Sim.Day.TimeOfDay = float.Parse(t, System.Globalization.CultureInfo.InvariantCulture);
             if (args.TryGetValue("day", out var day)) game.Sim.Day.Day = int.Parse(day);
             if (args.TryGetValue("tool", out var tool))
@@ -109,6 +120,15 @@ public static class DevFlags
             if (args.TryGetValue("select", out var sel) && Enum.TryParse<BType>(sel, true, out var selType))
                 foreach (var b in game.Sim.Buildings)
                     if (b != null && b.Type == selType) { game.SelectBuilding(b); break; }
+            if (args.TryGetValue("select-mech", out var sm))
+            {
+                var kind = sm == "battle" ? MechKind.Battle : MechKind.Worker;
+                if (game.Sim.Mechs.Find(m => m.Kind == kind) is { } pick)
+                {
+                    game.SelectMech(pick);
+                    game.JumpTo(pick.Docked && game.Sim.GetBuilding(pick.Bay) is { } pb ? pb.CenterX : pick.X, pick.Docked && game.Sim.GetBuilding(pick.Bay) is { } pb2 ? pb2.CenterY : pick.Y);
+                }
+            }
             if (args.TryGetValue("zoom", out var z))
             {
                 var cam = game.GetNode<Godot.Camera2D>("Camera");
@@ -322,6 +342,23 @@ public static class DevFlags
         sim.Lander.Store.Add(Res.Resin, 80);
         sim.GrantTech(Techs.Smelting2);
         sim.SetResearch(Techs.Husbandry);
+    }
+
+    private static void DemoMechs(Simulation sim)
+    {
+        sim.GrantTech(Techs.WorkerMechs);
+        sim.GrantTech(Techs.BattleMechs);
+        sim.GrantTech(Techs.MechAutonomy);
+        var s = sim.Lander.Store;
+        s.Add(Res.RefIron, 150); s.Add(Res.RefCopper, 80); s.Add(Res.Resin, 80);
+        var store = PlaceAround(sim, BType.Warehouse, 5);
+        var wbay = PlaceAround(sim, BType.WorkerBay, 7);
+        var bbay = PlaceAround(sim, BType.BattleBay, 7);
+        var burner = PlaceAround(sim, BType.BiomassBurner, 6);
+        ConnectPower(sim, wbay);
+        ConnectPower(sim, bbay);
+        ConnectPower(sim, burner);
+        _ = store;
     }
 
     private static void DemoEarth(Simulation sim)

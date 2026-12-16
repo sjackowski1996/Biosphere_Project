@@ -139,6 +139,8 @@ public partial class FxLayer : Node2D
                 DrawDashedLine(p, new Vector2(c.OrderX * T, c.OrderY * T), new Color(Palette.Soldier, 0.5f), 1f, 4f);
         }
 
+        DrawMechs(sim, font);
+
         // Box select.
         if (_game.BoxSelecting)
         {
@@ -315,6 +317,65 @@ public partial class FxLayer : Node2D
             DrawRect(box, col, false, 1.5f);
             DrawString(font, new Vector2(box.Position.X, box.Position.Y + 13), text, HorizontalAlignment.Center, box.Size.X, 12, col);
         }
+    }
+
+    /// <summary>
+    /// Mechs out of their bays: a chunky body in the mech's colour with a letter
+    /// (W or B), a health bar once damaged, and for the selected one its weapon
+    /// range, guard post or assigned building. Placeholder art.
+    /// </summary>
+    private void DrawMechs(Simulation sim, Font font)
+    {
+        const float T = Palette.TileSize;
+        foreach (var m in sim.Mechs)
+        {
+            if (!m.Alive || m.Docked) continue;
+            var p = new Vector2(m.X * T, m.Y * T);
+            bool battle = m.Kind == MechKind.Battle;
+            var col = battle ? Palette.BattleMech : Palette.WorkerMech;
+            if (m.Down != null) col = col.Darkened(0.5f);
+            float half = battle ? 11f : 9f;
+            var body = new Rect2(p.X - half, p.Y - half, half * 2, half * 2);
+            DrawRect(body.Grow(2), new Color(0, 0, 0, 0.85f));
+            DrawRect(body, col);
+            DrawRect(body.Grow(-3), col.Darkened(0.35f), false, 2f);
+            if (m.CarryAmount > 0) DrawRect(new Rect2(p.X - 4, p.Y - 4, 8, 8), Palette.ResColor(m.CarryRes));
+            DrawString(font, new Vector2(body.Position.X, p.Y + 5), battle ? "B" : "W", HorizontalAlignment.Center, body.Size.X, 13, Colors.Black);
+            if (m.PilotId >= 0) DrawCircle(new Vector2(body.End.X - 3, body.Position.Y + 3), 3f, Palette.Colonist);
+            if (m.Hp < m.MaxHp - 0.5f)
+            {
+                var bar = new Rect2(body.Position.X, body.Position.Y - 6, body.Size.X, 3);
+                DrawRect(bar, new Color(0, 0, 0, 0.8f));
+                DrawRect(new Rect2(bar.Position, new Vector2(bar.Size.X * Mathf.Clamp(m.Hp / m.MaxHp, 0, 1), 3)), m.Hp < m.MaxHp * 0.3f ? Palette.Bad : Palette.Good);
+            }
+        }
+
+        var sel = _game.SelectedMech;
+        if (sel == null || !sel.Alive) return;
+        var bay = sim.GetBuilding(sel.Bay);
+        var at = sel.Docked && bay != null ? new Vector2(bay.CenterX * T, bay.CenterY * T) : new Vector2(sel.X * T, sel.Y * T);
+        var accent = sel.Kind == MechKind.Battle ? Palette.BattleMech : Palette.WorkerMech;
+        DrawArc(at, 16, 0, Mathf.Tau, 24, Colors.White, 2f, true);
+        if (sel.Kind == MechKind.Battle)
+        {
+            var gun = sim.GunOf(sel);
+            if (!sel.Docked) DrawArc(at, gun.Range * T, 0, Mathf.Tau, 64, new Color(accent, 0.55f), 1.5f, true);
+            if (sel.HasGuard)
+            {
+                var g = new Vector2(sel.GuardX * T, sel.GuardY * T);
+                DrawDashedLine(at, g, new Color(accent, 0.6f), 1.5f, 5f);
+                DrawArc(g, 7, 0, Mathf.Tau, 16, accent, 2f, true);
+                DrawLine(g + new Vector2(-5, 0), g + new Vector2(5, 0), accent, 1.5f);
+                DrawLine(g + new Vector2(0, -5), g + new Vector2(0, 5), accent, 1.5f);
+                if (at.DistanceTo(g) > 2.5f * T) DrawString(font, g + new Vector2(-40, -10), "Guard post", HorizontalAlignment.Center, 80, 11, accent);
+            }
+        }
+        else if (sel.Assigned >= 0 && sim.GetBuilding(sel.Assigned) is { Alive: true } work)
+        {
+            DrawDashedLine(at, new Vector2(work.CenterX * T, work.CenterY * T), new Color(accent, 0.6f), 1.5f, 5f);
+            DrawRect(new Rect2(work.X * T - 2, work.Y * T - 2, work.W * T + 4, work.H * T + 4), accent, false, 2f);
+        }
+        if (bay != null) DrawRect(new Rect2(bay.X * T - 3, bay.Y * T - 3, bay.W * T + 6, bay.H * T + 6), new Color(accent, 0.7f), false, 1.5f);
     }
 
     /// <summary>Outlines the outer edges of a painted shape (farms).</summary>

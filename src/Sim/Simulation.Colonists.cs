@@ -25,6 +25,7 @@ public sealed partial class Simulation
         foreach (var c in list)
         {
             if (!c.Alive || c.Drafted == drafted) continue;
+            if (drafted && MechRiddenBy(c) != null) continue; // already fighting, inside a mech
             c.Drafted = drafted;
             c.HasOrder = false;
             AbortJob(c);
@@ -59,9 +60,10 @@ public sealed partial class Simulation
 
     private void UpdateColonists()
     {
-        bool sleepTime = Day.Phase is DayPhase.Dusk or DayPhase.Night;
+        bool nightTime = Day.Phase is DayPhase.Dusk or DayPhase.Night;
 
-        foreach (var b in Buildings) if (b != null) b.WorkersPresent = 0;
+        foreach (var b in Buildings)
+            if (b != null) { b.WorkersPresent = 0; b.MechsPresent = 0; b.MechBoost = 1f; }
 
         foreach (var c in Colonists)
         {
@@ -72,6 +74,17 @@ public sealed partial class Simulation
             UpdateNeeds(c);
             if (!c.Alive) continue;
 
+            // Riding in a mech: hidden inside it; the mech decides when to come home.
+            if (MechRiddenBy(c) is { } ride)
+            {
+                c.Indoors = true;
+                c.X = c.PrevX = ride.X;
+                c.Y = c.PrevY = ride.Y;
+                c.State = ColonistState.Working;
+                c.Activity = ride.Down != null ? $"Piloting {ride.Name} ({ride.Down.ToLowerInvariant()})" : $"Piloting {ride.Name}: {ride.Activity}";
+                continue;
+            }
+
             if (c.Drafted)
             {
                 UpdateSoldier(c);
@@ -79,6 +92,8 @@ public sealed partial class Simulation
             }
 
             // 1. Sleep at night (or when exhausted). Unfinished jobs are dropped.
+            //    Battle mech pilots fly at night, so they sleep by day.
+            bool sleepTime = NightShift(c) ? Day.Phase == DayPhase.Day : nightTime;
             bool exhausted = c.Rest < 0.08f;
             bool wantsSleep = exhausted || (sleepTime && (c.State == ColonistState.Sleeping || c.Rest < 0.98f));
             if (c.State == ColonistState.Sleeping && !sleepTime && c.Rest > 0.3f) wantsSleep = false;
@@ -144,6 +159,11 @@ public sealed partial class Simulation
             var work = c.Workplace >= 0 ? GetBuilding(c.Workplace) : null;
             if (work != null && work.Operational)
             {
+                if (work.Def.IsMechBay)
+                {
+                    DoPilot(c, work);
+                    continue;
+                }
                 if (work.Type == BType.HarvestZone)
                 {
                     DoHarvest(c, work);
@@ -168,7 +188,11 @@ public sealed partial class Simulation
         }
     }
 
-    private bool SearchJob(Colonist c, Building ownWarehouse)
+    /// <summary>Pilots of level 1 battle mechs work nights.</summary>
+    private bool NightShift(Colonist c) =>
+        c.Workplace >= 0 && GetBuilding(c.Workplace) is { Type: BType.BattleBay, MaxWorkers: > 0 };
+
+    private bool SearchJob(Unit c, Building ownWarehouse)
     {
         c.JobSearchTimer -= Dt;
         if (c.JobSearchTimer > 0) return false;
@@ -291,7 +315,7 @@ public sealed partial class Simulation
     /// Walks a colonist toward a building. Returns true once it is next to it.
     /// The key identifies the goal so the path is only recomputed when it changes.
     /// </summary>
-    private bool MoveTowardBuilding(Colonist c, Building b, int margin, int key)
+    private bool MoveTowardBuilding(Unit c, Building b, int margin, int key)
     {
         int tx = (int)MathF.Floor(c.X), ty = (int)MathF.Floor(c.Y);
         if (tx >= b.X - margin && ty >= b.Y - margin && tx < b.X + b.W + margin && ty < b.Y + b.H + margin)
@@ -304,7 +328,7 @@ public sealed partial class Simulation
         {
             c.PathGoal = key;
             c.PathIndex = 0;
-            if (!Paths.Find(tx, ty, b.X, b.Y, b.W, b.H, margin, c.Path))
+            if (!PathsFor(c).Find(tx, ty, b.X, b.Y, b.W, b.H, margin, c.Path))
             {
                 c.RepathTimer = 3f;
                 // Unreachable: give the job up so someone else (or nobody) tries.
@@ -316,37 +340,55 @@ public sealed partial class Simulation
         return false;
     }
 
-    private bool MoveTowardPoint(Colonist c, float x, float y, int key)
+    private bool MoveTowardPoint(Unit c, float x, float y, int key)
     {
         if (Dist2(c.X, c.Y, x, y) < 0.04f) return true;
         int tx = (int)MathF.Floor(c.X), ty = (int)MathF.Floor(c.Y);
         int gx = (int)MathF.Floor(x), gy = (int)MathF.Floor(y);
         if (tx == gx && ty == gy)
         {
-            StepToward(c, x, y, ColonistSpeed);
+            StepToward(c, x, y, MoveSpeed(c));
             return false;
         }
         if (c.PathGoal != key || (!c.Moving && c.RepathTimer <= 0))
         {
             c.PathGoal = key;
             c.PathIndex = 0;
-            if (!Paths.Find(tx, ty, gx, gy, 1, 1, 0, c.Path)) { c.RepathTimer = 2f; c.HasOrder = false; }
+            if (!PathsFor(c).Find(tx, ty, gx, gy, 1, 1, 0, c.Path)) { c.RepathTimer = 2f; c.HasOrder = false; }
         }
         c.RepathTimer -= Dt;
         FollowPath(c);
         return false;
     }
 
-    private void FollowPath(Colonist c)
+    /// <summary>Walking speed in tiles per second: colonists slow down when tired, laden or unhappy.</summary>
+    private float MoveSpeed(Unit u)
+    {
+        if (u is Mech m) return MechMoveSpeed(m);
+        var c = (Colonist)u;
+        return ColonistSpeed * (c.Rest < 0.15f ? 0.6f : 1f) * (c.CarryAmount > 0 ? 0.85f : 1f) * MoraleFactor(c);
+    }
+
+    /// <summary>How fast a unit builds, repairs and harvests compared to a rested colonist at neutral morale.</summary>
+    private float WorkFactor(Unit u)
+    {
+        if (u is Mech m) return MechWorkSpeed(m);
+        var c = (Colonist)u;
+        return (c.Rest < 0.2f ? 0.6f : 1f) * MoraleFactor(c);
+    }
+
+    private Pathfinder PathsFor(Unit u) => u is Mech ? MechPaths : Paths;
+
+    private void FollowPath(Unit c)
     {
         if (!c.Moving) return;
-        float speed = ColonistSpeed * (c.Rest < 0.15f ? 0.6f : 1f) * (c.CarryAmount > 0 ? 0.85f : 1f) * MoraleFactor(c);
+        float speed = MoveSpeed(c);
         int next = c.Path[c.PathIndex];
         float nx = next % Map.W + 0.5f, ny = next / Map.W + 0.5f;
         if (StepToward(c, nx, ny, speed)) c.PathIndex++;
     }
 
-    private static bool StepToward(Colonist c, float x, float y, float speed)
+    private static bool StepToward(Unit c, float x, float y, float speed)
     {
         float dx = x - c.X, dy = y - c.Y;
         float d = MathF.Sqrt(dx * dx + dy * dy);

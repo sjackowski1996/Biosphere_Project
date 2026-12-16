@@ -468,6 +468,11 @@ public sealed partial class Simulation
                 if (PipeAt[i] > 0 && GetBuilding(PipeAt[i] - 1) is { } pipe) RemoveBuilding(pipe);
             }
         }
+        if (b.Def.IsMechBay) RemoveMechOf(b);
+        foreach (var m in Mechs)
+            if (m.Alive && m.Assigned == b.Id) m.Assigned = -1;
+        foreach (var m in Mechs)
+            if (m.Alive && m.Job != null && (m.Job.Target == b.Id || (m.Job.Source == b.Id && m.Job.Stage == 0))) AbortJob(m);
         Buildings[b.Id] = null;
         foreach (var c in Colonists)
         {
@@ -506,6 +511,7 @@ public sealed partial class Simulation
         }
         if (announce && b.W * b.H > 1)
             AddEvent(EventLevel.Good, $"{b.Def.Name} finished.", b.CenterX, b.CenterY);
+        if (b.Def.IsMechBay) OnBayCompleted(b);
     }
 
     // ------------------------------------------------------------------ upgrades, settings
@@ -513,7 +519,7 @@ public sealed partial class Simulation
     public Cost[] NextUpgradeCost(Building b) =>
         b?.Def.UpgradeCost == null || b.Level >= b.Def.MaxLevel ? null : b.Def.UpgradeCost[b.Level - 1];
 
-    public bool CanUpgrade(Building b) => b != null && b.Operational && !b.UpgradePending && NextUpgradeCost(b) != null && IsResearched(UpgradeTechFor(b));
+    public bool CanUpgrade(Building b) => b != null && b.Operational && !b.UpgradePending && b.BayTask == BayTask.None && NextUpgradeCost(b) != null && IsResearched(UpgradeTechFor(b));
 
     /// <summary>Orders an upgrade: haulers bring materials, then a colonist works on it.</summary>
     public void RequestUpgrade(Building b)
@@ -689,6 +695,8 @@ public sealed partial class Simulation
     {
         if (b.Def.PowerUse <= 0 || !b.Operational || b.Paused) return 0;
         if (b.Def.IsTurret || b.Def.Beds > 0) return b.Def.PowerUse;
+        // Bays power their mech around the clock (and their workshop while it builds one).
+        if (b.Def.IsMechBay) return MechOf(b) != null || b.BayTask == BayTask.Rebuild ? BayPower(b) : 0;
         if (b.Def.PumpRate > 0) return b.Status == BuildingStatus.Idle ? 0 : b.Def.PowerUse;
         if (b.Type == BType.Arc) return CurrentResearch != null ? b.Def.PowerUse : 0;
         // Production buildings draw only while they can work.
@@ -715,7 +723,7 @@ public sealed partial class Simulation
             }
 
             // Repairs happen only when the player orders them (nothing heals by itself).
-            if (b.RepairOrdered && !b.Repairing && !b.UpgradePending && b.Hp < b.Def.MaxHp - 0.5f && Time - b.LastDamagedTime > 3f)
+            if (b.RepairOrdered && !b.Repairing && !b.UpgradePending && b.BayTask == BayTask.None && b.Hp < b.Def.MaxHp - 0.5f && Time - b.LastDamagedTime > 3f)
             {
                 b.Repairing = true;
                 b.RepairProgress = 0;
@@ -739,6 +747,7 @@ public sealed partial class Simulation
             if (b.Type == BType.HarvestZone) { ZoneTick(b); continue; }
             if (b.Type == BType.Arc) { ArcTick(b); continue; }
             if (b.Type == BType.LaunchPad) { PadTick(b); continue; }
+            if (b.Def.IsMechBay) { BayTick(b); continue; }
             if (b.Def.Recipes == null) continue;
             ProduceTick(b);
         }
@@ -788,7 +797,7 @@ public sealed partial class Simulation
         SetStatus(b, status);
         if (status != BuildingStatus.Ok && status != BuildingStatus.LowPower) return;
 
-        float rate = staffing * power * b.SpeedMultiplier;
+        float rate = staffing * power * b.SpeedMultiplier * b.MechBoost;
         b.Progress += Dt * rate / recipe.Time;
         Pollution += def.Pollution * rate * Dt;
         if (b.Progress < 1f) return;
@@ -884,6 +893,7 @@ public sealed partial class Simulation
     private static int WorkPriority(BType t) => t switch
     {
         BType.Well => 0,
+        BType.WorkerBay or BType.BattleBay => 1,
         BType.Farm => 1,
         BType.Lander => 2,
         BType.Warehouse => 2,
@@ -918,6 +928,12 @@ public sealed partial class Simulation
                 : a.Id.CompareTo(b.Id);
         });
 
+        // Worker mechs assigned to a building stand in for 10 colonists each.
+        var mechCrew = new Dictionary<int, int>();
+        foreach (var m in Mechs)
+            if (m.Alive && m.Kind == MechKind.Worker && m.Assigned >= 0)
+                mechCrew[m.Assigned] = (mechCrew.TryGetValue(m.Assigned, out int mc) ? mc : 0) + MechWorkEquivalent;
+
         // How many workers each workplace should get (one each first, then fill up).
         var target = new Dictionary<int, int>();
         foreach (var w in workplaces) target[w.Id] = 0;
@@ -926,6 +942,7 @@ public sealed partial class Simulation
             foreach (var w in workplaces)
             {
                 int want = w.Paused ? 0 : w.DesiredWorkers;
+                if (mechCrew.TryGetValue(w.Id, out int byMechs)) want = Math.Max(0, want - byMechs);
                 if (pass == 0) want = Math.Min(want, 1);
                 int add = Math.Min(want - target[w.Id], budget);
                 if (add <= 0) continue;

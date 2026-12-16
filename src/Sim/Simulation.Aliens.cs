@@ -159,8 +159,8 @@ public sealed partial class Simulation
             if (tile < 0) { a.Alive = false; continue; }
             bool inside = Map.InDome[tile];
 
-            // 1. Colonists nearby: chase and bite.
-            Colonist prey = null;
+            // 1. Colonists (inside the dome) and mechs (anywhere) nearby: chase and bite.
+            Unit prey = null;
             float best = AlienAggroRange * AlienAggroRange;
             if (inside)
             {
@@ -171,6 +171,12 @@ public sealed partial class Simulation
                     if (d < best) { best = d; prey = c; }
                 }
             }
+            foreach (var m in Mechs)
+            {
+                if (!m.Alive || m.Docked) continue;
+                float d = Dist2(a.X, a.Y, m.X, m.Y);
+                if (d < best) { best = d; prey = m; }
+            }
             if (prey != null)
             {
                 if (best < 0.8f * 0.8f)
@@ -178,9 +184,14 @@ public sealed partial class Simulation
                     if (a.AttackCooldown <= 0)
                     {
                         a.AttackCooldown = a.AttackInterval;
-                        prey.Hp -= a.Damage;
                         PendingShots.Add(new Shot(a.X, a.Y, prey.X, prey.Y, true));
-                        if (prey.Hp <= 0) KillColonist(prey, "was killed by aliens");
+                        if (prey is Mech mech) DamageMech(mech, a.Damage);
+                        else
+                        {
+                            var victim = (Colonist)prey;
+                            victim.Hp -= a.Damage;
+                            if (victim.Hp <= 0) KillColonist(victim, "was killed by aliens");
+                        }
                     }
                     continue;
                 }

@@ -34,6 +34,8 @@ public enum BType
     ResearchFacility,
     LaunchPad,
     Transformer,
+    WorkerBay,
+    BattleBay,
 }
 
 /// <summary>Which occupancy grid a building uses. Pipes sit on their own layer, under other buildings and roads.</summary>
@@ -174,6 +176,8 @@ public sealed class BuildingDef
     public bool ColonistsOnly;
     /// <summary>Only one may exist.</summary>
     public bool Unique;
+    /// <summary>A mech bay: home, charger and workshop of one mech of this kind.</summary>
+    public MechKind? MechBay;
 
     // Storage
     public int StorageCapacity;  // items held in Store (output bin, warehouse, water)
@@ -192,6 +196,7 @@ public sealed class BuildingDef
     public bool IsPole => SupplyRadius > 0;
     public bool IsBattery => BatteryCapacity > 0;
     public bool IsTurret => TurretRange > 0;
+    public bool IsMechBay => MechBay != null;
     public bool BurnsFuel => FuelRes != Res.Count;
     public int MaxLevel => UpgradeCost == null ? 1 : UpgradeCost.Length + 1;
     /// <summary>Production buildings keep their output in a small bin until it's gathered.</summary>
@@ -200,7 +205,7 @@ public sealed class BuildingDef
 
 public static class BuildingDefs
 {
-    public static readonly string[] Categories = { "Colony", "Logistics", "Production", "Research", "Water", "Power", "Defense" };
+    public static readonly string[] Categories = { "Colony", "Logistics", "Production", "Research", "Water", "Power", "Defense", "Mechs" };
 
     private static readonly Dictionary<BType, BuildingDef> Defs = new();
     public static readonly List<BuildingDef> All = new();
@@ -447,6 +452,40 @@ public static class BuildingDefs
             Description = "Shoots aliens within 11 tiles. Needs power; fires slower when power runs short.",
             W = 2, H = 2, Cost = new[] { C(Res.RefIron, 15), C(Res.RefCopper, 8) }, BuildWork = 10, MaxHp = 500,
             PowerUse = 12, TurretRange = 11f, TurretDamage = 9f, TurretCooldown = 0.3f, BlocksColonists = true,
+        });
+
+        // ------------------------------------------------------------ mechs
+        Add(new BuildingDef
+        {
+            Type = BType.WorkerBay, Name = "Worker Mech Bay", Short = "W-BAY", Category = "Mechs",
+            Description = "Home of one worker mech: powers it all the time, keeps its spare parts (refined iron) and repairs it after each shift. " +
+                          "The mech works by day. Right-click a building with the mech selected to put it to work there (it does the work of about 10 colonists); " +
+                          "otherwise it hauls, builds and repairs. Level 1 needs a colonist pilot. Mechs can't do research.",
+            W = 2, H = 2, Cost = new[] { C(Res.RefIron, 30), C(Res.RefCopper, 20) }, BuildWork = 20, MaxHp = 450,
+            Workers = 1, PowerUse = 20, BlocksColonists = true, MechBay = MechKind.Worker, UpgradeWork = 20,
+            RequiresTech = Techs.WorkerMechs,
+            UpgradeCost = new[]
+            {
+                new[] { C(Res.RefIron, 30), C(Res.RefCopper, 20) },
+                new[] { C(Res.RefIron, 50), C(Res.RefCopper, 40), C(Res.RefStone, 20) },
+            },
+            UpgradeTech = new[] { Techs.MechAutonomy, Techs.MechMk3 },
+        });
+        Add(new BuildingDef
+        {
+            Type = BType.BattleBay, Name = "Battle Mech Bay", Short = "B-BAY", Category = "Mechs",
+            Description = "Home of one battle mech: powers it all the time, keeps its spare parts (refined iron) and repairs it after each shift. " +
+                          "The mech fights at night and can cross the shield. Right-click the map with it selected to set its guard post. " +
+                          "Level 1 needs a colonist pilot (who sleeps by day). Upgrades change the weapon: machine gun, rockets, laser.",
+            W = 2, H = 2, Cost = new[] { C(Res.RefIron, 40), C(Res.RefCopper, 20) }, BuildWork = 24, MaxHp = 600,
+            Workers = 1, PowerUse = 25, BlocksColonists = true, MechBay = MechKind.Battle, UpgradeWork = 20,
+            RequiresTech = Techs.BattleMechs,
+            UpgradeCost = new[]
+            {
+                new[] { C(Res.RefIron, 40), C(Res.RefCopper, 25) },
+                new[] { C(Res.RefIron, 60), C(Res.RefCopper, 40), C(Res.RefStone, 20) },
+            },
+            UpgradeTech = new[] { Techs.MechAutonomy, Techs.MechMk3 },
         });
         AddOrders();
     }
