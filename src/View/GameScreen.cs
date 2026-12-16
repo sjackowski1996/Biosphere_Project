@@ -303,6 +303,7 @@ public partial class GameScreen : Node2D
     }
     public void DevResearch() => _hud.ToggleResearch();
     public void DevEarth() => _hud.ToggleEarth();
+    public void DevHud(string which) => _hud.DevOpenStat(which);
     private bool _rightHeld;
     private ulong _rightDownAt;
     private const ulong InspectHoldMs = 250;

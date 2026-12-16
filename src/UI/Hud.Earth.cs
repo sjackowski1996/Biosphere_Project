@@ -16,7 +16,6 @@ public partial class Hud
     private Button _launchButton;
     private VBoxContainer _offerList;
     private string _offerKey;
-    private Label _earthStat;
 
     private void BuildEarth()
     {
@@ -157,15 +156,4 @@ public partial class Hud
     private readonly List<(SpecialOffer offer, Label label)> _offerLabels = new();
 
     /// <summary>Short Earth line for the top bar.</summary>
-    private void RefreshEarthStat()
-    {
-        var q = Sim.CurrentQuota;
-        string quota = q == null ? "no quota" : $"quota {(int)(q.Share * 100)}% · {TimeLeft(q.DueTime - Sim.Time)}";
-        string text = $"Earth {Sim.Standing} {Sim.Reputation:0} · {quota}";
-        if (Sim.ShieldDown) text = "SHIELD POWER CUT · " + text;
-        else if (Sim.ShutoffScheduled) text = "Shield cut tonight · " + text;
-        Ui.Set(_earthStat, text);
-        Ui.SetColor(_earthStat, Sim.ShieldDown || Sim.ShutoffScheduled || Sim.Reputation < EarthRules.PunishBelow ? Palette.Bad
-            : Sim.AidSuspended || (q != null && q.DueTime - Sim.Time < Sim.Day.DayLengthSeconds * 0.5f) ? Palette.Warn : Ui.Text);
-    }
 }

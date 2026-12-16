@@ -29,6 +29,8 @@ namespace Biosphere;
 ///   --fish                 order a fishing zone on the nearest shore water (before --run)
 ///   --food                 add a powered kitchen and a stable near the lander (before --run)
 ///   --research             add the A.R.C. and a Research Facility, pick a tech (before --run); --research-panel opens the panel
+///   --radar                add a Radar Tower by the lander (before --run)
+///   --hud=colonists|mechs|power|pollution|limits|res:Bread  open a HUD detail window
 ///   --earth                add a launch pad and two special offers (before --run); --earth-panel opens the panel
 ///   --save=NAME            after setup and --run, write a save with this name
 ///   --load=NAME            open the title screen's newest save of this name instead of --autostart
@@ -75,6 +77,7 @@ public static class DevFlags
             if (args.ContainsKey("research")) DemoResearch(game.Sim);
             if (args.ContainsKey("earth")) DemoEarth(game.Sim);
             if (args.ContainsKey("mechs")) DemoMechs(game.Sim);
+            if (args.ContainsKey("radar")) PlaceAround(game.Sim, BType.RadarTower, 3);
             if (args.TryGetValue("run", out var run))
             {
                 int ticks = (int)(float.Parse(run, System.Globalization.CultureInfo.InvariantCulture) * Simulation.TickRate);
@@ -116,6 +119,7 @@ public static class DevFlags
             if (args.ContainsKey("rules")) game.CallDeferred(View.GameScreen.MethodName.DevRules);
             if (args.ContainsKey("research-panel")) game.CallDeferred(View.GameScreen.MethodName.DevResearch);
             if (args.ContainsKey("earth-panel")) game.CallDeferred(View.GameScreen.MethodName.DevEarth);
+            if (args.TryGetValue("hud", out var hudWindow)) game.CallDeferred(View.GameScreen.MethodName.DevHud, hudWindow);
             if (args.ContainsKey("overlay")) game.CallDeferred(View.GameScreen.MethodName.TogglePowerOverlay);
             if (args.TryGetValue("select", out var sel) && Enum.TryParse<BType>(sel, true, out var selType))
                 foreach (var b in game.Sim.Buildings)

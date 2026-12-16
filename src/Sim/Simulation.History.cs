@@ -30,6 +30,8 @@ public sealed partial class Simulation
     /// <summary>Pollution added by each building type, and absorbed by the planet, per day.</summary>
     public readonly double[,] PollutionMade = new double[HistoryDays, BuildingDefs.TypeCount];
     public readonly double[] PollutionAbsorbed = new double[HistoryDays];
+    /// <summary>Refined iron mech bays used for upkeep and repairs, per day.</summary>
+    public readonly double[] MechPartsUsed = new double[HistoryDays];
 
     /// <summary>
     /// Storage room per item across the colony: for each warehouse that accepts it,
@@ -120,6 +122,7 @@ public sealed partial class Simulation
             NeedSamples[d] = from >= 0 ? NeedSamples[from] : 0;
             for (int i = 0; i < BuildingDefs.TypeCount; i++) PollutionMade[d, i] = from >= 0 ? PollutionMade[from, i] : 0;
             PollutionAbsorbed[d] = from >= 0 ? PollutionAbsorbed[from] : 0;
+            MechPartsUsed[d] = from >= 0 ? MechPartsUsed[from] : 0;
         }
         HistoryDay = newDay;
     }
@@ -206,6 +209,7 @@ public sealed partial class Simulation
             w.Write(NeedSamples[d]);
             for (int i = 0; i < BuildingDefs.TypeCount; i++) w.Write(PollutionMade[d, i]);
             w.Write(PollutionAbsorbed[d]);
+            w.Write(MechPartsUsed[d]);
         }
         int warehouses = 0;
         foreach (var b in Buildings) if (b != null) warehouses++;
@@ -234,8 +238,8 @@ public sealed partial class Simulation
             int samples = r.ReadInt32();
             if (keep) NeedSamples[d] = samples;
             for (int i = 0; i < types; i++) { double v = r.ReadDouble(); if (keep && i < BuildingDefs.TypeCount) PollutionMade[d, i] = v; }
-            double ab = r.ReadDouble();
-            if (keep) PollutionAbsorbed[d] = ab;
+            double ab = r.ReadDouble(), parts = r.ReadDouble();
+            if (keep) { PollutionAbsorbed[d] = ab; MechPartsUsed[d] = parts; }
         }
         int n = r.ReadInt32();
         var tmp = new int[(int)Res.Count];

@@ -406,6 +406,7 @@ public sealed partial class Simulation
             if (bay.Input[Res.RefIron] >= parts + 1e-6)
             {
                 bay.Input[Res.RefIron] -= parts;
+                MechPartsUsed[0] += parts;
                 m.Hp += heal;
                 repairing = true;
             }
@@ -428,6 +429,7 @@ public sealed partial class Simulation
 
         // Out on shift.
         bay.Input[Res.RefIron] -= MechServiceParts;
+        MechPartsUsed[0] += MechServiceParts;
         var (ex, ey) = BayExit(bay);
         m.Docked = false;
         m.X = m.PrevX = ex;
