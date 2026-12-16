@@ -6,6 +6,7 @@ public enum BuildingStatus
 {
     Ok,
     UnderConstruction,
+    Planned,
     NoPower,
     LowPower,
     NoWorkers,
@@ -27,6 +28,8 @@ public sealed class Building
     public bool Alive = true;
 
     public bool UnderConstruction;
+    /// <summary>A plan: an outline only. Nothing is hauled or built until the player starts the job.</summary>
+    public bool Planned;
     public float BuildProgress; // work-seconds done
 
     public int Level = 1;
@@ -62,6 +65,8 @@ public sealed class Building
 
     public bool UpgradePending;
     public float UpgradeProgress;
+    /// <summary>The player ordered a repair. Cleared once the building is back to full health.</summary>
+    public bool RepairOrdered;
     public bool Repairing;
     public float RepairProgress;
     public int FluidNetwork = -1;
@@ -144,6 +149,8 @@ public sealed class Colonist
     public float X, Y, PrevX, PrevY;
     public float Hp = 100f;
     public float Food = 1f, Water = 1f, Rest = 1f;
+    /// <summary>0..1. Eating at a grocery store raises it, eating from a warehouse lowers it. Scales work and walking speed.</summary>
+    public float Morale = 0.6f;
 
     public ColonistState State;
     public string Activity = "Idle";

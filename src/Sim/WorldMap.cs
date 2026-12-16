@@ -40,6 +40,8 @@ public sealed class WorldMap
     public readonly byte[] Ring;
     /// <summary>Water tiles with a finished road on them: walkable.</summary>
     public readonly bool[] Bridged;
+    /// <summary>Fertile soil: farms must sit on it. Denser near water.</summary>
+    public readonly bool[] Fertile;
 
     public float CenterX, CenterY, DomeRadius;
     public readonly List<Hive> Hives = new();
@@ -57,6 +59,7 @@ public sealed class WorldMap
         InDome = new bool[n];
         Ring = new byte[n];
         Bridged = new bool[n];
+        Fertile = new bool[n];
     }
 
     public int Count => W * H;

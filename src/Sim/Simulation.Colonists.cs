@@ -86,6 +86,13 @@ public sealed partial class Simulation
                 if (c.Job is { Kind: JobKind.Haul, Stage: 1 } && !exhausted) { RunJob(c); continue; }
                 if (c.Job is not { Kind: JobKind.Eat or JobKind.Drink }) AbortJob(c);
                 else { RunJob(c); continue; }
+                // Top up before bed so nobody wakes up parched.
+                if (c.State != ColonistState.Sleeping && !exhausted &&
+                    ((c.Water < 0.75f && TryClaimConsume(c, food: false)) || (c.Food < 0.75f && TryClaimConsume(c, food: true))))
+                {
+                    RunJob(c);
+                    continue;
+                }
                 DoSleep(c);
                 continue;
             }
@@ -116,10 +123,10 @@ public sealed partial class Simulation
             var work = c.Workplace >= 0 ? GetBuilding(c.Workplace) : null;
             if (work != null && work.Operational)
             {
-                if (work.Def.IsWarehouse)
+                if (work.Def.IsWarehouse || work.Def.IsShop)
                 {
                     if (SearchJob(c, work)) { RunJob(c); continue; }
-                    WaitAt(c, work, "Warehouse worker: nothing to gather nearby");
+                    WaitAt(c, work, work.Def.IsShop ? "Grocery clerk: shelves stocked" : "Warehouse worker: nothing to gather nearby");
                     continue;
                 }
                 DoWork(c, work);
@@ -143,8 +150,13 @@ public sealed partial class Simulation
     private void UpdateNeeds(Colonist c)
     {
         bool sleeping = c.State == ColonistState.Sleeping;
-        c.Food = Math.Clamp(c.Food - FoodDrain * Dt, 0, 1);
-        c.Water = Math.Clamp(c.Water - WaterDrain * Dt, 0, 1);
+        float drain = sleeping ? 0.5f : 1f; // slower metabolism while asleep
+        c.Food = Math.Clamp(c.Food - FoodDrain * drain * Dt, 0, 1);
+        // Morale slowly settles back toward neutral; hunger and thirst drag it down.
+        c.Morale += (0.5f - c.Morale) * 0.0005f * Dt;
+        if (c.Food <= 0.15f || c.Water <= 0.15f) c.Morale -= 0.004f * Dt;
+        c.Morale = Math.Clamp(c.Morale, 0f, 1f);
+        c.Water = Math.Clamp(c.Water - WaterDrain * drain * Dt, 0, 1);
 
         if (sleeping)
         {
@@ -281,7 +293,7 @@ public sealed partial class Simulation
     private void FollowPath(Colonist c)
     {
         if (!c.Moving) return;
-        float speed = ColonistSpeed * (c.Rest < 0.15f ? 0.6f : 1f) * (c.CarryAmount > 0 ? 0.85f : 1f);
+        float speed = ColonistSpeed * (c.Rest < 0.15f ? 0.6f : 1f) * (c.CarryAmount > 0 ? 0.85f : 1f) * MoraleFactor(c);
         int next = c.Path[c.PathIndex];
         float nx = next % Map.W + 0.5f, ny = next / Map.W + 0.5f;
         if (StepToward(c, nx, ny, speed)) c.PathIndex++;

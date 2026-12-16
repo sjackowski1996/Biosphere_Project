@@ -24,6 +24,7 @@ public enum BType
     WaterPump,
     WaterTank,
     DrinkStation,
+    GroceryStore,
 }
 
 /// <summary>Which occupancy grid a building uses. Pipes sit on their own layer, under other buildings and roads.</summary>
@@ -41,6 +42,7 @@ public enum Placement
     PumpRule,      // on water, touching land or a road
     NearWater,     // land within a few tiles of water
     PipeRule,      // land or a road tile, any building may sit on top
+    Fertile,       // every tile on fertile soil
 }
 
 public sealed class Recipe
@@ -95,6 +97,7 @@ public sealed class BuildingDef
     public bool IsFluid;         // joins the pipe network
     public bool IsWaterTank;     // counted in the top bar
     public bool DrinkSource;     // colonists drink here
+    public bool IsShop;          // grocery: its workers stock food from warehouses, colonists eat here
     public float PumpRate;       // water per second
 
     public float TurretRange, TurretDamage, TurretCooldown;
@@ -106,7 +109,7 @@ public sealed class BuildingDef
     public bool BurnsFuel => FuelRes != Res.Count;
     public int MaxLevel => UpgradeCost == null ? 1 : UpgradeCost.Length + 1;
     /// <summary>Production buildings keep their output in a small bin until it's gathered.</summary>
-    public bool HasOutputBin => !IsWarehouse && !IsFluid && !DrinkSource && StorageCapacity > 0;
+    public bool HasOutputBin => !IsWarehouse && !IsFluid && !DrinkSource && !IsShop && StorageCapacity > 0;
 }
 
 public static class BuildingDefs
@@ -145,6 +148,13 @@ public static class BuildingDefs
             W = 3, H = 3, Cost = new[] { C(Res.Stone, 30), C(Res.Iron, 10) }, BuildWork = 20, MaxHp = 400,
             Beds = 10, BlocksColonists = true,
         });
+        Add(new BuildingDef
+        {
+            Type = BType.GroceryStore, Name = "Grocery Store", Short = "FOOD", Category = "Colony",
+            Description = "Its 2 clerks fetch food from warehouses and stock the shelves (40). Colonists eat here, which is good for morale. Eating straight from a warehouse hurts morale.",
+            W = 2, H = 2, Cost = new[] { C(Res.Stone, 20), C(Res.Resin, 10) }, BuildWork = 12, MaxHp = 250,
+            Workers = 2, IsShop = true, StorageCapacity = 40, BlocksColonists = true,
+        });
 
         // ------------------------------------------------------------ logistics
         Add(new BuildingDef
@@ -165,8 +175,8 @@ public static class BuildingDefs
         Add(new BuildingDef
         {
             Type = BType.Farm, Name = "Farm", Short = "FARM", Category = "Production",
-            Description = "Grows food into a small bin (30). Needs 4 workers. Gather the food to a warehouse.",
-            W = 3, H = 3, Cost = new[] { C(Res.Stone, 10), C(Res.Resin, 5) }, BuildWork = 10, MaxHp = 150,
+            Description = "Grows food into a small bin (30). Must sit on fertile soil (dark loam, thickest by water). Needs 4 workers. Gather the food to a warehouse.",
+            W = 3, H = 3, Cost = new[] { C(Res.Stone, 10), C(Res.Resin, 5) }, BuildWork = 10, MaxHp = 150, Placement = Placement.Fertile,
             Workers = 4, Pollution = 0.02f, StorageCapacity = 30,
             Recipes = new[] { new Recipe { Name = "Grow food", Out = new[] { C(Res.Food, 6) }, Time = 8 } },
         });

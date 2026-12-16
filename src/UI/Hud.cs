@@ -50,8 +50,9 @@ public partial class Hud : CanvasLayer
     private Label _raidText;
     private PanelContainer _help, _pauseMenu, _gameOver;
     private Label _gameOverText;
-    private Button _powerButton, _draftButton, _gatherButton, _ungatherButton, _priorityButton;
-    private Label _brushLabel;
+    private Button _powerButton, _draftButton, _planButton, _startAllButton;
+    private readonly List<(Tool tool, Button button)> _toolButtons = new();
+    private Label _brushLabel, _morale;
 
     public void Init(GameScreen game) => _game = game;
 
@@ -63,6 +64,7 @@ public partial class Hud : CanvasLayer
 
         BuildTopBar();
         BuildBuildMenu();
+        BuildOrdersPanel();
         BuildInfoPanel();
         BuildLog();
         BuildRaidBanner();
@@ -139,6 +141,7 @@ public partial class Hud : CanvasLayer
         crew.AddChild(bPlus);
         vitals.AddChild(crew);
         _jobs = Stat(vitals, "Open jobs: deliveries to sites and buildings / gathers to storage");
+        _morale = Stat(vitals, "Average morale. Eating at a grocery store raises it; eating straight from a warehouse, hunger and thirst lower it. Morale speeds up (or slows down) work and walking.");
         _power = Stat(vitals, "Power: generated / wanted across all grids");
         _battery = Stat(vitals, "Battery charge across all grids");
         _pollution = Stat(vitals, "Pollution. The higher it is, the bigger the raids.");
@@ -179,7 +182,7 @@ public partial class Hud : CanvasLayer
             int binned = Sim.InBins.Whole(r);
             string where = r == Res.Water ? "in warehouses and water tanks" : "in warehouses";
             string tip = $"{ResInfo.Name(r)}: {amount} {where}\nChange: {(rate >= 0 ? "+" : "")}{rate:0}/min (at 1x)"
-                + (binned > 0 ? $"\n{binned} more waiting in building bins (not counted until gathered)" : "");
+                + (binned > 0 ? $"\n{binned} more in building bins and grocery shelves (not counted)" : "");
             if (chip.TooltipText != tip) chip.TooltipText = tip;
             bool low = (r == Res.Food || r == Res.Water) && amount < Sim.Population * 2;
             Ui.SetColor(label, low ? Palette.Bad : Ui.Text);
@@ -189,6 +192,11 @@ public partial class Hud : CanvasLayer
         Ui.Set(_pop, $"Colonists {Sim.Population}/{beds}");
         Ui.SetColor(_pop, beds < Sim.Population ? Palette.Warn : Ui.Text);
         Ui.Set(_builders, $"Crew {Sim.Crew}");
+        float morale = 0;
+        foreach (var c in Sim.Colonists) morale += c.Morale;
+        morale = Sim.Population > 0 ? morale / Sim.Population : 0;
+        Ui.Set(_morale, $"Morale {morale * 100:0}%");
+        Ui.SetColor(_morale, morale < 0.3f ? Palette.Bad : morale < 0.5f ? Palette.Warn : Ui.Text);
         Ui.Set(_jobs, $"Jobs {Sim.OpenDeliveries} deliver · {Sim.OpenGathers} gather");
 
         float gen = 0, demand = 0, stored = 0, cap = 0;
@@ -239,24 +247,6 @@ public partial class Hud : CanvasLayer
         header.AddChild(_draftButton);
         vbox.AddChild(header);
 
-        // Map tools: gather marks and the priority brush.
-        var tools = new HBoxContainer();
-        tools.AddThemeConstantOverride("separation", 6);
-        tools.AddChild(Ui.Label("ORDERS", Ui.SmallFont, Palette.Accent));
-        _gatherButton = Ui.Button("Gather (G)", () => _game.SetTool(Tool.Gather),
-            "Drag over tiles or click a building: items in its output bin get hauled to the nearest warehouse with space. Standing order.");
-        _ungatherButton = Ui.Button("Clear gather (C)", () => _game.SetTool(Tool.Ungather), "Drag or click to remove gather marks");
-        _priorityButton = Ui.Button("Priority (Q)", () => _game.SetTool(Tool.Priority),
-            "Paint job priority 1-10 on tiles. Colonists take higher-priority jobs first. Number keys pick the value (0 = 10).");
-        foreach (var b in new[] { _gatherButton, _ungatherButton, _priorityButton }) { b.ToggleMode = true; tools.AddChild(b); }
-        tools.AddChild(Ui.Button("-", () => _game.SetPriorityBrush(_game.PriorityBrush - 1), "Lower brush priority (-)"));
-        _brushLabel = Ui.Label("", Ui.FontSize);
-        _brushLabel.CustomMinimumSize = new Vector2(22, 0);
-        _brushLabel.HorizontalAlignment = HorizontalAlignment.Center;
-        tools.AddChild(_brushLabel);
-        tools.AddChild(Ui.Button("+", () => _game.SetPriorityBrush(_game.PriorityBrush + 1), "Higher brush priority (+)"));
-        vbox.AddChild(tools);
-
         var tabs = new HBoxContainer();
         tabs.AddThemeConstantOverride("separation", 4);
         vbox.AddChild(tabs);
@@ -292,6 +282,70 @@ public partial class Hud : CanvasLayer
             _buildButtons.Add((def, btn));
         }
         SetTab(_tab);
+    }
+
+    // ================================================================== orders panel
+
+    /// <summary>
+    /// Every player order in one place (bottom right): gather, priority,
+    /// planning and Start Job, repair. Map tools are drag-or-click.
+    /// </summary>
+    private void BuildOrdersPanel()
+    {
+        var v = new VBoxContainer { CustomMinimumSize = new Vector2(230, 0) };
+        v.AddThemeConstantOverride("separation", 5);
+        var panel = Ui.Panel(v);
+        panel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.BottomRight);
+        panel.GrowHorizontal = Control.GrowDirection.Begin;
+        panel.GrowVertical = Control.GrowDirection.Begin;
+        panel.OffsetRight = -6;
+        panel.OffsetBottom = -34;
+        _root.AddChild(panel);
+
+        v.AddChild(Ui.Label("ORDERS", Ui.SmallFont, Palette.Accent));
+        void ToolButton(Tool tool, string text, string tip)
+        {
+            var b = Ui.Button(text, () => _game.SetTool(tool), tip);
+            b.ToggleMode = true;
+            b.Alignment = HorizontalAlignment.Left;
+            v.AddChild(b);
+            _toolButtons.Add((tool, b));
+        }
+        ToolButton(Tool.Gather, "Gather (G)",
+            "Drag over tiles or click a building: items in its output bin get hauled to the nearest warehouse with space. Standing order.");
+        ToolButton(Tool.Ungather, "Clear gather (C)", "Drag or click to remove gather marks.");
+
+        var prio = new HBoxContainer();
+        prio.AddThemeConstantOverride("separation", 4);
+        var prioButton = Ui.Button("Priority (Q)", () => _game.SetTool(Tool.Priority),
+            "Paint job priority 1-10 on tiles. Colonists take higher-priority jobs first. Number keys pick the value (0 = 10).");
+        prioButton.ToggleMode = true;
+        prioButton.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        prioButton.Alignment = HorizontalAlignment.Left;
+        _toolButtons.Add((Tool.Priority, prioButton));
+        prio.AddChild(prioButton);
+        prio.AddChild(Ui.Button("-", () => _game.SetPriorityBrush(_game.PriorityBrush - 1), "Lower brush priority (-)"));
+        _brushLabel = Ui.Label("", Ui.FontSize);
+        _brushLabel.CustomMinimumSize = new Vector2(22, 0);
+        _brushLabel.HorizontalAlignment = HorizontalAlignment.Center;
+        prio.AddChild(_brushLabel);
+        prio.AddChild(Ui.Button("+", () => _game.SetPriorityBrush(_game.PriorityBrush + 1), "Higher brush priority (+)"));
+        v.AddChild(prio);
+
+        v.AddChild(new HSeparator());
+        _planButton = Ui.Button("Planning mode (V)", _game.TogglePlanMode,
+            "While on, buildings you place are only outlined on the ground. Nothing is hauled or built until you use Start Job on them.");
+        _planButton.ToggleMode = true;
+        _planButton.Alignment = HorizontalAlignment.Left;
+        v.AddChild(_planButton);
+        ToolButton(Tool.StartJob, "Start job (J)", "Drag over or click plans to have them built.");
+        _startAllButton = Ui.Button("Start all plans (N)", _game.StartAllPlans, "Turn every plan into a construction site.");
+        _startAllButton.Alignment = HorizontalAlignment.Left;
+        v.AddChild(_startAllButton);
+
+        v.AddChild(new HSeparator());
+        ToolButton(Tool.Repair, "Repair (E)",
+            "Drag over or click damaged buildings. The crew hauls repair materials and restores 25% health per step. Nothing repairs itself.");
     }
 
     private void SetTab(string tab)
@@ -342,11 +396,14 @@ public partial class Hud : CanvasLayer
             if (button.ButtonPressed != active) { button.ToggleMode = true; button.SetPressedNoSignal(active); }
         }
         _powerButton.SetPressedNoSignal(_game.PowerOverlayOn);
-        _gatherButton.SetPressedNoSignal(_game.CurrentTool == Tool.Gather);
-        _ungatherButton.SetPressedNoSignal(_game.CurrentTool == Tool.Ungather);
-        _priorityButton.SetPressedNoSignal(_game.CurrentTool == Tool.Priority);
+        foreach (var (tool, button) in _toolButtons) button.SetPressedNoSignal(_game.CurrentTool == tool);
+        _planButton.SetPressedNoSignal(_game.PlanMode);
         Ui.Set(_brushLabel, _game.PriorityBrush.ToString());
         Ui.SetColor(_brushLabel, MarksLayer.PriorityColor(_game.PriorityBrush));
+        int plans = Sim.PlanCount;
+        string startText = plans > 0 ? $"Start all plans: {plans} (N)" : "Start all plans (N)";
+        if (_startAllButton.Text != startText) _startAllButton.Text = startText;
+        _startAllButton.Disabled = plans == 0;
         bool anyDrafted = Sim.Colonists.Exists(c => c.Drafted);
         string draftText = _game.SelectedColonists.Count > 0
             ? (_game.SelectedColonists.Exists(c => !c.Drafted) ? "Draft selected (R)" : "Release selected (R)")
@@ -373,7 +430,7 @@ public partial class Hud : CanvasLayer
     {
         // The key includes construction state and level so the panel rebuilds when those change.
         var sb = _game.SelectedBuilding;
-        object target = sb != null ? (sb.Id, sb.UnderConstruction, sb.Level, sb.UpgradePending)
+        object target = sb != null ? (sb.Id, sb.UnderConstruction, sb.Level, sb.UpgradePending, sb.Planned)
             : _game.SelectedColonists.Count == 1 ? _game.SelectedColonists[0]
             : _game.SelectedColonists.Count > 1 ? (object)_game.SelectedColonists
             : null;
@@ -487,9 +544,17 @@ public partial class Hud : CanvasLayer
             });
             actions.AddChild(upgrade);
         }
+        if (b.Planned)
+            actions.AddChild(Ui.Button("Start job", () => Sim.StartPlans(b.X, b.Y, b.X, b.Y), "Have this plan built: materials get hauled, then the crew builds it."));
+        Button repair = null;
+        if (!b.UnderConstruction)
+        {
+            repair = Ui.Button("Repair", () => Sim.SetRepairOrder(b, !b.RepairOrdered), "Order a repair: materials are hauled here, then the crew restores 25% health per step.");
+            actions.AddChild(repair);
+        }
         if (def.Buildable)
-            actions.AddChild(Ui.Button(b.UnderConstruction ? "Cancel (Del)" : "Deconstruct (Del)", _game.DeconstructSelected,
-                b.UnderConstruction ? "Cancel and refund everything" : "Remove and refund half the cost"));
+            actions.AddChild(Ui.Button(b.Planned ? "Remove plan (Del)" : b.UnderConstruction ? "Cancel (Del)" : "Deconstruct (Del)", _game.DeconstructSelected,
+                b.Planned ? "Remove the outline" : b.UnderConstruction ? "Cancel and refund everything delivered" : "Remove and refund half the cost"));
         if (actions.GetChildCount() > 0) _info.AddChild(actions);
 
         _infoUpdate += () =>
@@ -508,6 +573,13 @@ public partial class Hud : CanvasLayer
             if (progress != null) progress.Value = b.Progress;
             if (workersLabel != null)
                 Ui.Set(workersLabel, $"Workers {b.WorkersPresent} here / {Sim.WorkersAssigned(b)} assigned / {b.DesiredWorkers} wanted (max {def.Workers})");
+            if (repair != null)
+            {
+                bool damaged = b.Hp < def.MaxHp - 0.5f;
+                string rt = b.RepairOrdered ? "Cancel repair" : "Repair";
+                if (repair.Text != rt) repair.Text = rt;
+                repair.Disabled = !b.RepairOrdered && !damaged;
+            }
             if (upgrade != null)
             {
                 upgrade.Disabled = !b.UpgradePending && !Sim.CanUpgrade(b);
@@ -554,7 +626,7 @@ public partial class Hud : CanvasLayer
         }
         else if (def.IsFluid && !b.UnderConstruction) sb.Append("\nNot on a pipe network.");
         if (def.PumpRate > 0) sb.Append($"\nPumps up to {def.PumpRate:0.#} water/s");
-        if (b.Repairing) sb.Append($"\nRepair ordered: materials are hauled in, then the crew restores 25% health per step.");
+        if (b.RepairOrdered) sb.Append(b.Repairing ? "\nRepairing: materials are hauled in, then the crew restores 25% health per step." : "\nRepair ordered: starts once it hasn't been hit for 3 seconds.");
         if (def.IsTurret) sb.Append($"\nRange {def.TurretRange:0} tiles · {def.TurretDamage / def.TurretCooldown:0} damage per second at full power");
         var (kind, amount) = Sim.DepositUnder(b);
         if (def.NeedsDeposit != null) sb.Append(kind == Deposit.None ? "\nNo deposit left underneath." : $"\nDeposit: {amount} {ResInfo.Name(Simulation.DepositToRes(kind)).ToLowerInvariant()} left");
@@ -585,7 +657,7 @@ public partial class Hud : CanvasLayer
         var sb = new StringBuilder();
         if (def.StorageCapacity > 0)
         {
-            string what = def.IsWarehouse ? "Stored" : def.HasOutputBin ? "Output bin" : "Water";
+            string what = def.IsWarehouse ? "Stored" : def.HasOutputBin ? "Output bin" : def.IsShop ? "On the shelves" : "Water";
             sb.Append($"{what} ({b.Store.Total():0}/{def.StorageCapacity}): {InvText(b.Store)}");
         }
         if (!b.Input.IsEmpty || b.CurrentRecipe is { In.Length: > 0 } || def.BurnsFuel)
@@ -666,6 +738,7 @@ public partial class Hud : CanvasLayer
         var food = Need("Food", Palette.ResColor(Res.Food));
         var water = Need("Water", Palette.ResColor(Res.Water));
         var rest = Need("Rest", new Color(0.7f, 0.6f, 1f));
+        var morale = Need("Morale", Palette.Accent);
         _info.AddChild(grid);
         var job = Ui.Label("", Ui.SmallFont, Palette.TextDim);
         _info.AddChild(job);
@@ -680,6 +753,8 @@ public partial class Hud : CanvasLayer
             food.Value = c.Food;
             water.Value = c.Water;
             rest.Value = c.Rest;
+            morale.Value = c.Morale;
+            morale.TooltipText = $"Morale {c.Morale * 100:0}%: work and walking at {Simulation.MoraleFactor(c) * 100:0}% speed";
             string work = c.Workplace >= 0 && Sim.GetBuilding(c.Workplace) is { } w ? w.Def.Name : "none";
             string bed = c.Bed >= 0 && Sim.GetBuilding(c.Bed) is { } bd ? bd.Def.Name : "none (sleeps rough)";
             string task = c.Job == null ? "" : $"\nTask: {JobText(c.Job)}";
@@ -812,7 +887,7 @@ public partial class Hud : CanvasLayer
 
     private void BuildHints()
     {
-        var l = Ui.Label("LMB select / place · drag box-select · RMB send / cancel · G gather · C clear gather · Q priority (0-9) · R draft · B build · P power · Space pause · 1-3 speed · F1 help",
+        var l = Ui.Label("LMB select / place · drag box-select · RMB send / cancel · G gather · C clear gather · Q priority · V plan · J start job · E repair · R draft · B build · P power · Space pause · 1-3 speed · F1 help",
             Ui.SmallFont, Palette.TextDim);
         l.AddThemeColorOverride("font_outline_color", Colors.Black);
         l.AddThemeConstantOverride("outline_size", 4);
@@ -847,7 +922,11 @@ public partial class Hud : CanvasLayer
             "Logistics: the top bar counts only what is in warehouses (and water tanks). Production buildings fill a small " +
             "output bin. Mark them with Gather (G) so the crew hauls the items to the nearest warehouse with space, " +
             "or staff a warehouse: its workers gather from bins nearby. Construction sites, upgrades and repairs get their " +
-            "materials hauled in first, then the crew works on a timer. Paint priority 1-10 with Q to decide what gets done first.\n\n" +
+            "materials hauled in first, then the crew works on a timer. Paint priority 1-10 with Q to decide what gets done first. " +
+            "All orders sit in the Orders panel (bottom right). Planning mode (V) lays out outlines only; Start Job (J) has them built. " +
+            "Damaged buildings, the shield generator included, only get fixed when you give the Repair order (E).\n\n" +
+            "Food: farms need fertile soil (dark loam, thickest by water). Colonists can eat straight from a warehouse, but it hurts morale. " +
+            "A Grocery Store's clerks stock it from the warehouses, and eating there lifts morale, which speeds up work and walking.\n\n" +
             "Water: colonists can't walk on water. Early on, build a well near water and staff it; colonists drink from it. " +
             "Later, put a pump on the shore (or at the end of a road built out over the water), pipe it to a water tank and to " +
             "drink stations. Colonists walk to drink stations to drink.\n\n" +
@@ -856,7 +935,7 @@ public partial class Hud : CanvasLayer
             "Turrets fire on their own. Press R to draft colonists, select them (drag a box) and right-click to place them. " +
             "They shoot anything within 7 tiles. Walls make aliens stop and chew.\n\n" +
             "Dawn: the weak spots seal and aliens outside retreat. Release your soldiers (R) so they get back to work. " +
-            "Damaged buildings (the shield generator first, at priority 9) get repaired with hauled materials. Colonists can never cross the shield.\n\n" +
+            "Colonists can never cross the shield.\n\n" +
             "Pollution from mines, smelters and burners makes raids bigger.\n\n" +
             "Camera: WASD/arrows to pan (Shift for fast), mouse wheel to zoom, middle mouse to drag, H to jump home.",
             Ui.FontSize);

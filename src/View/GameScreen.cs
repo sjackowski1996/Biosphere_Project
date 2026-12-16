@@ -14,6 +14,8 @@ public enum Tool
     Gather,     // mark tiles or a building: haul its items to storage
     Ungather,   // clear gather marks
     Priority,   // paint job priority 1-10
+    StartJob,   // turn plans into construction sites
+    Repair,     // order repairs on damaged buildings
 }
 
 /// <summary>
@@ -50,6 +52,8 @@ public partial class GameScreen : Node2D
     public BType? BuildType { get; private set; }
     public Tool CurrentTool { get; private set; } = Tool.Select;
     public int PriorityBrush { get; private set; } = 7;
+    /// <summary>When on, placing a building only leaves a plan outline.</summary>
+    public bool PlanMode { get; private set; }
     /// <summary>Tile rectangle being dragged by a gather or priority tool.</summary>
     public bool Marqueeing { get; private set; }
     public Rect2I MarqueeTiles { get; private set; }
@@ -218,6 +222,14 @@ public partial class GameScreen : Node2D
 
     public void SetPriorityBrush(int value) => PriorityBrush = Math.Clamp(value, 1, 10);
 
+    public void TogglePlanMode() => PlanMode = !PlanMode;
+
+    public void StartAllPlans()
+    {
+        int n = Sim.StartAllPlans();
+        if (n > 0) Sim.AddEvent(EventLevel.Info, $"Started {n} planned building{(n == 1 ? "" : "s")}.");
+    }
+
     public void SelectBuilding(Building b)
     {
         SelectedBuilding = b;
@@ -297,7 +309,7 @@ public partial class GameScreen : Node2D
         }
     }
 
-    private bool IsMarkTool => CurrentTool is Tool.Gather or Tool.Ungather or Tool.Priority;
+    private bool IsMarkTool => CurrentTool is Tool.Gather or Tool.Ungather or Tool.Priority or Tool.StartJob or Tool.Repair;
 
     private bool HandleKey(InputEventKey key)
     {
@@ -313,6 +325,10 @@ public partial class GameScreen : Node2D
             case Key.G: SetTool(Tool.Gather); return true;
             case Key.C: SetTool(Tool.Ungather); return true;
             case Key.Q: SetTool(Tool.Priority); return true;
+            case Key.J: SetTool(Tool.StartJob); return true;
+            case Key.E: SetTool(Tool.Repair); return true;
+            case Key.V: TogglePlanMode(); return true;
+            case Key.N: StartAllPlans(); return true;
             case Key.Equal:
             case Key.KpAdd:
                 SetPriorityBrush(PriorityBrush + 1); return true;
@@ -380,6 +396,8 @@ public partial class GameScreen : Node2D
             case Tool.Gather: Sim.SetGatherMark(rect.Position.X, rect.Position.Y, x1, y1, true); break;
             case Tool.Ungather: Sim.SetGatherMark(rect.Position.X, rect.Position.Y, x1, y1, false); break;
             case Tool.Priority: Sim.PaintPriority(rect.Position.X, rect.Position.Y, x1, y1, PriorityBrush); break;
+            case Tool.StartJob: Sim.StartPlans(rect.Position.X, rect.Position.Y, x1, y1); break;
+            case Tool.Repair: Sim.OrderRepair(rect.Position.X, rect.Position.Y, x1, y1, true); break;
         }
     }
 
@@ -403,7 +421,7 @@ public partial class GameScreen : Node2D
         if (IsMarkTool) { ApplyMarkTool(); return; }
         if (BuildType is BType bt)
         {
-            foreach (var (x, y) in _ghost) Sim.Place(bt, x, y);
+            foreach (var (x, y) in _ghost) Sim.Place(bt, x, y, PlanMode);
             UpdateGhost();
             return;
         }

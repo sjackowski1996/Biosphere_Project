@@ -16,6 +16,8 @@ public static class Palette
     public static readonly Color Sand = new(0.52f, 0.47f, 0.36f);
     public static readonly Color Rock = new(0.17f, 0.15f, 0.18f);
     public static readonly Color Water = new(0.11f, 0.24f, 0.36f);
+    public static readonly Color Fertile = new(0.29f, 0.22f, 0.13f);
+    public static readonly Color Plan = new(0.55f, 0.75f, 1.00f);
 
     public static readonly Color Stone = new(0.66f, 0.64f, 0.58f);
     public static readonly Color Iron = new(0.50f, 0.62f, 0.80f);
@@ -96,6 +98,7 @@ public static class Palette
         BuildingStatus.Ok => Good,
         BuildingStatus.LowPower or BuildingStatus.Idle or BuildingStatus.UnderConstruction
             or BuildingStatus.OutputFull or BuildingStatus.WaitingForMaterials => Warn,
+        BuildingStatus.Planned => Plan,
         _ => Bad,
     };
 
@@ -110,6 +113,7 @@ public static class Palette
         BuildingStatus.Depleted => "Deposit depleted",
         BuildingStatus.NoFuel => "Out of bio-resin fuel",
         BuildingStatus.Idle => b.Paused ? "Paused" : b.Def.PumpRate > 0 ? "Idle: nowhere to send water" : "Idle",
+        BuildingStatus.Planned => "Planned: use Start Job (J) to have it built",
         BuildingStatus.OutputFull => "Output bin full: mark it for Gather (G) or add warehouse workers",
         BuildingStatus.WaitingForMaterials => "Waiting for materials to be hauled here",
         _ => b.Status.ToString(),

@@ -12,6 +12,10 @@ namespace Biosphere.Sim;
 public sealed partial class Simulation
 {
     public const int CarryCapacity = 15;
+    private const float GroceryMorale = 0.12f, WarehouseMorale = -0.05f;
+
+    /// <summary>Work and walking speed from morale: 0.85x at 0, 1.15x at 1.</summary>
+    public static float MoraleFactor(Colonist c) => 0.85f + 0.3f * c.Morale;
     public const float WarehouseWorkerRange = 40f;
 
     private struct Offer
@@ -24,6 +28,7 @@ public sealed partial class Simulation
         public int Priority;
         public bool Gather;
         public bool Marked;  // gather order painted by the player
+        public bool Restock; // food for a grocery store: only its own clerks take it
         public float X, Y;
     }
 
@@ -46,7 +51,7 @@ public sealed partial class Simulation
             if (b == null || !b.Operational) continue;
             if (b.Def.IsWarehouse) Stock.AddAll(b.Store);
             else if (b.Def.IsWaterTank) Stock.Add(Res.Water, b.Store[Res.Water]);
-            else if (b.Def.HasOutputBin) InBins.AddAll(b.Store);
+            else if (b.Def.HasOutputBin || b.Def.IsShop) InBins.AddAll(b.Store);
         }
     }
 
@@ -90,6 +95,7 @@ public sealed partial class Simulation
     /// <summary>Materials a site, upgrade or repair still needs, or null if none.</summary>
     public Cost[] MaterialsTarget(Building b)
     {
+        if (b.Planned) return null;
         if (b.UnderConstruction) return b.Def.Cost;
         if (b.UpgradePending) return NextUpgradeCost(b);
         if (b.Repairing) return BuildingDefs.RepairStepCost(b.Def);
@@ -153,6 +159,14 @@ public sealed partial class Simulation
                 deliveries++;
             }
 
+            // Restock: grocery shelves, filled by the store's own clerks.
+            if (b.Operational && b.Def.IsShop && !b.Paused)
+            {
+                int need = (int)Math.Floor(b.Def.StorageCapacity - b.Store.Total() - b.StoreIncoming.Total());
+                if (need > 0 && b.Store.Total() + b.StoreIncoming.Total() <= b.Def.StorageCapacity * 0.67)
+                    _offers.Add(new Offer { Kind = JobKind.Haul, Target = b.Id, Res = Res.Food, Amount = need, Slot = Slot.Store, Priority = prio, Restock = true, X = b.CenterX, Y = b.CenterY });
+            }
+
             // Gather: output bins with something in them.
             if (b.Operational && b.Def.HasOutputBin)
             {
@@ -170,9 +184,14 @@ public sealed partial class Simulation
         OpenGathers = gathers;
     }
 
-    /// <summary>Finds and claims the best job for a colonist. Warehouse workers only gather into their own warehouse.</summary>
-    private bool TryClaimJob(Colonist c, Building ownWarehouse)
+    /// <summary>
+    /// Finds and claims the best job for a colonist. Warehouse workers only gather
+    /// into their own warehouse; grocery clerks only restock their own store.
+    /// </summary>
+    private bool TryClaimJob(Colonist c, Building own)
     {
+        Building ownWarehouse = own != null && own.Def.IsWarehouse ? own : null;
+        Building ownShop = own != null && own.Def.IsShop ? own : null;
         int bestIdx = -1;
         float bestScore = float.MinValue;
         Building bestSource = null, bestDest = null;
@@ -182,6 +201,8 @@ public sealed partial class Simulation
             var o = _offers[k];
             if (o.Amount <= 0) continue;
             if (ownWarehouse != null && !o.Gather) continue;
+            if (o.Restock != (ownShop != null)) continue;
+            if (ownShop != null && o.Target != ownShop.Id) continue;
             float score = o.Priority * 1000f - MathF.Sqrt(Dist2(c.X, c.Y, o.X, o.Y));
             if (score <= bestScore) continue;
             var target = GetBuilding(o.Target);
@@ -359,7 +380,11 @@ public sealed partial class Simulation
                 target.Reserved.Add(j.Res, -j.Amount);
                 int got = (int)Math.Min(j.Amount, Math.Floor(target.Store[j.Res] + 1e-6));
                 target.Store.Add(j.Res, -got);
-                if (eat) c.Food = Math.Min(1f, c.Food + 0.5f * got);
+                if (eat && got > 0)
+                {
+                    c.Food = Math.Min(1f, c.Food + 0.5f * got);
+                    c.Morale = Math.Clamp(c.Morale + (target.Def.IsShop ? GroceryMorale : WarehouseMorale), 0f, 1f);
+                }
                 else c.Water = Math.Min(1f, c.Water + 0.5f * got);
                 c.Job = null;
                 return false;
@@ -390,7 +415,7 @@ public sealed partial class Simulation
         }
         c.State = ColonistState.Building;
         c.Activity = $"{what} {b.Def.Name}";
-        float speed = c.Rest < 0.2f ? 0.6f : 1f;
+        float speed = (c.Rest < 0.2f ? 0.6f : 1f) * MoraleFactor(c);
 
         switch (j.Kind)
         {
@@ -423,7 +448,7 @@ public sealed partial class Simulation
                 b.RepairProgress = 0;
                 b.Materials.Clear();
                 b.Hp = Math.Min(b.Def.MaxHp, b.Hp + b.Def.MaxHp * 0.25f);
-                if (b.Hp >= b.Def.MaxHp * 0.999f) b.Repairing = false;
+                if (b.Hp >= b.Def.MaxHp * 0.999f) { b.Repairing = false; b.RepairOrdered = false; }
                 break;
         }
         BuildingsVisualVersion++;
@@ -443,9 +468,11 @@ public sealed partial class Simulation
         foreach (var b in Buildings)
         {
             if (b == null || !b.Operational) continue;
-            if (food ? !b.Def.IsWarehouse : !b.Def.DrinkSource) continue;
+            if (food ? !(b.Def.IsWarehouse || b.Def.IsShop) : !b.Def.DrinkSource) continue;
             if (Available(b, res) < 1) continue;
             float d = Dist2(c.X, c.Y, b.CenterX, b.CenterY);
+            // A stocked grocery store always wins over a warehouse (warehouse meals hurt morale).
+            if (food && !b.Def.IsShop) d += 1e7f;
             if (d < bestD) { bestD = d; best = b; }
         }
         if (best == null) return false;

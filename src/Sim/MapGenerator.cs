@@ -44,6 +44,7 @@ public static class MapGenerator
         PlaceHives(map, s, new Rng(Rng.Mix(seed, 9)));
         ClearAroundCenter(map);
         PlaceStarterPond(map, new Rng(Rng.Mix(seed, 11)));
+        PlaceFertileSoil(map, s, seed);
         return map;
     }
 
@@ -260,6 +261,49 @@ public static class MapGenerator
             if (dd < r) { map.Terrain[i] = Terrain.Water; map.Deposit[i] = Deposit.None; map.Amount[i] = 0; }
             else if (dd < r + 1.2f && map.Deposit[i] == Deposit.None) map.Terrain[i] = Terrain.Sand;
         }
+    }
+
+    /// <summary>
+    /// Fertile soil: smooth noise blobs, strongly boosted within a few tiles
+    /// of water so lakeshores are the best farmland. Never on rock, sand, water or ore.
+    /// </summary>
+    private static void PlaceFertileSoil(WorldMap map, MapSettings s, ulong seed)
+    {
+        if (s.Fertility <= 0.001f) return;
+        const int Reach = 9;
+        // Distance to the nearest water tile, capped at Reach (multi-source BFS).
+        var dist = new int[map.Count];
+        Array.Fill(dist, Reach + 1);
+        var queue = new Queue<int>();
+        for (int i = 0; i < map.Count; i++)
+            if (map.IsWater(i)) { dist[i] = 0; queue.Enqueue(i); }
+        while (queue.Count > 0)
+        {
+            int i = queue.Dequeue();
+            int d = dist[i] + 1;
+            if (d > Reach) continue;
+            int x = i % map.W, y = i / map.W;
+            if (x > 0 && dist[i - 1] > d) { dist[i - 1] = d; queue.Enqueue(i - 1); }
+            if (x < map.W - 1 && dist[i + 1] > d) { dist[i + 1] = d; queue.Enqueue(i + 1); }
+            if (y > 0 && dist[i - map.W] > d) { dist[i - map.W] = d; queue.Enqueue(i - map.W); }
+            if (y < map.H - 1 && dist[i + map.W] > d) { dist[i + map.W] = d; queue.Enqueue(i + map.W); }
+        }
+
+        var noise = new Noise2D(Rng.Mix(seed, 13));
+        float threshold = 0.47f - 0.2f * s.Fertility;
+        for (int y = 0; y < map.H; y++)
+        for (int x = 0; x < map.W; x++)
+        {
+            int i = map.Idx(x, y);
+            var t = map.Terrain[i];
+            if (t is Terrain.Rock or Terrain.Water || map.Deposit[i] != Deposit.None) continue;
+            float n = noise.Fbm(x * 0.06f, y * 0.06f, 3);
+            float shore = dist[i] <= Reach ? 1f - (dist[i] - 1) / (float)Reach : 0f;
+            if (n + 0.55f * shore > threshold) map.Fertile[i] = true;
+        }
+        // Sand right at the water's edge turns into rich silt too.
+        for (int i = 0; i < map.Count; i++)
+            if (map.Terrain[i] == Terrain.Sand && map.Fertile[i]) map.Terrain[i] = Terrain.Ground;
     }
 
     private static void ClearAroundCenter(WorldMap map)

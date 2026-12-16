@@ -7,7 +7,6 @@ public sealed partial class Simulation
 {
     public const int MaxWorkersPerSite = 3;
     public const int WellWaterRange = 4;
-    private const float RepairThreshold = 0.85f;
 
     // ------------------------------------------------------------------ placing
 
@@ -66,6 +65,10 @@ public sealed partial class Simulation
                 case Placement.NearWater:
                     if (Map.IsWater(i)) { reason = "On water"; return false; }
                     break;
+                case Placement.Fertile:
+                    if (Map.IsWater(i)) { reason = "On water"; return false; }
+                    if (!Map.Fertile[i]) { reason = "Needs fertile soil on every tile"; return false; }
+                    break;
                 case Placement.RoadRule:
                     if (Map.IsWater(i) && !TouchesLandOrRoad(tx, ty)) { reason = "Build out from the shore or another road"; return false; }
                     break;
@@ -120,12 +123,80 @@ public sealed partial class Simulation
     }
 
     /// <summary>Places a construction site. Haulers bring the materials, then builders work.</summary>
-    public Building Place(BType type, int x, int y)
+    public Building Place(BType type, int x, int y, bool plan = false)
     {
         if (!CanPlace(type, x, y, out _)) return null;
         var b = AddBuilding(type, x, y, built: false);
+        if (plan)
+        {
+            b.Planned = true;
+            b.Status = BuildingStatus.Planned;
+        }
         _boardTimer = 0;
         return b;
+    }
+
+    /// <summary>Start Job order: turns plans in a tile rectangle into real construction sites.</summary>
+    public int StartPlans(int x0, int y0, int x1, int y1)
+    {
+        if (x1 < x0) (x0, x1) = (x1, x0);
+        if (y1 < y0) (y0, y1) = (y1, y0);
+        int n = 0;
+        foreach (var b in Buildings)
+        {
+            if (b == null || !b.Alive || !b.Planned) continue;
+            if (b.X + b.Def.W - 1 < x0 || b.X > x1 || b.Y + b.Def.H - 1 < y0 || b.Y > y1) continue;
+            b.Planned = false;
+            b.Status = BuildingStatus.WaitingForMaterials;
+            n++;
+        }
+        if (n > 0) { BuildingsVisualVersion++; _boardTimer = 0; }
+        return n;
+    }
+
+    public int StartAllPlans() => StartPlans(0, 0, Map.W - 1, Map.H - 1);
+
+    public int PlanCount
+    {
+        get
+        {
+            int n = 0;
+            foreach (var b in Buildings) if (b != null && b.Alive && b.Planned) n++;
+            return n;
+        }
+    }
+
+    /// <summary>Repair order on (or off) for every damaged building touching a tile rectangle.</summary>
+    public int OrderRepair(int x0, int y0, int x1, int y1, bool on)
+    {
+        if (x1 < x0) (x0, x1) = (x1, x0);
+        if (y1 < y0) (y0, y1) = (y1, y0);
+        int n = 0;
+        foreach (var b in Buildings)
+        {
+            if (b == null || !b.Operational) continue;
+            if (b.X + b.Def.W - 1 < x0 || b.X > x1 || b.Y + b.Def.H - 1 < y0 || b.Y > y1) continue;
+            if (on && b.Hp >= b.Def.MaxHp - 0.5f) continue;
+            SetRepairOrder(b, on);
+            n++;
+        }
+        return n;
+    }
+
+    public void SetRepairOrder(Building b, bool on)
+    {
+        if (b == null || !b.Operational) return;
+        if (on && b.Hp >= b.Def.MaxHp - 0.5f) return;
+        if (b.RepairOrdered == on) return;
+        b.RepairOrdered = on;
+        if (!on && b.Repairing)
+        {
+            b.Repairing = false;
+            b.RepairProgress = 0;
+            ReturnMaterials(b);
+        }
+        BuildingsVisualVersion++;
+        _boardTimer = 0;
     }
 
     /// <summary>
@@ -384,6 +455,7 @@ public sealed partial class Simulation
         foreach (var b in Buildings)
         {
             if (b == null || !b.Alive) continue;
+            if (b.Planned) continue;
             if (b.UnderConstruction)
             {
                 var st = HasAll(b.Materials, b.Def.Cost) ? BuildingStatus.UnderConstruction : BuildingStatus.WaitingForMaterials;
@@ -391,8 +463,8 @@ public sealed partial class Simulation
                 continue;
             }
 
-            // Damaged buildings ask for repairs (the shield generator never heals by itself).
-            if (!b.Repairing && !b.UpgradePending && b.Hp < b.Def.MaxHp * RepairThreshold && Time - b.LastDamagedTime > 3f)
+            // Repairs happen only when the player orders them (nothing heals by itself).
+            if (b.RepairOrdered && !b.Repairing && !b.UpgradePending && b.Hp < b.Def.MaxHp - 0.5f && Time - b.LastDamagedTime > 3f)
             {
                 b.Repairing = true;
                 b.RepairProgress = 0;

@@ -22,11 +22,14 @@ You can also build from a terminal with `dotnet build`.
 
 ## What's in the prototype
 
-- **New Biosphere screen:** seed (any text or number), difficulty preset, and Factorio-style sliders for map size, dome size, terrain roughness, water, frequency, patch size and richness of each resource (stone, iron, copper, xeno-crystal, bio-resin), starting area richness, hive density and distance, starting crew and day length. A live preview redraws as you move sliders. The **map string** packs the seed and every slider into one line you can share.
+- **New Biosphere screen:** seed (any text or number), difficulty preset, and Factorio-style sliders for map size, dome size, terrain roughness, water, fertile soil, frequency, patch size and richness of each resource (stone, iron, copper, xeno-crystal, bio-resin), starting area richness, hive density and distance, starting crew and day length. A live preview redraws as you move sliders. The **map string** packs the seed and every slider into one line you can share.
 - **The Biosphere:** a circular dome with the shield generator in the middle, 2 to 5 weak spots in the shield (by difficulty), alien hives outside, richer deposits outside the dome.
-- **Building:** habitat, warehouse, road, farm, mine, resin harvester, smelter (recipes, upgrades to level 3, xeno-crystal at level 3), well, water pump, pipe, water tank, drink station, biomass burner, solar panel, battery, power pole, stone wall, gun turret. Walls, poles, roads and pipes drag out in lines.
+- **Building:** habitat, grocery store, warehouse, road, farm, mine, resin harvester, smelter (recipes, upgrades to level 3, xeno-crystal at level 3), well, water pump, pipe, water tank, drink station, biomass burner, solar panel, battery, power pole, stone wall, gun turret. Walls, poles, roads and pipes drag out in lines.
 - **Logistics:** every item is somewhere physical. Production buildings fill a small output bin; the top bar counts only what is in warehouses (and water in tanks). The **Gather** tool (G) marks tiles or a building so the crew hauls its bin to the nearest warehouse with space (a standing order, like Song of Syx). Warehouses can be staffed: their workers gather from bins within 40 tiles, limited to what the warehouse accepts. Haulers also deliver recipe inputs and burner fuel from warehouses.
-- **Construction:** placing a building makes a site. Haulers bring the materials from warehouses, then the crew works on a timer. Cancel refunds everything delivered; deconstruct refunds half. Upgrades and repairs work the same way (materials, then a timer). Nothing heals on its own, the shield generator included.
+- **Orders panel** (bottom right) holds every player order: Gather, Clear gather, Priority brush, Planning mode, Start Job, Start all plans, Repair.
+- **Construction:** placing a building makes a site. Haulers bring the materials from warehouses, then the crew works on a timer. Cancel refunds everything delivered; deconstruct refunds half. Upgrades work the same way. With **Planning mode** (V) on, placing only leaves a dashed outline; nothing is hauled or built until you use **Start Job** (J) on it, or Start all plans (N).
+- **Repair** is an order (E, or the Repair button in a building's panel): materials are hauled in, then the crew restores 25% health per step. Nothing heals on its own, the shield generator included.
+- **Food and morale:** farms must sit on fertile soil (dark loam, thickest along lakeshores). Colonists can eat straight from a warehouse, but that lowers morale. A **Grocery Store**'s clerks fetch food from warehouses to its shelves, and colonists prefer eating there, which raises morale. Morale scales work and walking speed (0.85x to 1.15x).
 - **Priorities:** paint 1 to 10 on tiles with the **Priority** brush (Q, number keys pick the value), like Oxygen Not Included. One job board serves hauling, construction, upgrades and repair, and colonists take the highest priority first, then the nearest. The shield generator starts at 9.
 - **Water:** colonists can't walk on water. Wells (near water, staffed) are the early source and colonists drink from them. Pumps go on the shore or next to a road built out over the water, and pipes carry the water to tanks (counted in the top bar), drink stations (where colonists walk to drink) and buildings.
 - **The shield:** colonists can never cross it. Mechs will be able to once they exist.
@@ -40,7 +43,9 @@ You can also build from a terminal with `dotnet build`.
 
 ![Warehouse panel with contents and filter](docs/warehouse.png)
 
-![Priority brush and construction sites](docs/priority.png)
+![Priority brush, plans and construction sites](docs/priority.png)
+
+![Grocery store panel](docs/grocery.png)
 
 ## Controls
 
@@ -53,6 +58,9 @@ You can also build from a terminal with `dotnet build`.
 | G | Gather tool: drag over tiles or click a building |
 | C | Clear gather marks |
 | Q | Priority brush; 1-9 and 0 (=10) pick the value, + and - nudge it |
+| V | Planning mode on/off (place outlines only) |
+| J / N | Start Job on plans (drag or click) / start all plans |
+| E | Repair order (drag or click damaged buildings) |
 | Right click | Send selected colonists there (drafts them), or cancel building |
 | R | Draft or release selected colonists (everyone if none selected) |
 | B | Show or hide the build menu |
@@ -107,7 +115,7 @@ These weren't decided yet, so they're best guesses:
 - **Day length:** 12 minutes at 1x (slider 2 to 30).
 - **Raids:** first raid on night 2 (Standard), 3 weak spots, size grows about 2 aliens a day plus pollution. Brutes join 3 days after the first raid. See `DifficultyRules.cs`.
 - **Starting kit:** the lander (40 kW reactor, power coverage, 6 bunks, and the first warehouse holding the starting supplies), one gun turret by the generator, and a small pond near the start.
-- **Eating:** colonists walk to the nearest warehouse with food. Drinking: wells, drink stations or the lander's water.
+- **Eating:** a stocked grocery store first, otherwise the nearest warehouse with food (+12% / -5% morale per meal). Colonists top up food and water before bed. Drinking: wells, drink stations or the lander's water.
 - **Carrying:** 15 items per trip. Default crew is 4 colonists.
 - **Needs:** a colonist eats about 3 food and drinks about 4 water per 12-minute day.
 - **Speed:** the game drops to 1x when a raid starts.

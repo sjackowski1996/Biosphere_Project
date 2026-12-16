@@ -144,12 +144,14 @@ public partial class FxLayer : Node2D
         }
 
         // Gather / priority tool: the dragged box, or the hovered tile, plus a label.
-        if (_game.CurrentTool is Tool.Gather or Tool.Ungather or Tool.Priority)
+        if (_game.CurrentTool is Tool.Gather or Tool.Ungather or Tool.Priority or Tool.StartJob or Tool.Repair)
         {
             var color = _game.CurrentTool switch
             {
                 Tool.Gather => new Color(0.45f, 1f, 0.5f),
                 Tool.Ungather => new Color(1f, 0.55f, 0.45f),
+                Tool.StartJob => Palette.Plan,
+                Tool.Repair => new Color(0.5f, 1f, 0.7f),
                 _ => MarksLayer.PriorityColor(_game.PriorityBrush),
             };
             Rect2 r;
@@ -169,6 +171,8 @@ public partial class FxLayer : Node2D
             {
                 Tool.Gather => "Gather",
                 Tool.Ungather => "Clear gather",
+                Tool.StartJob => "Start job",
+                Tool.Repair => "Repair",
                 _ => $"Priority {_game.PriorityBrush}",
             };
             DrawString(font, new Vector2(r.Position.X, r.End.Y + 13), label, HorizontalAlignment.Left, -1, 12, color);
@@ -181,7 +185,7 @@ public partial class FxLayer : Node2D
             foreach (var (x, y) in _game.GhostPositions())
             {
                 bool ok = sim.CanPlace(bt, x, y, out string reason);
-                var color = ok ? new Color(0.4f, 1f, 0.5f, 0.35f) : new Color(1f, 0.3f, 0.25f, 0.35f);
+                var color = !ok ? new Color(1f, 0.3f, 0.25f, 0.35f) : _game.PlanMode ? new Color(Palette.Plan, 0.35f) : new Color(0.4f, 1f, 0.5f, 0.35f);
                 var rect = new Rect2(x * T, y * T, def.W * T, def.H * T);
                 DrawRect(rect, color);
                 DrawRect(rect, new Color(color, 0.9f), false, 1.5f);
@@ -275,7 +279,7 @@ public partial class MarksLayer : Node2D
             if (!sim.GatherMark[i]) continue;
             float x = i % map.W * T, y = i / map.W * T;
             DrawRect(new Rect2(x, y, T, T), new Color(0.3f, 0.9f, 0.4f, 0.10f));
-            if (sim.BuildingAt[i] >= 0) continue;
+            if (sim.BuildingAt[i] != 0) continue;
             DrawLine(new Vector2(x + 3, y + 8), new Vector2(x + 6, y + 11), mark, 1.5f);
             DrawLine(new Vector2(x + 6, y + 11), new Vector2(x + 12, y + 4), mark, 1.5f);
         }

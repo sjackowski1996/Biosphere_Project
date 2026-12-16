@@ -91,7 +91,7 @@ public partial class BuildingLayer : Node2D
         // Roads first: they are the floor.
         foreach (var b in sim.Buildings)
         {
-            if (b == null || !b.Alive || b.Def.Type != BType.Road) continue;
+            if (b == null || !b.Alive || b.Def.Type != BType.Road || b.Planned) continue;
             var rect = new Rect2(b.X * T, b.Y * T, T, T);
             bool water = map.IsWater(map.Idx(b.X, b.Y));
             var c = water ? PlankColor : RoadColor;
@@ -105,7 +105,7 @@ public partial class BuildingLayer : Node2D
         // Pipes: a segment toward each connected neighbour.
         foreach (var b in sim.Buildings)
         {
-            if (b == null || !b.Alive || b.Def.Type != BType.Pipe) continue;
+            if (b == null || !b.Alive || b.Def.Type != BType.Pipe || b.Planned) continue;
             var center = new Vector2((b.X + 0.5f) * T, (b.Y + 0.5f) * T);
             var c = b.UnderConstruction ? new Color(PipeColor, 0.4f) : PipeColor;
             DrawCircle(center, 2.5f, c);
@@ -124,9 +124,15 @@ public partial class BuildingLayer : Node2D
         {
             if (b == null || !b.Alive) continue;
             var def = b.Def;
-            if (def.Type is BType.Road or BType.Pipe) continue;
+            if (def.Type is BType.Road or BType.Pipe && !b.Planned) continue;
             var rect = new Rect2(b.X * T + 1, b.Y * T + 1, def.W * T - 2, def.H * T - 2);
             var baseColor = Palette.BuildingColor(def);
+
+            if (b.Planned)
+            {
+                DrawPlan(b, rect, font);
+                continue;
+            }
 
             if (def.Type == BType.PowerPole)
             {
@@ -198,7 +204,7 @@ public partial class BuildingLayer : Node2D
             }
 
             // Upgrade / repair in progress: a badge plus the material and work bars.
-            if (b.UpgradePending || b.Repairing)
+            if (b.UpgradePending || b.Repairing || b.RepairOrdered)
             {
                 var pos = new Vector2(rect.Position.X + 5, rect.Position.Y + 5);
                 DrawCircle(pos, 5, Colors.Black);
@@ -234,6 +240,20 @@ public partial class BuildingLayer : Node2D
                 DrawRect(new Rect2(bar.Position, new Vector2(bar.Size.X * f, 3)), f > 0.5f ? Palette.Good : f > 0.25f ? Palette.Warn : Palette.Bad);
             }
         }
+    }
+
+    /// <summary>A plan: a dashed blue outline and its short name, nothing else.</summary>
+    private void DrawPlan(Building b, Rect2 rect, Font font)
+    {
+        var c = new Color(Palette.Plan, 0.85f);
+        DrawRect(rect, new Color(Palette.Plan, 0.07f));
+        var p = rect.Position; var e = rect.End;
+        DrawDashedLine(p, new Vector2(e.X, p.Y), c, 1.2f, 3f);
+        DrawDashedLine(new Vector2(e.X, p.Y), e, c, 1.2f, 3f);
+        DrawDashedLine(e, new Vector2(p.X, e.Y), c, 1.2f, 3f);
+        DrawDashedLine(new Vector2(p.X, e.Y), p, c, 1.2f, 3f);
+        if (!string.IsNullOrEmpty(b.Def.Short) && b.Def.W >= 2)
+            DrawString(font, new Vector2(p.X, p.Y + rect.Size.Y / 2 + 4), b.Def.Short, HorizontalAlignment.Center, rect.Size.X, 10, c);
     }
 
     /// <summary>Two thin bars under a site: materials delivered (blue), then work done (amber).</summary>

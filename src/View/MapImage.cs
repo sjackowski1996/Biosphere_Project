@@ -44,7 +44,7 @@ public static class MapImage
     {
         Color c;
         bool ore = map.Deposit[i] != Deposit.None;
-        c = ore ? Palette.DepositColor(map.Deposit[i]) : Palette.TerrainColor(map.Terrain[i]);
+        c = ore ? Palette.DepositColor(map.Deposit[i]) : map.Fertile[i] ? Palette.Fertile : Palette.TerrainColor(map.Terrain[i]);
 
         if (!map.InDome[i])
         {

@@ -185,6 +185,7 @@ public partial class NewGameScreen : Control
         Key(Palette.Xeno, "Xeno-crystal");
         Key(Palette.Resin, "Bio-resin");
         Key(Palette.Water, "Water");
+        Key(Palette.Fertile, "Fertile soil");
         Key(Palette.Rock, "Rock");
         col.AddChild(legend);
 

@@ -22,6 +22,23 @@ string Pct(Func<int, bool> f) => $"{100.0 * Enumerable.Range(0, n).Count(f) / n:
 Console.WriteLine($"rock {Pct(i => m1.Terrain[i] == Terrain.Rock)}, water {Pct(i => m1.Terrain[i] == Terrain.Water)}, in dome {Pct(i => m1.InDome[i])}, hives {m1.Hives.Count}, weak spots {m1.WeakSpots.Count}");
 foreach (var kv in MapGenerator.CountDepositsInDome(m1)) Console.WriteLine($"  in dome: {kv.Key} {kv.Value}");
 Check(MapGenerator.CountDepositsInDome(m1).Count == 5, "all five deposit kinds inside the dome");
+{
+    // Fertile soil: present in the dome, and much denser beside water than far from it.
+    int near = 0, nearF = 0, far = 0, farF = 0;
+    for (int y = 3; y < m1.H - 3; y++)
+    for (int x = 3; x < m1.W - 3; x++)
+    {
+        int i = m1.Idx(x, y);
+        if (!m1.InDome[i] || !m1.IsLand(i)) continue;
+        bool wet = false;
+        for (int dy = -3; dy <= 3 && !wet; dy++)
+        for (int dx = -3; dx <= 3 && !wet; dx++)
+            wet = m1.IsWater(m1.Idx(x + dx, y + dy));
+        if (wet) { near++; if (m1.Fertile[i]) nearF++; } else { far++; if (m1.Fertile[i]) farF++; }
+    }
+    Console.WriteLine($"fertile: {100.0 * nearF / Math.Max(1, near):0}% of land near water, {100.0 * farF / Math.Max(1, far):0}% elsewhere");
+    Check(nearF > 0 && (double)nearF / near > 2 * (double)farF / Math.Max(1, far), "fertile soil is denser near water");
+}
 
 var parsed = MapSettings.TryParseExchangeString(settings.ToExchangeString(), out var round);
 Check(parsed && round.ToExchangeString() == settings.ToExchangeString(), "exchange string round-trips");
@@ -50,12 +67,28 @@ var well = PlaceNear(BType.Well, 4);
 Check(well != null, "place well near the pond");
 var warehouse = PlaceNear(BType.Warehouse, 6);
 Check(warehouse != null, "place warehouse");
+int fx = (int)sim.Map.CenterX + 9, fy = (int)sim.Map.CenterY + 9;
+Check(!sim.CanPlace(BType.Farm, fx, fy, out _) || (sim.Map.Fertile[sim.Map.Idx(fx, fy)]), "farms only on fertile soil");
 var farm = PlaceNear(BType.Farm, 8);
 var mine = PlaceNear(BType.Mine, 5);
 var smelter = PlaceNear(BType.Smelter, 4);
 var hab = PlaceNear(BType.Habitat, 7);
 Check(farm != null && mine != null && smelter != null && hab != null, "place farm, mine, smelter, habitat");
 foreach (var b in new[] { farm, mine, smelter }) sim.SetBuildingGather(b, true);
+var grocery = PlaceNear(BType.GroceryStore, 5);
+Check(grocery != null, "place grocery store");
+
+// A planned building stays an outline until Start Job.
+var planned = PlaceNear(BType.Habitat, 12);
+planned.Planned = false; sim.Deconstruct(planned);
+planned = null;
+for (float r = 12; r < 40 && planned == null; r += 1)
+for (float a = 0; a < MathF.Tau && planned == null; a += 0.1f)
+{
+    int x = (int)(sim.Map.CenterX + MathF.Cos(a) * r), y = (int)(sim.Map.CenterY + MathF.Sin(a) * r);
+    planned = sim.Place(BType.Habitat, x, y, plan: true);
+}
+Check(planned != null && planned.Planned, "place a plan");
 
 // Water: pump at the shore, a pipe on the shore tile with a drink station on top, and a tank beside it.
 Building pump = null, station = null, tank = null, road = null;
@@ -118,6 +151,11 @@ sim.DamageBuilding(sim.ShieldGenerator, 3000);
 double startStone = sim.Stock[Res.Stone];
 for (int t = 0; t < 10 * Simulation.TickRate; t++) sim.Tick();
 Check(sim.ShieldGenerator.Hp <= 3000.01f, "shield generator does not self-heal");
+for (int t = 0; t < 60 * Simulation.TickRate; t++) sim.Tick();
+Check(sim.ShieldGenerator.Hp <= 3000.01f && !sim.ShieldGenerator.Repairing, "no repair without a repair order");
+Check(planned.Planned && planned.Materials.IsEmpty && planned.BuildProgress == 0, "plans get no materials or work");
+sim.SetRepairOrder(sim.ShieldGenerator, true);
+Check(sim.StartPlans(planned.X, planned.Y, planned.X, planned.Y) == 1, "start job on the plan");
 
 sw.Restart();
 int ticks = Simulation.TickRate * 60 * 12 * 2; // two 12-minute days
@@ -146,6 +184,11 @@ Check(road == null || sim.Map.Bridged[sim.Map.Idx(road.X, road.Y)], "road over w
 Check(sim.ShieldGenerator.Hp > 3000.01f, "colonists repaired the shield generator");
 Check(sim.Population == 12, "nobody died of hunger or thirst");
 Check(maxAliens > 0, "a raid spawned");
+Check(grocery.Store[Res.Food] > 0 || sim.Colonists.Any(c => c.Morale > 0.6f), "grocery clerks stocked food from warehouses");
+float morale = sim.Colonists.Average(c => c.Morale);
+Console.WriteLine($"Average morale {morale:0.00}; grocery holds {grocery.Store.Whole(Res.Food)} food");
+Check(morale > 0.6f, "eating at the grocery store keeps morale up");
+Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldGenerator.Def.MaxHp, "repair order clears when the generator is fully repaired");
 
 // ---- Stress test: 200 colonists, 600 aliens.
 var stress = new Simulation(new MapSettings { Seed = "stress", StartingCrew = 200, Difficulty = Difficulty.Deathworld });

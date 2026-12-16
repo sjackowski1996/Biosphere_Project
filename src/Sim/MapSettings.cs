@@ -47,6 +47,7 @@ public sealed class MapSettings
     public float DomeSize = 1f;
     public float Roughness = 1f;
     public float Water = 1f;
+    public float Fertility = 1f;
     public DepositSettings[] Deposits = NewDeposits();
     public float StartingRichness = 1f;
     public float HiveDensity = 1f;
@@ -110,6 +111,8 @@ public sealed class MapSettings
                 0f, 2f, 0.05f, s => s.Roughness, (s, v) => s.Roughness = v, Pct),
             new("water", "World", "Water", "Lakes inside and around the dome.",
                 0f, 2f, 0.05f, s => s.Water, (s, v) => s.Water = v, Pct),
+            new("fertile", "World", "Fertile soil", "Dark soil that farms need. Thickest along lakeshores.",
+                0f, 2f, 0.05f, s => s.Fertility, (s, v) => s.Fertility = v, Pct),
         };
 
         void AddDeposit(Deposit d, string name)

@@ -116,6 +116,7 @@ public static class DevFlags
         NearB(BType.Well, 4);
         var warehouse = NearB(BType.Warehouse, 6);
         Near(BType.Habitat, 6);
+        NearB(BType.GroceryStore, 5);
         var farm = NearB(BType.Farm, 8);
         var mine = NearB(BType.Mine, 5);
         var smelter = NearB(BType.Smelter, 4);
@@ -155,6 +156,14 @@ public static class DevFlags
         ConnectPower(sim, smelter);
         ConnectPower(sim, pump);
         sim.DamageBuilding(sim.ShieldGenerator, 2500);
+        sim.SetRepairOrder(sim.ShieldGenerator, true);
+        // A planned expansion: outlines only until Start Job.
+        for (int k = 0; k < 2; k++)
+            for (float r = 13; r < 40; r += 1)
+            {
+                int x = (int)sim.Map.CenterX - (int)r, y = (int)sim.Map.CenterY + 4 + k * 4;
+                if (sim.Place(BType.Habitat, x, y, plan: true) != null) break;
+            }
     }
 
     private static void ConnectPower(Simulation sim, Building b)
