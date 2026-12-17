@@ -314,7 +314,7 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     Console.WriteLine($"  fish in 8 min: {f.Stock[Res.Meat]:0} stored, {f.Colonists.Where(c => c.CarryRes == Res.Meat).Sum(c => c.CarryAmount)} in hand ({fish?.Def.Name} staff {f.WorkersAssigned(fish)})");
     Check(f.Stock[Res.Meat] > 0 && fish.Alive, "fishing delivers raw meat and the zone never runs out");
 
-    // Kitchen: 1 grain -> 1 bread, powered by the lander.
+    // Kitchen: 2 grain -> 1 bread, powered by the lander.
     var k = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
     Building kitchen = null;
     for (float r = 3; r < 12 && kitchen == null; r += 1)

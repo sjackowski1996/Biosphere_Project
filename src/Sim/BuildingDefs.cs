@@ -288,15 +288,15 @@ public static class BuildingDefs
         Add(new BuildingDef
         {
             Type = BType.Kitchen, Name = "Kitchen", Short = "KTCH", Category = "Colony",
-            Description = "Cooks raw food into prepared food: 1 raw makes 1 prepared meal. Either is one day's meal, but a prepared meal lifts morale (+10). The 2 cooks fetch raw food from storage themselves. Cooking stays a people job: mechs can't work here. Needs power.",
+            Description = "Cooks raw food into prepared food: 2 raw make 1 prepared meal. Either is one day's meal, but a prepared meal lifts morale (+10). The 2 cooks fetch raw food from storage themselves. Cooking stays a people job: mechs can't work here. Needs power.",
             W = 2, H = 2, Cost = new[] { C(Res.Stone, 25), C(Res.Iron, 10), C(Res.Copper, 5) }, BuildWork = 14, MaxHp = 250,
             Workers = 2, PowerUse = 15, StorageCapacity = 20, BlocksColonists = true, ColonistsOnly = true,
             Recipes = new[]
             {
-                new Recipe { Name = "Bread", In = new[] { C(Res.Grain, 1) }, Out = new[] { C(Res.Bread, 1) }, Time = 6 },
-                new Recipe { Name = "Pie", In = new[] { C(Res.Fruit, 1) }, Out = new[] { C(Res.Pie, 1) }, Time = 6 },
-                new Recipe { Name = "Jarred vegetables", In = new[] { C(Res.Vegetables, 1) }, Out = new[] { C(Res.JarredVeg, 1) }, Time = 6 },
-                new Recipe { Name = "Jerky", In = new[] { C(Res.Meat, 1) }, Out = new[] { C(Res.Jerky, 1) }, Time = 6 },
+                new Recipe { Name = "Bread", In = new[] { C(Res.Grain, 2) }, Out = new[] { C(Res.Bread, 1) }, Time = 6 },
+                new Recipe { Name = "Pie", In = new[] { C(Res.Fruit, 2) }, Out = new[] { C(Res.Pie, 1) }, Time = 6 },
+                new Recipe { Name = "Jarred vegetables", In = new[] { C(Res.Vegetables, 2) }, Out = new[] { C(Res.JarredVeg, 1) }, Time = 6 },
+                new Recipe { Name = "Jerky", In = new[] { C(Res.Meat, 2) }, Out = new[] { C(Res.Jerky, 1) }, Time = 6 },
             },
         });
         Add(new BuildingDef

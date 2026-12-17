@@ -1206,7 +1206,7 @@ public partial class Hud : CanvasLayer
             "Miss a day's meal and they are Hungry (slower, unhappy); two days and they are Starving and lose health, and die around day 4. " +
             "No water for a day and they start dying of thirst. The top bar shows how many days of food and water are stored. " +
             "They need half the night in a bed (or the whole night on the ground), or they are Exhausted the next day: 75% speed. " +
-            "A Kitchen cooks 1 raw into 1 prepared meal (bread, pie, jars, jerky), which lifts morale. Eating from a warehouse hurts morale; " +
+            "A Kitchen cooks 2 raw into 1 prepared meal (bread, pie, jars, jerky), which lifts morale. Eating from a warehouse hurts morale; " +
             "a Grocery Store's clerks stock it and eating there lifts it, and 3+ kinds of food in a week help too. " +
             "Morale is set each morning from yesterday (the reasons are in a colonist's panel): 70+ works up to 15% faster, below 30 works slower and refuses to be drafted. " +
             "Colony rules (U) forbid any food or drink.\n\n" +
