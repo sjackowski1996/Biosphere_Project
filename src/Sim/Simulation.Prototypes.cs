@@ -24,8 +24,8 @@ public sealed partial class Simulation
     public const float InfirmaryHeal = 1.7f;
 
     // ---- cargo harnesses
-    public int CarryCapacityOf(Unit u) => u is Mech ? MechCarry : IsResearched(Techs.CargoHarnesses) ? CarryCapacity * 2 : CarryCapacity;
-    public int HarvestCarry(Unit u) => u is Mech ? MechCarry : IsResearched(Techs.CargoHarnesses) ? HandCarry * 2 : HandCarry;
+    public int CarryCapacityOf(Unit u) => u is Mech m ? MechCarryOf(m) : IsResearched(Techs.CargoHarnesses) ? CarryCapacity * 2 : CarryCapacity;
+    public int HarvestCarry(Unit u) => u is Mech m ? MechCarryOf(m) : IsResearched(Techs.CargoHarnesses) ? HandCarry * 2 : HandCarry;
 
     // ---- earth uplink
     public int MaxOpenOffers => IsResearched(Techs.EarthUplink) ? 3 : 2;

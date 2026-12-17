@@ -135,7 +135,7 @@ public static class Palette
         BuildingStatus.UnderConstruction => "Under construction",
         BuildingStatus.NoPower => b.Network < 0 ? "No power: not near a power pole" : "No power: grid is out",
         BuildingStatus.LowPower => "Low power: running slow",
-        BuildingStatus.NoWorkers => b.Def.IsMechBay ? "No pilot: needs a free colonist" : "No workers",
+        BuildingStatus.NoWorkers => b.Def.IsMechBay ? "No one to carry spare parts (or feed it by belt)" : "No workers",
         BuildingStatus.MissingInput => b.Type == BType.Farm ? "No bio-resin for upkeep" : b.Def.IsMechBay ? "No spare parts: the mech is powered down" : "Missing input materials",
         BuildingStatus.Depleted => "Deposit depleted",
         BuildingStatus.NoFuel => "Out of bio-resin fuel",

@@ -98,8 +98,9 @@ public sealed partial class Simulation
         Day = new DayCycle(Settings.DayLengthMinutes * 60f, 0.12f);
         _lastPhase = Day.Phase;
         Flow = new FlowField(Map);
-        Paths = new Pathfinder(Map.W, Map.H, ColonistPassable);
-        MechPaths = new Pathfinder(Map.W, Map.H, MechPassable);
+        // Roads are a quarter faster to walk, so paths prefer them.
+        Paths = new Pathfinder(Map.W, Map.H, ColonistPassable, IsRoadTile);
+        MechPaths = new Pathfinder(Map.W, Map.H, MechPassable, IsRoadTile);
         if (loadedMap != null) return;
 
         SetupStart();
@@ -110,7 +111,7 @@ public sealed partial class Simulation
         HistoryDay = Day.Day;
         ResetHoldings();
         AddEvent(EventLevel.Info, $"Landfall. Day 1 of the contract. Night falls in {Math.Round(Day.SecondsUntilNight / 60f)} min.");
-        AddEvent(EventLevel.Info, "Supplies are in the lander. Build a well by the pond, then mark production buildings for Gather (G).");
+        AddEvent(EventLevel.Info, "Supplies are in the lander. The lander has no bunks: build a Habitat, and a well by the pond. Harvest stone, ore and bio-resin by hand (M) until you research Drills.");
         SetupEarth();
     }
 
@@ -235,9 +236,9 @@ public sealed partial class Simulation
                 EarthOnDusk();
                 NextRaidSize = PlannedRaidSize();
                 if (NextRaidSize > 0 && HasRadar)
-                    AddEvent(EventLevel.Warning, $"Dusk. Radar picks up about {NextRaidSize} aliens gathering outside the dome. Draft colonists (R) and man the weak spots.");
+                    AddEvent(EventLevel.Warning, $"Dusk. Radar picks up about {NextRaidSize} aliens gathering outside the dome. Draft colonists (F) and man the weak spots.");
                 else if (NextRaidSize > 0)
-                    AddEvent(EventLevel.Warning, "Dusk. Tremors outside the dome: something is gathering. Draft colonists (R) and man the weak spots. A Radar Tower would tell you how many.");
+                    AddEvent(EventLevel.Warning, "Dusk. Tremors outside the dome: something is gathering. Draft colonists (F) and man the weak spots. A Radar Tower would tell you how many.");
                 else
                     AddEvent(EventLevel.Info, "Dusk. The swarm is quiet tonight. Colonists are heading to bed.");
                 break;

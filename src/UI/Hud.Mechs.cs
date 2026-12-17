@@ -9,7 +9,6 @@ namespace Biosphere.UI;
 public partial class Hud
 {
     private static readonly MechWeapon[] AllWeapons = { MechWeapon.MachineGun, MechWeapon.Rockets, MechWeapon.Laser };
-    private static readonly MechModule[] AllModules = { MechModule.None, MechModule.HeavyArmor, MechModule.Hotshot, MechModule.GreasedAndTuned };
 
     private static string WeaponLine(MechWeapon w)
     {
@@ -25,14 +24,14 @@ public partial class Hud
         return l;
     }
 
-    private string PilotText(Mech m, Building bay)
+    /// <summary>Who keeps the bay in spare parts: a belt, a colonist, or nobody.</summary>
+    private string PartsText(Building bay)
     {
-        if (!Simulation.NeedsPilot(m)) return "Pilot: none needed (runs on its own)";
-        var p = Sim.PilotOf(m);
-        if (p != null) return $"Pilot: {p.Name} (on board)";
+        if (bay == null) return "";
+        if (Sim.IsBeltFed(bay)) return "Parts: fed by belt";
         foreach (var c in Sim.Colonists)
-            if (c.Alive && c.Workplace == bay?.Id) return $"Pilot: {c.Name} (not on board)";
-        return "Pilot: none assigned yet";
+            if (c.Alive && c.Workplace == bay.Id) return $"Parts carried by {c.Name}";
+        return "Parts: nobody assigned to carry them";
     }
 
     private void BuildMechInfo(Mech m)
@@ -76,19 +75,19 @@ public partial class Hud
             hp.Value = m.Hp / Math.Max(1f, m.MaxHp);
             hp.TooltipText = $"Health {m.Hp:0}/{m.MaxHp:0}";
             var sb = new System.Text.StringBuilder();
-            sb.Append($"Health {m.Hp:0}/{m.MaxHp:0} · {PilotText(m, bay)}");
+            sb.Append($"Health {m.Hp:0}/{m.MaxHp:0} · {PartsText(bay)}");
             if (m.Kind == MechKind.Worker)
             {
                 string job = m.Assigned >= 0 && Sim.GetBuilding(m.Assigned) is { } w ? $"Runs: {w.Def.Name}" : "Logistics: hauling, building, repairs";
                 sb.Append($"\n{job}");
                 if (m.CarryAmount > 0) sb.Append($"\nCarrying {m.CarryAmount} {ResInfo.Name(m.CarryRes).ToLowerInvariant()}");
-                if (m.Level >= 2) sb.Append(m.Level >= 3 ? "\nWork Horse: 1.5x speed, half the power" : "\n1.5x work and move speed");
+                if (m.Level >= 2) sb.Append(m.Level >= 3 ? $"\nWork Horse: 1.5x speed, carries {Simulation.MechCarryLv2}, half the power" : $"\n1.5x work and move speed, carries {Simulation.MechCarryLv2}");
             }
             else
             {
                 var g = Sim.GunOf(m);
-                sb.Append($"\n{WeaponLine(m.Weapon)}\nModule: {Simulation.ModuleName(m.Module)}");
-                if (m.Module != MechModule.None) sb.Append($" ({Simulation.ModuleBlurb(m.Module).ToLowerInvariant().TrimEnd('.')})");
+                sb.Append($"\n{WeaponLine(m.Weapon)}");
+                if (m.Level >= 2) sb.Append("\nLevel 2+: moves 25% faster");
                 sb.Append(m.HasGuard ? $"\nGuard post at {m.GuardX:0}, {m.GuardY:0}" : "\nGuard post: its bay");
                 _ = g;
             }
@@ -118,53 +117,41 @@ public partial class Hud
         selectRow.AddChild(stand);
         _info.AddChild(selectRow);
 
-        OptionButton upWeapon = null, upModule = null, refitWeapon = null, refitModule = null;
+        OptionButton upWeapon = null, refitWeapon = null;
         Button refit = null;
         Label task = null;
         if (kind == MechKind.Battle)
         {
-            OptionButton Picker(Action<int> onPick, bool weapons)
+            OptionButton Picker(Action<int> onPick)
             {
                 var o = new OptionButton { FocusMode = Control.FocusModeEnum.None };
-                if (weapons) foreach (var w in AllWeapons) o.AddItem(Simulation.WeaponName(w));
-                else foreach (var md in AllModules) o.AddItem(Simulation.ModuleName(md));
-                if (!weapons)
-                    for (int i = 0; i < AllModules.Length; i++) o.SetItemTooltip(i, Simulation.ModuleBlurb(AllModules[i]));
-                else
-                    for (int i = 0; i < AllWeapons.Length; i++) o.SetItemTooltip(i, WeaponLine(AllWeapons[i]));
+                foreach (var w in AllWeapons) o.AddItem(Simulation.WeaponName(w));
+                for (int i = 0; i < AllWeapons.Length; i++) o.SetItemTooltip(i, WeaponLine(AllWeapons[i]) + (i > 0 ? $" (bay level {i + 1})" : ""));
                 o.ItemSelected += idx => onPick((int)idx);
                 return o;
             }
             if (b.Level < b.Def.MaxLevel)
             {
-                _info.AddChild(Ui.Label("Loadout after the next upgrade (free):", Ui.SmallFont, Palette.TextDim));
                 var row = new HBoxContainer();
                 row.AddThemeConstantOverride("separation", 6);
-                upWeapon = Picker(i => Sim.SetUpgradeLoadout(b, AllWeapons[i], b.UpgradeModule), true);
-                upModule = Picker(i => Sim.SetUpgradeLoadout(b, b.UpgradeWeapon, AllModules[i]), false);
+                row.AddChild(Ui.Label("Weapon after the next upgrade (free):", Ui.SmallFont, Palette.TextDim));
+                upWeapon = Picker(i => Sim.SetUpgradeLoadout(b, AllWeapons[i]));
                 row.AddChild(upWeapon);
-                row.AddChild(upModule);
                 _info.AddChild(row);
             }
-            _info.AddChild(Ui.Label($"Refit now ({CostText(Simulation.RefitCost)}, {Simulation.RefitSeconds:0} s in the bay):", Ui.SmallFont, Palette.TextDim));
+            _info.AddChild(Ui.Label($"Change weapon now ({CostText(Simulation.RefitCost)}, {Simulation.RefitSeconds:0} s in the bay):", Ui.SmallFont, Palette.TextDim));
             var rrow = new HBoxContainer();
             rrow.AddThemeConstantOverride("separation", 6);
-            refitWeapon = Picker(_ => { }, true);
-            refitModule = Picker(_ => { }, false);
+            refitWeapon = Picker(_ => { });
             refit = Ui.Button("Refit", () =>
             {
                 if (b.BayTask == BayTask.Refit) Sim.CancelRefit(b);
-                else Sim.RequestRefit(b, AllWeapons[Math.Max(0, refitWeapon.Selected)], AllModules[Math.Max(0, refitModule.Selected)]);
-            }, "Swap the weapon or module: haulers bring the parts, then the bay works on the docked mech.");
+                else Sim.RequestRefit(b, AllWeapons[Math.Max(0, refitWeapon.Selected)]);
+            }, "Swap to another weapon the bay's level allows: the parts are hauled in, then the bay works on the docked mech.");
             rrow.AddChild(refitWeapon);
-            rrow.AddChild(refitModule);
             rrow.AddChild(refit);
             _info.AddChild(rrow);
-            if (Sim.MechOf(b) is { } cur)
-            {
-                refitWeapon.Selected = (int)cur.Weapon;
-                refitModule.Selected = (int)cur.Module;
-            }
+            if (Sim.MechOf(b) is { } cur) refitWeapon.Selected = (int)cur.Weapon;
         }
         task = Wrapped("", Palette.Warn);
         _info.AddChild(task);
@@ -188,8 +175,8 @@ public partial class Hud
                 mechHp.Value = m.Hp / Math.Max(1f, m.MaxHp);
                 mechHp.TooltipText = $"Mech health {m.Hp:0}/{m.MaxHp:0}";
                 var sb = new System.Text.StringBuilder();
-                sb.Append($"Mech health {m.Hp:0}/{m.MaxHp:0} · {PilotText(m, b)}");
-                if (m.Kind == MechKind.Battle) sb.Append($"\n{WeaponLine(m.Weapon)} · {Simulation.ModuleName(m.Module)}");
+                sb.Append($"Mech health {m.Hp:0}/{m.MaxHp:0} · {PartsText(b)}");
+                if (m.Kind == MechKind.Battle) sb.Append($"\n{WeaponLine(m.Weapon)}");
                 sb.Append($"\nSpare parts: {b.Input.Whole(Res.RefIron)} refined iron ({Simulation.MechServiceParts} per shift, 1 per {Simulation.MechRepairPerPart:0} health repaired). " +
                           $"Power: {Simulation.BayPower(b):0} kW, day and night.");
                 Ui.Set(mechInfo, sb.ToString());
@@ -199,7 +186,6 @@ public partial class Hud
                 int next = Math.Min(b.Level + 1, b.Def.MaxLevel);
                 for (int i = 0; i < AllWeapons.Length; i++) upWeapon.SetItemDisabled(i, i > next - 1);
                 upWeapon.Selected = (int)b.UpgradeWeapon;
-                upModule.Selected = (int)b.UpgradeModule;
             }
             if (refit != null)
             {
@@ -211,7 +197,7 @@ public partial class Hud
             string t = b.BayTask switch
             {
                 BayTask.Refit => Simulation.HasAll(b.Materials, Simulation.RefitCost)
-                    ? $"Refitting to {Simulation.WeaponName(b.RefitWeapon).ToLowerInvariant()}, {Simulation.ModuleName(b.RefitModule).ToLowerInvariant()}: {b.BayTaskProgress / Simulation.RefitSeconds * 100:0}%" + (m is { Docked: false } ? " (when the mech is back in the bay)" : "")
+                    ? $"Refitting to {Simulation.WeaponName(b.RefitWeapon).ToLowerInvariant()}: {b.BayTaskProgress / Simulation.RefitSeconds * 100:0}%" + (m is { Docked: false } ? " (when the mech is back in the bay)" : "")
                     : $"Refit waiting for parts: {CostText(Simulation.RefitCost)}",
                 BayTask.Rebuild => Simulation.HasAll(b.Materials, Simulation.RebuildCost(kind))
                     ? $"Building a replacement mech: {b.BayTaskProgress / Simulation.RebuildSeconds * 100:0}%"

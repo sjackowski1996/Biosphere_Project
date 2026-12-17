@@ -16,7 +16,7 @@ namespace Biosphere.UI;
 public partial class Hud
 {
     private const int TopBarHeight = 44;
-    private const int ColumnWidth = 196;
+    private const int ColumnWidth = 252;
 
     // ---- top bar
     private Button _popButton, _mechButton, _powerStat, _pollutionStat, _earthButton;
@@ -29,6 +29,7 @@ public partial class Hud
         public Res Res;
         public Button Button;
         public ProgressBar Bar;
+        public Label Count;
         public StyleBoxFlat Fill;
     }
     private readonly List<ResCell> _resCells = new();
@@ -243,7 +244,7 @@ public partial class Hud
     private Control MakeResCell(Res r)
     {
         var res = r;
-        var button = new Button { Flat = true, FocusMode = Control.FocusModeEnum.None, CustomMinimumSize = new Vector2(84, 20) };
+        var button = new Button { Flat = true, FocusMode = Control.FocusModeEnum.None, CustomMinimumSize = new Vector2(112, 20) };
         button.Pressed += () => ToggleResWindow(res);
         var row = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         row.AddThemeConstantOverride("separation", 4);
@@ -252,10 +253,18 @@ public partial class Hud
 
         row.AddChild(Icon(r, 18));
 
+        // Stored count, between the icon and the bar.
+        var count = Ui.Label("0", 11, Ui.Text);
+        count.CustomMinimumSize = new Vector2(30, 0);
+        count.HorizontalAlignment = HorizontalAlignment.Right;
+        count.VerticalAlignment = VerticalAlignment.Center;
+        count.MouseFilter = Control.MouseFilterEnum.Ignore;
+        row.AddChild(count);
+
         var bar = new ProgressBar
         {
             MinValue = 0, MaxValue = 1, Step = 0.001, ShowPercentage = false,
-            CustomMinimumSize = new Vector2(58, 8),
+            CustomMinimumSize = new Vector2(52, 8),
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
             SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
             MouseFilter = Control.MouseFilterEnum.Ignore,
@@ -268,7 +277,7 @@ public partial class Hud
         bar.AddThemeStyleboxOverride("fill", fill);
         row.AddChild(bar);
 
-        _resCells.Add(new ResCell { Res = r, Button = button, Bar = bar, Fill = fill });
+        _resCells.Add(new ResCell { Res = r, Button = button, Bar = bar, Fill = fill, Count = count });
         return button;
     }
 
@@ -302,6 +311,7 @@ public partial class Hud
             int cap = (int)Math.Floor(Sim.StockCap[r] + 1e-6);
             double frac = cap > 0 ? Math.Clamp(amount / (double)cap, 0, 1) : amount > 0 ? 1 : 0;
             if (Math.Abs(cell.Bar.Value - frac) > 0.0005) cell.Bar.Value = frac;
+            Ui.Set(cell.Count, FormatAmount(amount));
             bool low = r == Res.Water && amount < Sim.Population * 2;
             var color = low ? Palette.Bad : frac >= 0.98 && amount > 0 ? Palette.Warn : Palette.ResColor(r);
             if (cell.Fill.BgColor != color) cell.Fill.BgColor = color;
@@ -676,8 +686,8 @@ public partial class Hud
                 name.Alignment = HorizontalAlignment.Left;
                 g.AddChild(name);
                 string loadout = m.Kind == MechKind.Battle
-                    ? $"{Simulation.WeaponName(m.Weapon)} + {Simulation.ModuleName(m.Module)}"
-                    : m.Level >= 3 ? "Work Horse (half power)" : m.Level == 2 ? "Faster work and walking" : "Piloted worker";
+                    ? Simulation.WeaponName(m.Weapon)
+                    : m.Level >= 3 ? "Work Horse (half power)" : m.Level == 2 ? "Faster work and walking" : "Worker";
                 Cell(g, loadout);
                 float hp = m.Hp / Math.Max(1, m.MaxHp);
                 Cell(g, $"{hp * 100:0}%", hp < 0.3f ? Palette.Bad : hp < 0.6f ? Palette.Warn : Palette.Good, true);
@@ -916,15 +926,6 @@ public partial class Hud
         }
         return refused == 0 && limited == 0 ? "Takes every item, no limits."
             : $"Takes {total - refused} of {total} items" + (limited > 0 ? $", {limited} with a limit." : ".");
-    }
-
-    /// <summary>Esc: closes the topmost of these windows. True if one was open.</summary>
-    private bool CloseStatWindows()
-    {
-        if (_limits.Visible) { CloseLimits(); return true; }
-        if (_detail.Visible) { CloseDetail(); return true; }
-        if (_resWindow.Visible) { _resWindow.Visible = false; _resShown = Res.Count; return true; }
-        return false;
     }
 
     /// <summary>Dev flag: open one of these windows for a screenshot.</summary>

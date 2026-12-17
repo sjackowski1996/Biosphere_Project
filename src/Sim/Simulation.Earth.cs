@@ -114,7 +114,7 @@ public sealed partial class Simulation
     private void SetupEarth()
     {
         IssueQuota(EarthRules.FirstQuotaDays);
-        AddEvent(EventLevel.Info, $"Earth: \"{EarthRules.Director} here. Welcome to the contract. First quota is light: ship it from a Launch Pad within {EarthRules.FirstQuotaDays:0} days. Press K for details.\"");
+        AddEvent(EventLevel.Info, $"Earth: \"{EarthRules.Director} here. Welcome to the contract. First quota is light: its workers load it onto the lander's rocket. Ship it within {EarthRules.FirstQuotaDays:0} days. Press K for details.\"");
     }
 
     /// <summary>Sets reputation directly (tests and dev flags).</summary>
@@ -238,11 +238,11 @@ public sealed partial class Simulation
         drop.Add(Res.RefIron, (int)(20 * s));
         drop.Add(Res.RefCopper, (int)(15 * s));
         if (quotaNumber >= 2) drop.Add(Res.Blueprints, 5);
-        var at = LaunchPad ?? Lander;
+        var at = LaunchPad;
         float x = at?.CenterX ?? Map.CenterX, y = at?.CenterY ?? Map.CenterY;
         var text = InvText(drop);
-        StoreNear(drop, x, y);
-        AddEvent(EventLevel.Good, $"Supply drop landed: {text}.", x, y);
+        LandDropPod(drop, x, y);
+        AddEvent(EventLevel.Good, $"Supply drop landed: {text}." + (at != null ? $" The {at.Def.Name.ToLowerInvariant()}'s workers unload it." : ""), x, y);
     }
 
     private static string InvText(Inventory inv)
@@ -347,7 +347,7 @@ public sealed partial class Simulation
     {
         Offers.Remove(o);
         ChangeReputation(EarthRules.OfferReputation);
-        var at = LaunchPad ?? Lander;
+        var at = LaunchPad;
         float x = at?.CenterX ?? Map.CenterX, y = at?.CenterY ?? Map.CenterY;
         if (o.RewardKind == OfferReward.Colonists)
         {
@@ -359,7 +359,7 @@ public sealed partial class Simulation
         {
             var inv = new Inventory();
             foreach (var c in o.RewardItems) inv.Add(c.Res, c.Amount);
-            StoreNear(inv, x, y);
+            LandDropPod(inv, x, y);
             AddEvent(EventLevel.Good, $"Earth delivered: {o.RewardText()} ({o.Title}).", x, y);
         }
     }
@@ -370,7 +370,8 @@ public sealed partial class Simulation
     {
         get
         {
-            foreach (var b in Buildings) if (b != null && b.Operational && b.Type == BType.LaunchPad) return b;
+            if (Lander != null && Lander.Operational) return Lander;
+            foreach (var b in Buildings) if (b != null && b.Operational && b.Def.IsPad) return b;
             return null;
         }
     }
@@ -390,7 +391,7 @@ public sealed partial class Simulation
     {
         var need = ShippingNeeds();
         foreach (var b in Buildings)
-            if (b != null && b.Operational && b.Type == BType.LaunchPad && b != pad)
+            if (b != null && b.Operational && b.Def.IsPad && b != pad)
                 for (int r = 0; r < (int)Res.Count; r++) need[(Res)r] -= b.Input[(Res)r] + b.InputIncoming[(Res)r];
         int room = EarthRules.PadCapacity;
         for (int r = 0; r < (int)Res.Count && room > 0; r++)
@@ -419,6 +420,8 @@ public sealed partial class Simulation
         // Haulers on their way to this pad drop their loads elsewhere.
         foreach (var c in Colonists)
             if (c.Job != null && c.Job.Target == pad.Id && c.Job.Slot == Slot.Input) AbortJob(c);
+        foreach (var m in Mechs)
+            if (m.Alive && m.Job != null && m.Job.Target == pad.Id && m.Job.Slot == Slot.Input) AbortJob(m);
         var cargo = new Inventory();
         cargo.AddAll(pad.Input);
         pad.Input.Clear();
@@ -455,7 +458,7 @@ public sealed partial class Simulation
         if (b.Cooldown > 0) b.Cooldown = Math.Max(0, b.Cooldown - Dt);
         double loaded = b.Input.Total();
         bool waiting = b.InputIncoming.Total() > 0;
-        SetStatus(b, b.Cooldown > 0 ? BuildingStatus.Idle : loaded > 0 ? BuildingStatus.Ok : BuildingStatus.MissingInput);
+        SetStatus(b, b.Cooldown > 0 ? BuildingStatus.Idle : loaded > 0 ? BuildingStatus.Ok : ShippingNeeds().Total() >= 1 ? BuildingStatus.MissingInput : BuildingStatus.Idle);
         if (!b.AutoLaunch || b.Cooldown > 0 || loaded < 1) return;
         bool everything = true;
         var need = ShippingNeeds();

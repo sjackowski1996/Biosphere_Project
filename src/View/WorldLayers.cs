@@ -271,7 +271,7 @@ public partial class BuildingLayer : Node2D
             }
         }
 
-        // Pipes run underground: only drawn with the pipe overlay (O) or while placing water buildings.
+        // Pipes run underground: only drawn with the pipe overlay (F2) or while placing water buildings.
         if (_game.PipesVisible) DrawPipes(sim);
     }
 
@@ -622,7 +622,7 @@ public partial class UnitRenderer : Node2D
 /// <summary>
 /// Conveyors: belts with moving chevrons and the items on them, splitters,
 /// filter splitters and unloaders. Redrawn every frame, only what's on screen.
-/// The belt overlay (I) dims the rest of the map.
+/// The belt overlay (F3) dims the rest of the map.
 /// </summary>
 public partial class BeltLayer : Node2D
 {

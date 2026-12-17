@@ -158,6 +158,16 @@ public sealed partial class Simulation
         return b != null && _feedsBelt.Contains(b.Id);
     }
 
+    /// <summary>Whether a loader pushes items into this building from a belt.</summary>
+    public bool IsBeltFed(Building b)
+    {
+        EnsureBeltOrder();
+        if (b == null) return false;
+        foreach (var l in _loaders)
+            if (l.Alive && !l.UnderConstruction && FrontOf(l) == b && BackOf(l) is { } back && IsConveyor(back)) return true;
+        return false;
+    }
+
     /// <summary>What a loader is doing, for its panel.</summary>
     public string LoaderMode(Building l)
     {

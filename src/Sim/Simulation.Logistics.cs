@@ -149,7 +149,7 @@ public sealed partial class Simulation
             foreach (var c in ArcInputTargets(b)) yield return c;
             yield break;
         }
-        if (b.Type == BType.LaunchPad)
+        if (b.Def.IsPad)
         {
             foreach (var c in PadInputTargets(b)) yield return c;
             yield break;
@@ -207,8 +207,9 @@ public sealed partial class Simulation
                 }
             }
 
-            // Deliveries: recipe inputs and fuel.
-            foreach (var c in InputTargets(b))
+            // Deliveries: recipe inputs and fuel, for buildings nobody works at (burners, the A.R.C.).
+            // Buildings with workers send their own workers to fetch what they need.
+            foreach (var c in b.MaxWorkers > 0 ? System.Linq.Enumerable.Empty<Cost>() : InputTargets(b))
             {
                 int need = (int)Math.Ceiling(c.Amount - b.Input[c.Res] - b.InputIncoming[c.Res] - 1e-6);
                 if (need <= 0) continue;

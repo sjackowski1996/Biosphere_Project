@@ -164,9 +164,9 @@ public sealed partial class Simulation
             var work = c.Workplace >= 0 ? GetBuilding(c.Workplace) : null;
             if (work != null && work.Operational)
             {
-                if (work.Def.IsMechBay)
+                if (work.Def.IsPad)
                 {
-                    DoPilot(c, work);
+                    DoPadWork(c, work);
                     continue;
                 }
                 if (work.Type == BType.HarvestZone)
@@ -193,9 +193,8 @@ public sealed partial class Simulation
         }
     }
 
-    /// <summary>Pilots of level 1 battle mechs work nights.</summary>
-    private bool NightShift(Colonist c) =>
-        c.Workplace >= 0 && GetBuilding(c.Workplace) is { Type: BType.BattleBay, MaxWorkers: > 0 };
+    /// <summary>Mechs run themselves now, so nobody works nights (kept for the sleep rule).</summary>
+    private static bool NightShift(Colonist c) => false;
 
     private bool SearchJob(Unit c, Building ownWarehouse)
     {
@@ -277,22 +276,29 @@ public sealed partial class Simulation
         c.Activity = c.Indoors ? $"Asleep inside the {bed.Def.Name.ToLowerInvariant()}" : "Sleeping rough (no bed)";
     }
 
+    /// <summary>
+    /// A worker at its workplace. It fetches missing inputs itself (from storage or a
+    /// nearby output bin, whichever is closer) but never hauls the output away: when the
+    /// bin is full it idles until someone gathers it or a belt takes it.
+    /// </summary>
     private void DoWork(Colonist c, Building work)
     {
+        if (c.CarryAmount > 0) { DeliverHarvest(c); return; }
+        if (TryFetchInput(c, work)) { RunJob(c); return; }
         if (!MoveTowardBuilding(c, work, 1, 3000 + work.Id))
         {
             c.State = ColonistState.Idle;
             c.Activity = $"Commuting to {work.Def.Name}";
             return;
         }
-        c.State = ColonistState.Working;
-        c.Activity = work.Status switch
+        if (work.Def.IsMechBay)
         {
-            BuildingStatus.OutputFull => $"At {work.Def.Name}: bin is full, waiting for gathering",
-            BuildingStatus.MissingInput => $"At {work.Def.Name}: waiting for materials",
-            BuildingStatus.NoPower => $"At {work.Def.Name}: no power",
-            _ => $"Working at {work.Def.Name}",
-        };
+            c.State = ColonistState.Working;
+            c.Activity = work.Input[Res.RefIron] < BayPartsStock * 0.67 ? "Mech technician: no refined iron in storage to fetch" : "Mech technician: the bay is stocked with parts";
+            return;
+        }
+        c.State = work.Status == BuildingStatus.OutputFull ? ColonistState.Idle : ColonistState.Working;
+        c.Activity = WaitingText(work);
         work.WorkersPresent++;
     }
 
@@ -369,9 +375,9 @@ public sealed partial class Simulation
     /// <summary>Walking speed in tiles per second: colonists slow down when tired, laden or unhappy.</summary>
     private float MoveSpeed(Unit u)
     {
-        if (u is Mech m) return MechMoveSpeed(m);
+        if (u is Mech m) return MechMoveSpeed(m) * RoadFactor(m);
         var c = (Colonist)u;
-        return ColonistSpeed * (c.Rest < 0.15f ? 0.6f : 1f) * (c.CarryAmount > 0 ? 0.85f : 1f) * MoraleFactor(c);
+        return RoadFactor(c) * ColonistSpeed * (c.Rest < 0.15f ? 0.6f : 1f) * (c.CarryAmount > 0 ? 0.85f : 1f) * MoraleFactor(c);
     }
 
     /// <summary>How fast a unit builds, repairs and harvests compared to a rested colonist at neutral morale.</summary>

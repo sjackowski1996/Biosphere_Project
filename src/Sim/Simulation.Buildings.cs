@@ -101,7 +101,7 @@ public sealed partial class Simulation
         }
         if (!hasDeposit)
         {
-            reason = type == BType.ResinHarvester ? "Needs bio-resin flora underneath" : "Needs an ore deposit underneath";
+            reason = type == BType.ResinHarvester ? "Needs bio-resin flora underneath" : type == BType.Mine ? "Needs ore or bio-resin flora underneath" : "Needs an ore deposit underneath";
             return false;
         }
         if (def.Placement == Placement.NearWater && !WaterNear(x, y, def.W, def.H, WellWaterRange))
@@ -732,8 +732,8 @@ public sealed partial class Simulation
         if (b.Def.IsMechBay) return MechOf(b) != null || b.BayTask == BayTask.Rebuild ? BayPower(b) : 0;
         if (b.Def.PumpRate > 0) return b.Status == BuildingStatus.Idle ? 0 : b.Def.PowerUse;
         if (b.Type == BType.Arc) return CurrentResearch != null ? b.Def.PowerUse : 0;
-        // Production buildings draw only while they can work.
-        return b.WorkersPresent > 0 && b.Status is not (BuildingStatus.MissingInput or BuildingStatus.Depleted or BuildingStatus.OutputFull)
+        // Production buildings draw only while they can work (automatic ones, like drills, need nobody there).
+        return (b.WorkersPresent > 0 || b.MaxWorkers == 0) && b.Status is not (BuildingStatus.MissingInput or BuildingStatus.Depleted or BuildingStatus.OutputFull)
             ? b.Def.PowerUse
             : 0;
     }
@@ -762,6 +762,8 @@ public sealed partial class Simulation
                 b.RepairProgress = 0;
                 _boardTimer = 0;
             }
+
+            if (b.Def.IsPad) { PadTick(b); continue; }
 
             bool onGrid = b.Def.PowerUse > 0 || b.Def.IsGenerator || b.Def.IsBattery;
             if (onGrid && b.Network < 0 && b.Def.Recipes == null && !b.Def.IsTurret)
@@ -976,6 +978,8 @@ public sealed partial class Simulation
             foreach (var w in workplaces)
             {
                 int want = w.Paused ? 0 : w.DesiredWorkers;
+                // A bay fed by a belt needs no one to carry its spare parts.
+                if (w.Def.IsMechBay && IsBeltFed(w)) want = 0;
                 if (mechCrew.TryGetValue(w.Id, out int byMechs)) want = Math.Max(0, want - byMechs);
                 if (pass == 0) want = Math.Min(want, 1);
                 int add = Math.Min(want - target[w.Id], budget);

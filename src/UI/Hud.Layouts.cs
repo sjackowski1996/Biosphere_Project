@@ -7,7 +7,7 @@ using Godot;
 namespace Biosphere.UI;
 
 /// <summary>
-/// The Layout Book (Y): copied layouts the player keeps for later, in this game or any other.
+/// The Layout Book (L): copied layouts the player keeps for later, in this game or any other.
 /// Stored in user://layout_book.json, not in saves. Starts empty.
 /// </summary>
 public partial class Hud
@@ -30,7 +30,7 @@ public partial class Hud
         var title = Ui.Label("LAYOUT BOOK", Ui.TitleFont, Palette.Accent);
         title.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         head.AddChild(title);
-        head.AddChild(SmallButton("Close (Y)", ToggleLayoutBook, null));
+        head.AddChild(SmallButton("Close (L)", ToggleLayoutBook, null));
         v.AddChild(head);
         v.AddChild(Ui.Label("Layouts kept here work in every game, on every biosphere.", Ui.SmallFont, Palette.TextDim));
 
