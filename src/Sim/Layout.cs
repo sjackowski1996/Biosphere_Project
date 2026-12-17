@@ -176,7 +176,7 @@ public sealed partial class Simulation
     {
         if (p.Mask != null)
         {
-            if (!FreeBuild && !IsResearched(BuildingDefs.Get(p.Type).RequiresTech)) { reason = "Needs research"; return false; }
+            if (!FreeBuild && !IsUnlocked(p.Type)) { reason = "Needs research"; return false; }
             for (int y = 0; y < p.H; y++)
             for (int x = 0; x < p.W; x++)
                 if (p.Mask[y * p.W + x] && !CanFarmTile(ox + p.Dx + x, oy + p.Dy + y, out reason)) return false;

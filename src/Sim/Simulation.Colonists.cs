@@ -14,8 +14,7 @@ public sealed partial class Simulation
     private const float RestGainBed = 1f / (0.28f * ReferenceDaySeconds);
     private const float StarveDamage = 100f / 240f;
     private const float HungryAt = 0.4f;
-    public const float SoldierRange = 7f;
-    private const float SoldierDamage = 7f, SoldierCooldown = 0.7f;
+    private const float SoldierCooldown = 0.7f;
 
     // ------------------------------------------------------------------ orders from the player
 
@@ -91,6 +90,9 @@ public sealed partial class Simulation
                 continue;
             }
 
+            // Hurt colonists rest in an infirmary, if there is a free cot.
+            if (UpdatePatient(c)) continue;
+
             // 1. Sleep at night (or when exhausted). Unfinished jobs are dropped.
             //    Battle mech pilots fly at night, so they sleep by day.
             bool sleepTime = NightShift(c) ? Day.Phase == DayPhase.Day : nightTime;
@@ -147,6 +149,9 @@ public sealed partial class Simulation
                 }
                 c.NeedRetryTimer -= Dt;
             }
+
+            // A spare rifle in storage: pick it up before the next errand.
+            if (c.Job == null && c.CarryAmount == 0 && Day.Phase == DayPhase.Day && TryClaimRifle(c)) { RunJob(c); continue; }
 
             // 3. A job in progress.
             if (c.Job != null)
@@ -406,7 +411,8 @@ public sealed partial class Simulation
 
         // Fire at the nearest alien in range. Tired soldiers shoot slower.
         Alien target = null;
-        float best = SoldierRange * SoldierRange;
+        float range = SoldierRangeOf(c);
+        float best = range * range;
         foreach (var a in Aliens)
         {
             if (!a.Alive) continue;
@@ -417,7 +423,7 @@ public sealed partial class Simulation
         {
             c.AttackCooldown = SoldierCooldown * (c.Rest < 0.2f ? 1.5f : 1f);
             PendingShots.Add(new Shot(c.X, c.Y, target.X, target.Y, false));
-            DamageAlien(target, SoldierDamage);
+            DamageAlien(target, SoldierDamageOf(c));
         }
 
         if (c.HasOrder)

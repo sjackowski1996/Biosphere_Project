@@ -43,6 +43,11 @@ public enum BType
     Loader,
     Merger,
     Tunnel,
+    PrototypeFacility,
+    GeothermalPlant,
+    Armory,
+    Landmine,
+    Infirmary,
 }
 
 /// <summary>Which occupancy grid a building uses. Pipes sit on their own layer, under other buildings and roads.</summary>
@@ -177,6 +182,14 @@ public sealed class BuildingDef
     public bool BlocksColonists;
     /// <summary>Tech that must be researched before this can be placed (null = always).</summary>
     public string RequiresTech;
+    /// <summary>Research tier that must be open before this can be placed (1 = always). The Prototype Facility opens with tier 2.</summary>
+    public int RequiresTier = 1;
+    /// <summary>Water drawn from the pipes per second (per tile for farms). Buildings join the pipe network through a pipe under or beside them.</summary>
+    public float WaterUse;
+    /// <summary>Infirmary: patients it can hold at once.</summary>
+    public int PatientBeds;
+    /// <summary>Landmine: blast radius (tiles) and damage when an alien steps on it.</summary>
+    public float MineRadius, MineDamage;
     /// <summary>Tech needed for each upgrade (index 0 = level 2), like <see cref="UpgradeCost"/>. Null entries = no tech.</summary>
     public string[] UpgradeTech;
     /// <summary>Only colonists may work here (research). Mechs, once they exist, can't.</summary>
@@ -207,6 +220,8 @@ public sealed class BuildingDef
     public bool IsPole => SupplyRadius > 0;
     public bool IsBattery => BatteryCapacity > 0;
     public bool IsTurret => TurretRange > 0;
+    public bool IsMine => MineDamage > 0;
+    public bool UsesWater => WaterUse > 0;
     public bool IsMechBay => MechBay != null;
     public bool BurnsFuel => FuelRes != Res.Count;
     public int MaxLevel => UpgradeCost == null ? 1 : UpgradeCost.Length + 1;
@@ -257,6 +272,14 @@ public static class BuildingDefs
             Description = "Its 2 clerks fetch food from warehouses and stock the shelves (40). Colonists eat here, which is good for morale. Eating straight from a warehouse hurts morale.",
             W = 2, H = 2, Cost = new[] { C(Res.Stone, 20), C(Res.Resin, 10) }, BuildWork = 12, MaxHp = 250,
             Workers = 2, IsShop = true, StorageCapacity = 40, BlocksColonists = true,
+        });
+        Add(new BuildingDef
+        {
+            Type = BType.Infirmary, Name = "Infirmary", Short = "MED", Category = "Colony",
+            Description = "Colonists hurt below 70% health come here to rest and heal several times faster than in bed (6 cots). " +
+                          "Needs power, and water through a pipe under or beside it; without them it heals no faster than a bunk.",
+            W = 3, H = 2, Cost = new[] { C(Res.RefStone, 20), C(Res.RefIron, 15), C(Res.RefCopper, 10), C(Res.Resin, 10) }, BuildWork = 18, MaxHp = 350,
+            PowerUse = 12, PatientBeds = 6, WaterUse = 0.03f, BlocksColonists = true, RequiresTech = Techs.Infirmary,
         });
 
         Add(new BuildingDef
@@ -372,7 +395,7 @@ public static class BuildingDefs
             Type = BType.Farm, Name = "Farm", Short = "FARM", Category = "Production",
             Description = "Painted tile by tile on fertile soil with the Farm tool. Pick grain, fruit or vegetables. Build cost, bio-resin upkeep, workers and harvest all scale with the area. Gather the crop to a warehouse.",
             W = 1, H = 1, Cost = new[] { C(Res.Resin, 9) }, BuildWork = 5, MaxHp = 150, Placement = Placement.Fertile,
-            Workers = 2, Pollution = 0.02f, StorageCapacity = 30, PaintedZone = true,
+            Workers = 2, Pollution = 0.02f, StorageCapacity = 30, PaintedZone = true, WaterUse = 0.012f,
         });
         Add(new BuildingDef
         {
@@ -434,6 +457,22 @@ public static class BuildingDefs
                 new[] { C(Res.RefIron, 30), C(Res.RefCopper, 20), C(Res.RefStone, 20) },
             },
             UpgradeTech = new[] { Techs.Labs2, Techs.Labs3 },
+        });
+        Add(new BuildingDef
+        {
+            Type = BType.PrototypeFacility, Name = "Prototype Facility", Short = "PROTO", Category = "Research",
+            Description = "Colonists turn Blueprints into Schematics, the tier 2 research item. Opens once tier 1 is maxed out. Only colonists can work here, and you can only have one. " +
+                          "Haulers bring Blueprints from warehouses; mark it for Gather (G) so the Schematics reach storage and then the A.R.C. Moderate power.",
+            W = 3, H = 2, Cost = new[] { C(Res.RefStone, 20), C(Res.RefIron, 25), C(Res.RefCopper, 15) }, BuildWork = 22, MaxHp = 300,
+            Workers = 4, PowerUse = 30, StorageCapacity = 20, BlocksColonists = true, ColonistsOnly = true, Unique = true, UpgradeWork = 25,
+            RequiresTier = 2,
+            Recipes = new[] { new Recipe { Name = "Schematics", In = new[] { C(Res.Blueprints, 2) }, Out = new[] { C(Res.Schematics, 1) }, Time = 20 } },
+            UpgradeCost = new[]
+            {
+                new[] { C(Res.RefIron, 25), C(Res.RefCopper, 20) },
+                new[] { C(Res.RefIron, 40), C(Res.RefCopper, 30), C(Res.RefStone, 30) },
+            },
+            UpgradeTech = new[] { Techs.Prototyping2, Techs.Prototyping3 },
         });
 
         // ------------------------------------------------------------ water
@@ -510,6 +549,13 @@ public static class BuildingDefs
             W = 1, H = 1, Cost = new[] { C(Res.Resin, 1), C(Res.Copper, 1), C(Res.RefIron, 2), C(Res.RefCopper, 2) }, BuildWork = 3f, MaxHp = 120,
             SupplyRadius = 7f, WireReach = 18, RequiresTech = Techs.Transformers,
         });
+        Add(new BuildingDef
+        {
+            Type = BType.GeothermalPlant, Name = "Geothermal Plant", Short = "GEO", Category = "Power",
+            Description = "Taps a geothermal vent for a steady 90 kW, day and night, with no fuel and no pollution. Must sit over a vent (the dark red patches).",
+            W = 2, H = 2, Cost = new[] { C(Res.RefIron, 25), C(Res.RefCopper, 15), C(Res.RefStone, 15) }, BuildWork = 16, MaxHp = 300,
+            PowerGen = 90, NeedsDeposit = new[] { Deposit.Vent }, BlocksColonists = true, RequiresTech = Techs.Geothermal,
+        });
 
         // ------------------------------------------------------------ defense
         Add(new BuildingDef
@@ -525,14 +571,30 @@ public static class BuildingDefs
             W = 2, H = 2, Cost = new[] { C(Res.RefIron, 15), C(Res.RefCopper, 8) }, BuildWork = 10, MaxHp = 500,
             PowerUse = 12, TurretRange = 11f, TurretDamage = 9f, TurretCooldown = 0.3f, BlocksColonists = true,
         });
+        Add(new BuildingDef
+        {
+            Type = BType.Landmine, Name = "Landmine", Short = "", Category = "Defense",
+            Description = "Buried in a raid's path. Aliens walk over it without noticing; the first one to step on it sets it off, hurting every alien within 2.5 tiles. " +
+                          "Afterwards builders re-arm it automatically with fresh materials. Colonists can walk over it safely. Drag to place a line.",
+            W = 1, H = 1, Cost = new[] { C(Res.RefIron, 3), C(Res.Resin, 2) }, BuildWork = 2f, MaxHp = 60,
+            MineRadius = 2.5f, MineDamage = 120f, RequiresTech = Techs.Landmines,
+        });
+        Add(new BuildingDef
+        {
+            Type = BType.Armory, Name = "Armory", Short = "ARMS", Category = "Defense",
+            Description = "Workers make rifles from refined iron and copper. Mark it for Gather (G) so rifles reach storage; colonists without one pick one up in their spare time. " +
+                          "Drafted colonists with a rifle deal 12 damage instead of 7 and shoot from 9 tiles instead of 7.",
+            W = 2, H = 2, Cost = new[] { C(Res.Stone, 20), C(Res.RefIron, 20), C(Res.RefCopper, 10) }, BuildWork = 14, MaxHp = 300,
+            Workers = 2, PowerUse = 15, Pollution = 0.04f, StorageCapacity = 10, BlocksColonists = true, RequiresTech = Techs.Armory,
+            Recipes = new[] { new Recipe { Name = "Rifle", In = new[] { C(Res.RefIron, 3), C(Res.RefCopper, 1) }, Out = new[] { C(Res.Rifles, 1) }, Time = 25 } },
+        });
 
         Add(new BuildingDef
         {
             Type = BType.RadarTower, Name = "Radar Tower", Short = "RADAR", Category = "Defense",
-            Description = "Listens past the shield. While powered, it tells you how many aliens tonight's raid will bring. " +
-                          "(Placeholder: buildable now, it will need Radar research once tier 2 exists.)",
+            Description = "Listens past the shield. While powered, it tells you how many aliens tonight's raid will bring. Each Biosphere needs its own.",
             W = 2, H = 2, Cost = new[] { C(Res.RefIron, 20), C(Res.RefCopper, 15) }, BuildWork = 12, MaxHp = 350,
-            PowerUse = 10, BlocksColonists = true,
+            PowerUse = 10, BlocksColonists = true, RequiresTech = Techs.Radar,
         });
 
         // ------------------------------------------------------------ mechs

@@ -22,7 +22,8 @@ public partial class Hud
         v.AddChild(Ui.Label("Research", Ui.TitleFont, Palette.Accent));
         var help = Ui.Label(
             "Pick a tech. Haulers carry its research items from warehouses to the A.R.C., which studies one every few seconds while powered. " +
-            "A tier opens once every tech in the tier before it is done. Research Facilities make Blueprints (tier 1); only colonists can do research.",
+            "A tier opens once every tech in the tier before it is done. The Research Facility makes Blueprints (tier 1) and the Prototype Facility turns them into Schematics (tier 2); only colonists can do research. " +
+            "Research carries over to every Biosphere of the run.",
             Ui.SmallFont, Palette.TextDim);
         help.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         help.CustomMinimumSize = new Vector2(840, 0);

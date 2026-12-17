@@ -323,9 +323,11 @@ public partial class Hud : CanvasLayer
         if (d.PowerGen > 0) sb.Append($"   Makes {d.PowerGen:0} kW");
         if (d.Pollution > 0) sb.Append($"   Pollution {d.Pollution * 60:0.#}/min");
         if (d.StorageCapacity > 0) sb.Append($"\nHolds {d.StorageCapacity}");
+        if (d.RequiresTier > 1) sb.Append($"\nOpens with {Techs.TierName(d.RequiresTier)}");
         if (d.RequiresTech != null) sb.Append($"\nNeeds research: {Techs.Get(d.RequiresTech)?.Name}");
+        if (d.WaterUse > 0) sb.Append(d.PaintedZone ? $"\nWith Irrigation: a pipe under the field feeds it {d.WaterUse * 60:0.#} water/min per tile" : $"\nDraws {d.WaterUse * 60:0.#} water/min from a pipe under or beside it");
         if (d.ColonistsOnly) sb.Append("\nOnly colonists can work here.");
-        if (d.Type is BType.Wall or BType.PowerPole or BType.Transformer or BType.Road or BType.Pipe) sb.Append("\nClick and drag to place a line.");
+        if (d.Type is BType.Wall or BType.PowerPole or BType.Transformer or BType.Road or BType.Pipe or BType.Landmine) sb.Append("\nClick and drag to place a line.");
         sb.Append("\nMaterials are hauled from warehouses to the site, then the crew builds it.");
         return sb.ToString();
     }
@@ -338,7 +340,7 @@ public partial class Hud : CanvasLayer
             bool unlocked = Sim.FreeBuild || Sim.IsUnlocked(def.Type);
             button.Modulate = !unlocked ? new Color(1, 1, 1, 0.3f) : afford ? Colors.White : new Color(1, 1, 1, 0.45f);
             button.Disabled = !unlocked;
-            string text = !unlocked ? $"{def.Name}\nresearch: {Techs.Get(def.RequiresTech)?.Name}" : Sim.FreeBuild ? $"{def.Name}\nfree (sandbox)" : def.PaintedZone ? $"{def.Name}\npaint fields" : $"{def.Name}\n{CostText(def.Cost)}";
+            string text = !unlocked ? $"{def.Name}\n" + (Sim.TierUnlocked(def.RequiresTier) ? $"research: {Techs.Get(def.RequiresTech)?.Name}" : $"opens with tier {def.RequiresTier}") : Sim.FreeBuild ? $"{def.Name}\nfree (sandbox)" : def.PaintedZone ? $"{def.Name}\npaint fields" : $"{def.Name}\n{CostText(def.Cost)}";
             if (button.Text != text) button.Text = text;
             bool active = def.PaintedZone ? _game.CurrentTool == Tool.FarmPaint : _game.BuildType == def.Type;
             if (button.ButtonPressed != active) { button.ToggleMode = true; button.SetPressedNoSignal(active); }
@@ -630,7 +632,7 @@ public partial class Hud : CanvasLayer
             if (fish > 0) sb.Append($"\nFishing: {fish} water tiles · never runs out · about {60f / Simulation.FishSeconds:0} fish (raw meat) per worker per minute");
             var (zk, za) = Sim.ZoneDeposit(b);
             if (fish < b.Area) sb.Append(zk == Deposit.None ? $"\nHand harvest: {b.Area - fish} tiles · deposit used up" : $"\nHand harvest: {b.Area} tiles · {za} {ResInfo.Name(Simulation.DepositToRes(zk)).ToLowerInvariant()} left");
-            sb.Append($"\nEach worker picks about {60f / Simulation.HandHarvestSeconds:0} per minute and carries {Simulation.HandCarry} to the nearest warehouse.");
+            sb.Append($"\nEach worker picks about {60f / Simulation.HandHarvestSeconds:0} per minute and carries {(Sim.IsResearched(Techs.CargoHarnesses) ? Simulation.HandCarry * 2 : Simulation.HandCarry)} to the nearest warehouse.");
             sb.Append("\nUse the worker + / - buttons to staff it (one worker per tile at most).");
         }
         if (b.Type == BType.Stable && !b.UnderConstruction)
@@ -654,8 +656,19 @@ public partial class Hud : CanvasLayer
             if (b.FarmStage == FarmStage.Growing)
                 sb.Append($" · {Sim.Day.DayLengthSeconds * Crops.GrowDays * (1 - b.Progress) / 60f:0.#} min left");
             if (b.FarmStage is FarmStage.Growing or FarmStage.Harvesting)
-                sb.Append($"\nExpected batch {Crops.Batch(b.Crop, b.Area) * Simulation.FarmQuality(b):0} of {Crops.Batch(b.Crop, b.Area):0} (short staff while growing shrinks it)");
+                sb.Append($"\nExpected batch {Crops.Batch(b.Crop, b.Area) * Simulation.FarmQuality(b) * Sim.IrrigationBonus(b):0} of {Crops.Batch(b.Crop, b.Area):0} (short staff while growing shrinks it)");
+            if (Sim.IsResearched(Techs.Irrigation))
+                sb.Append(b.FluidNetwork < 0 ? "\nIrrigation: no pipe under the field. Run a pipe beneath it for up to +50% yield."
+                    : $"\nIrrigated: {def.WaterUse * b.Area * 60:0.#} water/min, {b.WaterSat * 100:0}% supplied · bonus so far +{(Sim.IrrigationBonus(b) - 1) * 100:0}%");
         }
+        if (def.PatientBeds > 0 && !b.UnderConstruction)
+        {
+            sb.Append($"\nCots: {Sim.PatientsOf(b)}/{def.PatientBeds} patients · treatment {Sim.InfirmaryCare(b) * 100:0}%");
+            if (b.FluidNetwork < 0) sb.Append("\nNo water: run a pipe under or beside it.");
+        }
+        if (b.Type == BType.Armory && !b.UnderConstruction)
+            sb.Append($"\n{Sim.ArmedColonists} of {Sim.Population} colonists carry a rifle · {Sim.Stock.Whole(Res.Rifles)} in storage");
+        if (def.IsMine) sb.Append(b.UnderConstruction ? "\nSpent or not yet armed: builders arm it once materials arrive." : $"\nArmed · {def.MineDamage:0} damage within {def.MineRadius:0.#} tiles");
         if (def.PowerUse > 0) sb.Append($"\nPower use: {def.PowerUse:0} kW");
         if (def.IsGenerator)
         {
@@ -679,13 +692,15 @@ public partial class Hud : CanvasLayer
             var n = Sim.FluidNetworks[b.FluidNetwork];
             sb.Append($"\nPipe network: {n.Members.Count} parts, pumping {n.Pumped:0.#}/s");
             if (n.Capacity > 0) sb.Append($", tanks {n.Stored:0}/{n.Capacity:0}");
+            if (n.Users.Count > 0) sb.Append($"\nAlso feeds {n.Users.Count} building{(n.Users.Count > 1 ? "s" : "")} (infirmaries, irrigated farms): {n.UsedByBuildings * 60:0.#} water/min");
         }
         else if (def.IsFluid && !b.UnderConstruction) sb.Append("\nNot on a pipe network.");
         if (def.PumpRate > 0) sb.Append($"\nPumps up to {def.PumpRate:0.#} water/s");
         if (b.RepairOrdered) sb.Append(b.Repairing ? "\nRepairing: materials are hauled in, then the crew restores 25% health per step." : "\nRepair ordered: starts once it hasn't been hit for 3 seconds.");
         if (def.IsTurret) sb.Append($"\nRange {def.TurretRange:0} tiles · {def.TurretDamage / def.TurretCooldown:0} damage per second at full power");
         var (kind, amount) = Sim.DepositUnder(b);
-        if (def.NeedsDeposit != null) sb.Append(kind == Deposit.None ? "\nNo deposit left underneath." : $"\nDeposit: {amount} {ResInfo.Name(Simulation.DepositToRes(kind)).ToLowerInvariant()} left");
+        if (kind == Deposit.Vent) sb.Append("\nSits on a geothermal vent: steady power, never runs out.");
+        else if (def.NeedsDeposit != null) sb.Append(kind == Deposit.None ? "\nNo deposit left underneath." : $"\nDeposit: {amount} {ResInfo.Name(Simulation.DepositToRes(kind)).ToLowerInvariant()} left");
         if (def.Recipes != null && b.CurrentRecipe is { } r)
         {
             sb.Append($"\nRecipe: {r.Name}");
@@ -750,6 +765,7 @@ public partial class Hud : CanvasLayer
             JobKind.Repair => $"repairing {at}",
             JobKind.Eat => $"eating at {at}",
             JobKind.Drink => $"drinking at {at}",
+            JobKind.Equip => $"picking up a rifle at {at}",
             _ => j.Kind.ToString(),
         };
     }
@@ -798,7 +814,9 @@ public partial class Hud : CanvasLayer
             string bed = c.Bed >= 0 && Sim.GetBuilding(c.Bed) is { } bd ? bd.Def.Name : "none (sleeps rough)";
             string task = c.Job == null ? "" : $"\nTask: {JobText(c.Job)}";
             string carry = c.CarryAmount > 0 ? $"\nCarrying {c.CarryAmount} {ResInfo.Name(c.CarryRes).ToLowerInvariant()}" : "";
-            Ui.Set(job, $"Workplace: {work} · Bed: {bed}{task}{carry}");
+            string gear = c.Armed ? $"\nArmed with a rifle ({Simulation.RifleDamage:0} damage, range {Simulation.RifleRange:0})" : "\nNo rifle (an Armory makes them)";
+            string cot = c.Patient >= 0 && Sim.GetBuilding(c.Patient) is { } inf ? $"\nPatient at the {inf.Def.Name.ToLowerInvariant()}" : "";
+            Ui.Set(job, $"Workplace: {work} · Bed: {bed}{task}{carry}{gear}{cot}");
             string text = c.Drafted ? "Release to work (R)" : "Draft (R)";
             if (draft.Text != text) draft.Text = text;
         };

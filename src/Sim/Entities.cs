@@ -50,6 +50,10 @@ public sealed class Building
     public float Progress; // 0..1 of the current cycle (farms: of the current stage)
     public FarmStage FarmStage;
     public float StaffSum, StaffTime;  // farms and stables: average staffing over the growing period
+    /// <summary>Irrigated farms: seconds of the growing period that had water (scaled by how much).</summary>
+    public float WaterSum;
+    /// <summary>Water users (not saved, worked out each tick): water asked for this tick, and the share of it the pipes delivered (0..1).</summary>
+    public float WaterWant, WaterSat;
     public BuildingStatus Status;
     public bool Paused;
 
@@ -157,7 +161,7 @@ public sealed class Building
     public bool Operational => Alive && !UnderConstruction;
 
     /// <summary>Things aliens walk over instead of chewing: roads, fields, plans, orders, ground piles.</summary>
-    public bool IsFloor => Planned || Type is BType.Road or BType.Farm or BType.HarvestZone or BType.Pile or BType.Belt;
+    public bool IsFloor => Planned || Type is BType.Road or BType.Farm or BType.HarvestZone or BType.Pile or BType.Belt or BType.Landmine;
     /// <summary>Order markers that are not real structures (harvest zones, piles on the ground).</summary>
     public bool IsFloorOrder => Type is BType.HarvestZone or BType.Pile;
 }
@@ -211,6 +215,7 @@ public enum JobKind
     Repair,       // repair work at Target
     Eat,
     Drink,
+    Equip,        // fetch a rifle from storage
 }
 
 public enum Slot
@@ -290,6 +295,10 @@ public sealed class Colonist : Unit
     public float NeedRetryTimer;
     /// <summary>Asleep inside a habitat (or the lander), or riding in a mech: hidden, and aliens can't reach them.</summary>
     public bool Indoors;
+    /// <summary>Carries a rifle from the Armory: hits harder and farther when drafted.</summary>
+    public bool Armed;
+    /// <summary>The infirmary (building id) holding a cot for this colonist while they heal, or -1.</summary>
+    public int Patient = -1;
 }
 
 public enum MechKind

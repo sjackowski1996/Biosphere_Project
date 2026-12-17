@@ -46,6 +46,7 @@ public static class MapGenerator
         PlaceStarterPond(map, new Rng(Rng.Mix(seed, 11)));
         PlaceFertileSoil(map, s, seed);
         PlaceWildFood(map, new Rng(Rng.Mix(seed, 17)));
+        PlaceVents(map, s, new Rng(Rng.Mix(seed, 19)));
         return map;
     }
 
@@ -357,6 +358,62 @@ public static class MapGenerator
         }
     }
 
+    /// <summary>Geothermal vents at the default slider, for a dome of the default size.</summary>
+    public const float VentsPerDome = 3f;
+
+    /// <summary>
+    /// Geothermal vents: a few small dark-red patches inside the shield. They never run out
+    /// and can't be dug up; a Geothermal Plant (tier 2) built over one makes steady power.
+    /// Placed last with their own random stream, so a seed's other features don't move.
+    /// </summary>
+    private static void PlaceVents(WorldMap map, MapSettings s, Rng rng)
+    {
+        float freq = s.Dep(Deposit.Vent).Frequency;
+        if (freq <= 0.001f) return;
+        float domeScale = map.DomeRadius * map.DomeRadius / (76.8f * 76.8f);
+        int count = Math.Max(1, (int)MathF.Round(VentsPerDome * freq * domeScale));
+        int[] dx = { 1, -1, 0, 0 }, dy = { 0, 0, 1, -1 };
+        bool Free(int x, int y)
+        {
+            if (!map.InBounds(x, y)) return false;
+            int i = map.Idx(x, y);
+            if (!map.InDome[i] || !map.IsLand(i) || map.Terrain[i] == Terrain.Rock || map.Deposit[i] != Deposit.None) return false;
+            return Dist(x + 0.5f, y + 0.5f, map.CenterX, map.CenterY) > ClearRadius;
+        }
+        for (int v = 0; v < count; v++)
+        {
+            for (int attempt = 0; attempt < 80; attempt++)
+            {
+                float a = rng.Range(0f, MathF.Tau), r = rng.Range(0.25f, 0.85f) * map.DomeRadius;
+                int x = (int)(map.CenterX + MathF.Cos(a) * r), y = (int)(map.CenterY + MathF.Sin(a) * r);
+                // A 2x2 core so a plant always fits, plus a few loose tiles around it.
+                if (!Free(x, y) || !Free(x + 1, y) || !Free(x, y + 1) || !Free(x + 1, y + 1)) continue;
+                var tiles = new List<(int x, int y)> { (x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1) };
+                int extra = rng.Range(1, 4);
+                for (int k = 0; k < extra; k++)
+                {
+                    var (bx, by) = tiles[rng.Range(0, tiles.Count)];
+                    int d = rng.Range(0, 4);
+                    if (Free(bx + dx[d], by + dy[d])) tiles.Add((bx + dx[d], by + dy[d]));
+                }
+                foreach (var (tx, ty) in tiles)
+                {
+                    int i = map.Idx(tx, ty);
+                    map.Deposit[i] = Deposit.Vent;
+                    map.Amount[i] = 0; // nothing to dig: vents are never harvested or used up
+                }
+                break;
+            }
+        }
+    }
+
+    public static int CountVentTilesInDome(WorldMap map)
+    {
+        int n = 0;
+        for (int i = 0; i < map.Count; i++) if (map.InDome[i] && map.Deposit[i] == Deposit.Vent) n++;
+        return n;
+    }
+
     private static void ClearAroundCenter(WorldMap map)
     {
         for (int y = 0; y < map.H; y++)
@@ -396,7 +453,7 @@ public static class MapGenerator
         var result = new Dictionary<Deposit, long>();
         for (int i = 0; i < map.Count; i++)
         {
-            if (!map.InDome[i] || map.Deposit[i] == Deposit.None) continue;
+            if (!map.InDome[i] || map.Deposit[i] is Deposit.None or Deposit.Vent) continue;
             result.TryGetValue(map.Deposit[i], out long v);
             result[map.Deposit[i]] = v + map.Amount[i];
         }

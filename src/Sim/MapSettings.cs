@@ -18,6 +18,8 @@ public enum Deposit : byte
     WildGrain,
     WildFruit,
     WildVeg,
+    // Geothermal vents: never run out, can't be harvested; a Geothermal Plant sits on top.
+    Vent,
     Count,
 }
 
@@ -138,6 +140,10 @@ public sealed class MapSettings
         AddDeposit(Deposit.Copper, "Copper");
         AddDeposit(Deposit.Xeno, "Xeno-crystal");
         AddDeposit(Deposit.Resin, "Bio-resin");
+        int vi = (int)Deposit.Vent;
+        list.Add(new("vent_freq", "Resources", "Geothermal vents",
+            "How many geothermal vents there are inside the dome. Geothermal Plants (tier 2) sit on them.",
+            0f, 3f, 0.05f, s => s.Deposits[vi].Frequency, (s, v) => s.Deposits[vi].Frequency = v, Pct));
 
         list.Add(new("start_rich", "Resources", "Starting area richness",
             "Size and richness of the guaranteed deposits near the shield generator.",

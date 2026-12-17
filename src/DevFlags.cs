@@ -46,6 +46,8 @@ namespace Biosphere;
 ///   --copy                 copy the --belts demo line (Ctrl+C) and hold it beside the original, ready to paste
 ///   --paste                with --copy: paste it there too; --turn=N turns it N quarter turns first
 ///   --layout-book[=save]   open the Layout Book (Y); save first keeps the --copy layout in it as "Sorting line"
+///   --tier2                max out tier 1, research most of tier 2, and build its buildings by the lander (before --run):
+///                          Prototype Facility, Armory, Infirmary on pipes, Radar Tower, a geothermal plant on the nearest vent, a row of landmines
 ///   --sandbox              editor runs only: free build on and the F12 sandbox panel open in every game this session
 ///   --sandbox=full         the same, and each new game starts with all research unlocked and storage filled
 /// </summary>
@@ -95,6 +97,7 @@ public static class DevFlags
             if (args.ContainsKey("mechs")) DemoMechs(game.Sim);
             if (args.ContainsKey("radar")) PlaceAround(game.Sim, BType.RadarTower, 3);
             if (args.ContainsKey("belts")) DemoBelts(game);
+            if (args.ContainsKey("tier2")) DemoTier2(game.Sim);
             if (args.TryGetValue("run", out var run))
             {
                 int ticks = (int)(float.Parse(run, System.Globalization.CultureInfo.InvariantCulture) * Simulation.TickRate);
@@ -383,6 +386,66 @@ public static class DevFlags
         sim.Lander.Store.Add(Res.Resin, 80);
         sim.GrantTech(Techs.Smelting2);
         sim.SetResearch(Techs.Husbandry);
+    }
+
+    /// <summary>A tier 2 colony: every tier 1 tech, most of tier 2, and its buildings up and powered.</summary>
+    private static void DemoTier2(Simulation sim)
+    {
+        foreach (var t in Techs.InTier(1)) sim.GrantTech(t.Id);
+        foreach (var t in Techs.InTier(2))
+            if (t.Id is not (Techs.EarthUplink or Techs.Prototyping3)) sim.GrantTech(t.Id);
+        bool free = sim.FreeBuild;
+        sim.FreeBuild = true;
+        var arc = PlaceAround(sim, BType.Arc, 4);
+        var proto = PlaceAround(sim, BType.PrototypeFacility, 4);
+        var armory = PlaceAround(sim, BType.Armory, 5);
+        var radar = PlaceAround(sim, BType.RadarTower, 6);
+        // The infirmary sits on a pipe that runs to a water tank beside it.
+        Building inf = null;
+        var l = sim.Lander;
+        for (float r = 7; r < 30 && inf == null; r += 0.5f)
+        for (float a = 0; a < MathF.Tau && inf == null; a += 0.15f)
+        {
+            int x = (int)(l.CenterX + MathF.Cos(a) * r), y = (int)(l.CenterY + MathF.Sin(a) * r);
+            if (!sim.CanPlace(BType.Infirmary, x, y, out _) || !sim.CanPlace(BType.WaterTank, x - 3, y, out _) || !sim.CanPlace(BType.Pipe, x - 1, y, out _)) continue;
+            inf = sim.Place(BType.Infirmary, x, y);
+            sim.Place(BType.Pipe, x, y);
+            sim.Place(BType.Pipe, x - 1, y);
+            var tank = sim.Place(BType.WaterTank, x - 3, y);
+            tank?.Store.Add(Res.Water, 400);
+        }
+        foreach (var b in new[] { arc, proto, armory, radar, inf }) ConnectPower(sim, b);
+        // A geothermal plant on the vent nearest the lander.
+        Building geo = null;
+        float best = float.MaxValue;
+        (int x, int y) spot = (-1, -1);
+        for (int i = 0; i < sim.Map.Count; i++)
+        {
+            if (sim.Map.Deposit[i] != Deposit.Vent) continue;
+            int vx = i % sim.Map.W, vy = i / sim.Map.W;
+            float d = (vx - l.CenterX) * (vx - l.CenterX) + (vy - l.CenterY) * (vy - l.CenterY);
+            if (d < best && sim.CanPlace(BType.GeothermalPlant, vx, vy, out _)) { best = d; spot = (vx, vy); }
+        }
+        if (spot.x >= 0) { geo = sim.Place(BType.GeothermalPlant, spot.x, spot.y); ConnectPower(sim, geo); }
+        // A row of landmines out toward the shield.
+        int mines = 0;
+        for (float r = 16; r < 30 && mines == 0; r += 1)
+        {
+            int mx = (int)(l.CenterX + r), my = (int)l.CenterY;
+            for (int k = -3; k <= 3; k++) if (sim.Place(BType.Landmine, mx, my + k) != null) mines++;
+        }
+        sim.SandboxFinishSites();
+        sim.FreeBuild = free;
+        if (proto != null) sim.SetBuildingGather(proto, true);
+        if (armory != null) sim.SetBuildingGather(armory, true);
+        l.Store.Add(Res.Blueprints, 40);
+        l.Store.Add(Res.Schematics, 6);
+        l.Store.Add(Res.Rifles, 4);
+        l.Store.Add(Res.RefIron, 40);
+        l.Store.Add(Res.RefCopper, 20);
+        // Two colonists got hurt last night.
+        for (int i = 0; i < 2 && i < sim.Colonists.Count; i++) sim.Colonists[i].Hp = 35 + 10 * i;
+        sim.SetResearch(Techs.EarthUplink);
     }
 
     private static (int x, int y) _demoBeltOrigin = (-1, -1);

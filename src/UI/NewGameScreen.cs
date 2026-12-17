@@ -275,7 +275,7 @@ public partial class NewGameScreen : Control
             $"Dome radius {map.DomeRadius:0} tiles · {map.WeakSpots.Count} weak spots · {map.Hives.Count} hives · " +
             (rules.Raids ? $"first raid on night {Math.Max(rules.GraceDays, 1)}" : "no raids") + "\n" +
             $"Inside the dome: stone {Amount(Deposit.Stone)}, iron {Amount(Deposit.Iron)}, copper {Amount(Deposit.Copper)}, " +
-            $"xeno-crystal {Amount(Deposit.Xeno)}, bio-resin {Amount(Deposit.Resin)}" +
+            $"xeno-crystal {Amount(Deposit.Xeno)}, bio-resin {Amount(Deposit.Resin)}, geothermal vent tiles {MapGenerator.CountVentTilesInDome(map)}" +
             $"  ·  generated in {Time.GetTicksMsec() - start} ms";
         _exchange.Text = _settings.ToExchangeString();
         _status.Text = "";

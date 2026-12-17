@@ -465,9 +465,230 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     Check(smelt != null && !r.CanUpgrade(smelt), "smelter upgrades need Smelting II");
     foreach (var t in Techs.InTier(1)) r.GrantTech(t.Id);
     Check(smelt != null && r.CanUpgrade(smelt), "Smelting II allows the smelter upgrade");
-    Check(r.TierUnlocked(2) && !r.CanResearch(Techs.Get("t2_capacitor"), out _), "maxing tier 1 opens tier 2 (its techs are stubs for now)");
+    Check(r.TierUnlocked(2) && r.CanResearch(Techs.Get(Techs.Radar), out _), "maxing tier 1 opens tier 2");
     Check(r.TurretDamageMultiplier > 1f, "Turret Calibration boosts turrets");
     Check(!r.CanPlace(BType.ResearchFacility, (int)r.Map.CenterX + 12, (int)r.Map.CenterY + 12, out var why2) && why2 == "You can only have one", "only one Research Facility");
+}
+
+// ---- Tier 2: Prototype Facility, Schematics, radar, geothermal, mines, rifles, infirmary, irrigation, harnesses, uplink.
+{
+    var t2 = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    (int x, int y) Spot(BType t, float minR = 4, float maxR = 40)
+    {
+        for (float rad = minR; rad < maxR; rad += 0.5f)
+        for (float a = 0; a < MathF.Tau; a += 0.12f)
+        {
+            int x = (int)(t2.Lander.CenterX + MathF.Cos(a) * rad), y = (int)(t2.Lander.CenterY + MathF.Sin(a) * rad);
+            if (t2.CanPlace(t, x, y, out _)) return (x, y);
+        }
+        return (-1, -1);
+    }
+    int ox = (int)t2.Map.CenterX + 8, oy = (int)t2.Map.CenterY + 8;
+    Check(!t2.CanPlace(BType.PrototypeFacility, ox, oy, out var protoWhy) && protoWhy.StartsWith("Opens with Tier 2"), $"the Prototype Facility waits for tier 2 ({protoWhy})");
+    Check(!t2.CanResearch(Techs.Get(Techs.Radar), out _), "tier 2 techs are locked at landfall");
+    bool radarLocked = !t2.IsUnlocked(BType.RadarTower);
+    foreach (var t in Techs.InTier(1)) t2.GrantTech(t.Id);
+    Check(radarLocked && !t2.IsUnlocked(BType.RadarTower) && t2.IsUnlocked(BType.PrototypeFacility), "tier 2 opens the Prototype Facility; the Radar Tower still needs its research");
+    Check(Techs.Get(Techs.MechAutonomy).Tier == 3 && Techs.Get(Techs.MechMk3).Tier == 4 && Techs.Get(Techs.FastBelts).Tier == 3, "mech upgrades moved to tiers 3 and 4, fast belts to tier 3");
+    Check(Techs.InTier(2).All(t => t.Implemented) && Techs.InTier(2).Count() == 10, "all ten tier 2 techs are playable");
+
+    // Free build for the setup, then real time for production.
+    t2.FreeBuild = true;
+    var protoSpot = Spot(BType.PrototypeFacility);
+    var proto = t2.Place(BType.PrototypeFacility, protoSpot.x, protoSpot.y);
+    var arcSpot = Spot(BType.Arc);
+    var arc2 = t2.Place(BType.Arc, arcSpot.x, arcSpot.y);
+    t2.Tick();
+    Check(proto != null && proto.Operational && arc2 != null, "place the Prototype Facility and the A.R.C.");
+    Check(!t2.CanPlace(BType.PrototypeFacility, ox + 6, oy + 6, out var onlyOne) && onlyOne == "You can only have one", "only one Prototype Facility");
+    // Power everything from biomass burners right beside them.
+    void PowerUp(Building b)
+    {
+        for (int d = 0; d < 60; d++)
+        {
+            int px = b.X - 1 + d % 8 - 2, py = b.Y - 1 + d / 8 - 2;
+            if (t2.CanPlace(BType.PowerPole, px, py, out _)) { t2.Place(BType.PowerPole, px, py); break; }
+        }
+    }
+    for (int i = 0; i < 6; i++) { var g = Spot(BType.SolarPanel, 3, 12); if (g.x >= 0) t2.Place(BType.SolarPanel, g.x, g.y); }
+    var bat = Spot(BType.Battery, 3, 12); for (int i = 0; i < 8; i++) { bat = Spot(BType.Battery, 3, 12); if (bat.x >= 0) t2.Place(BType.Battery, bat.x, bat.y); }
+    PowerUp(proto); PowerUp(arc2);
+    t2.Tick();
+    t2.FreeBuild = false;
+    t2.Lander.Store.Add(Res.Blueprints, 60);
+    t2.SetBuildingGather(proto, true);
+    t2.SetResearch(Techs.Radar);
+    for (int t = 0; t < 900 * Simulation.TickRate && !t2.IsResearched(Techs.Radar); t++) t2.Tick();
+    Console.WriteLine($"  tier 2: proto {proto.Status} net {proto.Network}, arc {arc2.Status}, schematics made {t2.Stock[Res.Schematics] + proto.Store[Res.Schematics] + arc2.Input[Res.Schematics]} (progress {t2.TechProgress(Techs.Radar)}/{Techs.Get(Techs.Radar).Cost}), day {t2.Day.Day}");
+    Check(t2.IsResearched(Techs.Radar), "Blueprints became Schematics and the A.R.C. finished Radar Tower");
+    Check(t2.IsUnlocked(BType.RadarTower), "the Radar Tower is buildable after its research");
+    Check(!t2.CanUpgrade(proto), "Prototype Facility upgrades need Prototyping Methods");
+    t2.GrantTech(Techs.Prototyping2);
+    Check(t2.CanUpgrade(proto), "Prototyping Methods allows the level 2 Prototype Facility");
+
+    // Geothermal: vents exist inside the dome, the plant must sit on one and makes steady power.
+    t2.GrantTech(Techs.Geothermal);
+    int vents = MapGenerator.CountVentTilesInDome(t2.Map);
+    Check(vents >= 8, $"geothermal vents spawn inside the dome ({vents} tiles)");
+    Check(!t2.CanPlace(BType.GeothermalPlant, ox, oy, out var geoWhy) || t2.Map.Deposit[t2.Map.Idx(ox, oy)] == Deposit.Vent, $"geothermal plants need a vent ({geoWhy})");
+    Building geo = null;
+    for (int i = 0; i < t2.Map.Count && geo == null; i++)
+    {
+        if (t2.Map.Deposit[i] != Deposit.Vent) continue;
+        int vx = i % t2.Map.W, vy = i / t2.Map.W;
+        if (t2.CanPlace(BType.GeothermalPlant, vx, vy, out _)) { t2.FreeBuild = true; geo = t2.Place(BType.GeothermalPlant, vx, vy); t2.Tick(); t2.FreeBuild = false; }
+    }
+    Check(geo != null && geo.Operational, "a geothermal plant goes up over a vent");
+    Check(!t2.Harvestable(t2.Map.Idx(geo.X, geo.Y)) || t2.Map.Deposit[t2.Map.Idx(geo.X, geo.Y)] != Deposit.Vent, "vents can't be dug up by hand");
+    var noVentSettings = new MapSettings { Seed = "suits" };
+    noVentSettings.Dep(Deposit.Vent).Frequency = 0;
+    var noVents = MapGenerator.Generate(noVentSettings);
+    Check(MapGenerator.CountVentTilesInDome(noVents) == 0, "the vent slider at 0 removes vents");
+    var sameElse = MapGenerator.Generate(new MapSettings { Seed = "suits" });
+    bool othersSame = true;
+    for (int i = 0; i < sameElse.Count; i++)
+        if (sameElse.Deposit[i] != Deposit.Vent && noVents.Deposit[i] != sameElse.Deposit[i]) { othersSame = false; break; }
+    Check(othersSame, "vents don't move a seed's other deposits");
+
+    // Cargo harnesses and the Earth uplink.
+    int carry0 = t2.CarryCapacityOf(t2.Colonists[0]), hand0 = t2.HarvestCarry(t2.Colonists[0]);
+    int offers0 = t2.MaxOpenOffers; float days0 = t2.OfferDays;
+    t2.GrantTech(Techs.CargoHarnesses);
+    t2.GrantTech(Techs.EarthUplink);
+    Check(t2.CarryCapacityOf(t2.Colonists[0]) == carry0 * 2 && t2.HarvestCarry(t2.Colonists[0]) == hand0 * 2, $"cargo harnesses double what colonists carry ({carry0} -> {t2.CarryCapacityOf(t2.Colonists[0])})");
+    Check(t2.MaxOpenOffers == offers0 + 1 && t2.OfferDays > days0, "the Earth uplink adds an offer slot and longer offers");
+
+    // Rifles: the armory makes them, colonists pick them up, armed soldiers reach farther.
+    t2.GrantTech(Techs.Armory);
+    t2.Lander.Store.Add(Res.Rifles, 3);
+    for (int t = 0; t < 40 * Simulation.TickRate && t2.ArmedColonists < 3; t++) t2.Tick();
+    Check(t2.ArmedColonists == 3 && t2.Stock[Res.Rifles] < 0.5, $"colonists picked up the rifles in storage ({t2.ArmedColonists} armed)");
+    var armed = t2.Colonists.First(c => c.Armed);
+    Check(Simulation.SoldierRangeOf(armed) > Simulation.SoldierRange && Simulation.SoldierDamageOf(armed) > Simulation.SoldierDamage, "a rifle adds range and damage");
+    var armorySpot = Spot(BType.Armory);
+    t2.FreeBuild = true; var armory = t2.Place(BType.Armory, armorySpot.x, armorySpot.y); PowerUp(armory); t2.Tick(); t2.FreeBuild = false;
+    t2.Lander.Store.Add(Res.RefIron, 30);
+    int crew0 = t2.Crew;
+    t2.Crew = 0; // everyone takes a workplace, so the armory gets staff
+    double RiflesMade() => armory.Store[Res.Rifles] + armory.StoreIncoming[Res.Rifles] + t2.Stock[Res.Rifles] + t2.ArmedColonists + t2.Colonists.Count(c => c.CarryRes == Res.Rifles && c.CarryAmount > 0);
+    double rif0 = RiflesMade();
+    for (int t = 0; t < 240 * Simulation.TickRate && RiflesMade() <= rif0; t++) t2.Tick();
+    Check(RiflesMade() > rif0, $"the armory makes rifles from refined iron and copper ({armory.Status})");
+    t2.Crew = crew0;
+
+    // Landmines: aliens walk over them; the first one to step on it sets it off; then it waits to be re-armed.
+    t2.GrantTech(Techs.Landmines);
+    var mineSpot = Spot(BType.Landmine, 14, 30);
+    t2.FreeBuild = true; var t2mine = t2.Place(BType.Landmine, mineSpot.x, mineSpot.y); t2.Tick(); t2.FreeBuild = false;
+    Check(t2mine != null && t2mine.Operational && t2mine.IsFloor, "landmines are armed floors aliens ignore");
+    var victim = new Alien { Id = 90001, Kind = AlienKind.Skitter, X = t2mine.CenterX, Y = t2mine.CenterY, MaxHp = 28, Hp = 28, Speed = 0f, Damage = 0, AttackInterval = 99 };
+    var bystander = new Alien { Id = 90002, Kind = AlienKind.Brute, X = t2mine.CenterX + 1.5f, Y = t2mine.CenterY, MaxHp = 220, Hp = 220, Speed = 0f, Damage = 0, AttackInterval = 99 };
+    var faraway = new Alien { Id = 90003, Kind = AlienKind.Brute, X = t2mine.CenterX + 6f, Y = t2mine.CenterY, MaxHp = 220, Hp = 220, Speed = 0f, Damage = 0, AttackInterval = 99 };
+    t2.Aliens.Add(victim); t2.Aliens.Add(bystander); t2.Aliens.Add(faraway);
+    t2.Tick();
+    Check(!victim.Alive && bystander.Hp < 220 && faraway.Hp >= 220 - 1e-3, "a mine blast hurts aliens within its radius only");
+    Check(t2mine.Alive && t2mine.UnderConstruction && t2.MinesDetonated == 1, "a spent mine becomes a site to re-arm");
+    foreach (var a in t2.Aliens) a.Alive = false;
+    t2.Lander.Store.Add(Res.RefIron, 10);
+    // Builders sleep at night: wait for morning.
+    for (int t = 0; t < 15 * 60 * Simulation.TickRate && t2.Day.Phase != DayPhase.Day; t++) { t2.Tick(); t2.PendingShots.Clear(); }
+    for (int t = 0; t < 24 * 60 * Simulation.TickRate && t2mine.UnderConstruction; t++) { t2.Tick(); t2.PendingShots.Clear(); }
+    Console.WriteLine($"  mine: pop {t2.Population} over {t2.IsGameOver} {t2mine.Status} mats {t2mine.Materials.Total()} stock iron {t2.Stock[Res.RefIron]} resin {t2.Stock[Res.Resin]} phase {t2.Day.Phase}");
+    Check(t2mine.Operational, "builders re-armed the mine");
+
+    // Infirmary: a hurt colonist takes a cot and heals faster with power and water.
+    t2.GrantTech(Techs.Infirmary);
+    (int x, int y) infSpot = (-1, -1);
+    for (float rad = 6; rad < 40 && infSpot.x < 0; rad += 0.5f)
+    for (float a = 0; a < MathF.Tau && infSpot.x < 0; a += 0.12f)
+    {
+        int x = (int)(t2.Lander.CenterX + MathF.Cos(a) * rad), y = (int)(t2.Lander.CenterY + MathF.Sin(a) * rad);
+        if (t2.CanPlace(BType.Infirmary, x, y, out _) && t2.CanPlace(BType.WaterTank, x - 3, y, out _) && t2.CanPlace(BType.Pipe, x - 1, y, out _)) infSpot = (x, y);
+    }
+    t2.FreeBuild = true;
+    var inf = t2.Place(BType.Infirmary, infSpot.x, infSpot.y);
+    PowerUp(inf);
+    // Water: a t2tank beside it, joined by a pipe under the infirmary.
+    t2.Place(BType.Pipe, inf.X, inf.Y);
+    t2.Place(BType.Pipe, inf.X - 1, inf.Y);
+    var t2tank = t2.Place(BType.WaterTank, inf.X - 3, inf.Y);
+    t2.Tick();
+    t2tank?.Store.Add(Res.Water, 400);
+    t2.Tick();
+    t2.FreeBuild = false;
+    Console.WriteLine($"  infirmary water: tank {(t2tank == null ? "none" : $"{t2tank.Store[Res.Water]:0} net {t2tank.FluidNetwork} op {t2tank.Operational}")}, net members {(inf.FluidNetwork >= 0 ? string.Join(",", t2.FluidNetworks[inf.FluidNetwork].Members.Select(m => m.Type)) : "-")}");
+    Check(inf.Operational && inf.FluidNetwork >= 0, $"the infirmary hooks onto the pipes (network {inf.FluidNetwork})");
+    var hurt = t2.Colonists.First(c => !c.Drafted && c.Workplace < 0) ?? t2.Colonists[1];
+    hurt.Hp = 30; hurt.Food = 1; hurt.Water = 1;
+    for (int t = 0; t < 30 * Simulation.TickRate && hurt.Patient < 0; t++) t2.Tick();
+    Check(hurt.Patient == inf.Id, "a hurt colonist takes a cot");
+    float hp0 = hurt.Hp;
+    int t2ticks = 0;
+    for (; t2ticks < 120 * Simulation.TickRate && hurt.Patient >= 0; t2ticks++) t2.Tick();
+    Console.WriteLine($"  infirmary: net {inf.Network} power {inf.PowerSatisfaction:0.00} water want {inf.WaterWant:0.000} sat {inf.WaterSat:0.00} status {inf.Status}; care {t2.InfirmaryCare(inf):0.00}, healed {hp0:0} -> {hurt.Hp:0} in {t2ticks / (float)Simulation.TickRate:0} s");
+    Check(hurt.Hp >= 99f && hurt.Patient < 0 && t2ticks < 90 * Simulation.TickRate, "the infirmary heals far faster than a bunk and lets them go");
+
+    // Irrigation: a farm over a watered pipe yields more.
+    t2.GrantTech(Techs.Irrigation);
+    int fx0 = -1, fy0 = -1;
+    for (int i = 0; i < t2.Map.Count && fx0 < 0; i++)
+    {
+        int x = i % t2.Map.W, y = i / t2.Map.W;
+        if (Math.Abs(x - inf.X) > 25 || Math.Abs(y - inf.Y) > 25) continue;
+        bool ok = true;
+        for (int k = 0; k < 9 && ok; k++) ok = t2.CanFarmTile(x + k % 3, y + k / 3, out _);
+        if (ok) { fx0 = x; fy0 = y; }
+    }
+    if (fx0 >= 0)
+    {
+        t2.FreeBuild = true;
+        var tiles = new System.Collections.Generic.List<int>();
+        for (int k = 0; k < 9; k++) tiles.Add(t2.Map.Idx(fx0 + k % 3, fy0 + k / 3));
+        var t2field = t2.PlaceFarm(tiles, Crop.Grain);
+        t2.Tick();
+        // A pipe from under the t2field out to a water t2tank.
+        var pipeIn = t2.Place(BType.Pipe, fx0, fy0 + 1);
+        Building ftank = null;
+        for (int d = 1; d < 6 && ftank == null; d++)
+        {
+            if (t2.CanPlace(BType.WaterTank, fx0 - 1 - d - 1, fy0 + 1, out _))
+            {
+                for (int k = 1; k <= d; k++) t2.Place(BType.Pipe, fx0 - k, fy0 + 1);
+                ftank = t2.Place(BType.WaterTank, fx0 - 1 - d - 1, fy0 + 1);
+            }
+        }
+        t2.Tick(); t2.Tick();
+        t2.FreeBuild = false;
+        Check(t2field != null && t2field.FluidNetwork >= 0 && ftank != null && t2field.FluidNetwork == ftank.FluidNetwork, "a pipe under a field joins it to the water network");
+        ftank.Store.Add(Res.Water, 450);
+        t2field.FarmStage = FarmStage.Growing;
+        t2field.Progress = 0;
+        t2field.StaffSum = t2field.StaffTime = t2field.WaterSum = 0;
+        t2field.Input.Add(Res.Resin, 50);
+        for (int t = 0; t < 30 * Simulation.TickRate; t++) t2.Tick();
+        Console.WriteLine($"  irrigation: want {t2field.WaterWant:0.0000}/tick, supplied {t2field.WaterSat:0.00}, bonus x{t2.IrrigationBonus(t2field):0.00}, tank {ftank.Store[Res.Water]:0}");
+        Check(t2field.WaterSat > 0.9f && t2.IrrigationBonus(t2field) > 1.4f, "an irrigated field gets its water and up to +50% yield");
+        Check(ftank.Store[Res.Water] < 450, "irrigation drains the tank");
+    }
+    else Check(false, "found room for a test t2field");
+
+    // Save/load keeps rifles, cots, mines and irrigation; research carries over to the next Biosphere.
+    byte[] Bytes(Simulation sim0)
+    {
+        using var ms = new System.IO.MemoryStream();
+        using (var w = new System.IO.BinaryWriter(ms, System.Text.Encoding.UTF8, true)) sim0.WriteState(w);
+        return ms.ToArray();
+    }
+    byte[] savedT2 = Bytes(t2);
+    Simulation t2Loaded;
+    using (var t2ms = new System.IO.MemoryStream(savedT2)) t2Loaded = Simulation.ReadState(new System.IO.BinaryReader(t2ms));
+    Check(savedT2.AsSpan().SequenceEqual(Bytes(t2Loaded)), "save/load tier 2: loaded game saves back byte for byte");
+    Check(t2Loaded.ArmedColonists == t2.ArmedColonists && t2Loaded.MinesDetonated == t2.MinesDetonated, "save/load keeps rifles and mine counts");
+    for (int t = 0; t < 20 * Simulation.TickRate; t++) { t2.Tick(); t2.PendingShots.Clear(); t2Loaded.Tick(); t2Loaded.PendingShots.Clear(); }
+    Check(Bytes(t2).AsSpan().SequenceEqual(Bytes(t2Loaded)), "save/load tier 2: 20 s later both games are identical");
+    var next = Simulation.NextBiosphere(new MapSettings { Seed = "next" }, t2.Run);
+    Check(next.Run.Biosphere == 2 && next.IsResearched(Techs.Radar) && next.IsResearched(Techs.Armory) && next.ResearchedCount == t2.ResearchedCount, "research carries over to the next Biosphere");
+    Check(!next.Buildings.Any(b => b != null && b.Type == BType.RadarTower) && !next.HasRadar, "the next Biosphere needs its own Radar Tower");
 }
 
 // ---- Earth: quotas, the launch pad, reputation, offers, punishment.

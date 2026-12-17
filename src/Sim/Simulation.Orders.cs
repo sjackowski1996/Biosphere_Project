@@ -408,6 +408,7 @@ public sealed partial class Simulation
             sb.Append(MapGenerator.IsWildFood(Map.Deposit[i])
                 ? $"\nWild plants: {Map.Amount[i]} {ResInfo.Name(DepositToRes(Map.Deposit[i])).ToLowerInvariant()} ready to pick by hand (M), never regrow"
                 : $"\nDeposit: {Map.Amount[i]} {ResInfo.Name(DepositToRes(Map.Deposit[i])).ToLowerInvariant()}");
+        if (Map.Deposit[i] == Deposit.Vent) sb.Append("\nGeothermal vent: a Geothermal Plant built here makes steady power");
         if (BuildingAtTile(tx, ty) is { } b)
         {
             string state = b.Planned ? " (plan)" : b.UnderConstruction ? " (construction site)" : "";

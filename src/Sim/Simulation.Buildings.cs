@@ -55,7 +55,7 @@ public sealed partial class Simulation
         var def = BuildingDefs.Get(type);
         reason = null;
         if (!def.Buildable) { reason = "Can't be built"; return false; }
-        if (!FreeBuild && !IsResearched(def.RequiresTech)) { reason = $"Needs research: {Techs.Get(def.RequiresTech)?.Name}"; return false; }
+        if (!FreeBuild && LockReason(def) is { } locked) { reason = locked; return false; }
         if (def.Unique && Buildings.Exists(o => o != null && o.Alive && o.Type == type)) { reason = "You can only have one"; return false; }
         if (def.PaintedZone)
         {
@@ -241,7 +241,7 @@ public sealed partial class Simulation
         // Whatever was in the ground is lost; the tilled field is replanted.
         if (b.FarmStage != FarmStage.Tilling) b.FarmStage = FarmStage.Planting;
         b.Progress = 0;
-        b.StaffSum = b.StaffTime = 0;
+        b.StaffSum = b.StaffTime = b.WaterSum = 0;
         BuildingsVisualVersion++;
     }
 
@@ -255,7 +255,7 @@ public sealed partial class Simulation
     {
         float staffing = b.MaxWorkers > 0 ? Math.Min(1f, b.WorkersPresent / (float)b.MaxWorkers) : 1f;
         float upkeep = Crops.UpkeepPerMinute(b.Area) / 60f * Dt;
-        float batch = Crops.Batch(b.Crop, b.Area) * FarmQuality(b);
+        float batch = Crops.Batch(b.Crop, b.Area) * FarmQuality(b) * IrrigationBonus(b);
 
         BuildingStatus status = BuildingStatus.Ok;
         if (b.Paused) status = BuildingStatus.Idle;
@@ -272,6 +272,7 @@ public sealed partial class Simulation
         if (b.FarmStage == FarmStage.Growing)
         {
             b.StaffSum += staffing * Dt;
+            if (b.FluidNetwork >= 0) b.WaterSum += b.WaterSat * Dt;
             b.StaffTime += Dt;
             b.Progress += Dt / (Crops.GrowDays * Day.DayLengthSeconds);
             if (b.Progress < 1f) return;
@@ -292,7 +293,7 @@ public sealed partial class Simulation
                 break;
             case FarmStage.Planting:
                 b.FarmStage = FarmStage.Growing;
-                b.StaffSum = b.StaffTime = 0;
+                b.StaffSum = b.StaffTime = b.WaterSum = 0;
                 break;
             case FarmStage.Harvesting:
                 b.Store.Add(Crops.Output(b.Crop), batch);
@@ -332,7 +333,7 @@ public sealed partial class Simulation
         b.Store.Add(Res.Meat, batch);
         AddEvent(EventLevel.Good, $"Stable: {batch:0} meat ready.", b.CenterX, b.CenterY);
         b.Progress = 0;
-        b.StaffSum = b.StaffTime = 0;
+        b.StaffSum = b.StaffTime = b.WaterSum = 0;
         BuildingsVisualVersion++;
     }
 
@@ -340,6 +341,12 @@ public sealed partial class Simulation
         b.StaffTime <= 0 ? 1f : Math.Max(Stables.MinQuality, b.StaffSum / b.StaffTime);
 
     /// <summary>Share of a full batch the field will give: its average staffing while it grew.</summary>
+    /// <summary>Extra yield on an irrigated field: up to +50%, by how much of the growing time it had water.</summary>
+    public const float IrrigationYield = 0.5f;
+
+    public float IrrigationBonus(Building b) =>
+        !IsResearched(Techs.Irrigation) || b.StaffTime <= 0 ? 1f : 1f + IrrigationYield * Math.Clamp(b.WaterSum / b.StaffTime, 0f, 1f);
+
     public static float FarmQuality(Building b) =>
         b.StaffTime <= 0 ? 1f : Math.Max(Crops.MinQuality, b.StaffSum / b.StaffTime);
 
@@ -479,6 +486,7 @@ public sealed partial class Simulation
         {
             if (c.Workplace == b.Id) c.Workplace = -1;
             if (c.Bed == b.Id) c.Bed = -1;
+            if (c.Patient == b.Id) c.Patient = -1;
             if (c.Job != null && (c.Job.Target == b.Id || (c.Job.Source == b.Id && c.Job.Stage == 0))) AbortJob(c);
         }
         BuildingsVersion++;
@@ -773,6 +781,7 @@ public sealed partial class Simulation
             if (b.Type == BType.Arc) { ArcTick(b); continue; }
             if (b.Type == BType.LaunchPad) { PadTick(b); continue; }
             if (b.Def.IsMechBay) { BayTick(b); continue; }
+            if (b.Def.PatientBeds > 0) { InfirmaryTick(b); continue; }
             if (b.Def.Recipes == null) continue;
             ProduceTick(b);
         }
