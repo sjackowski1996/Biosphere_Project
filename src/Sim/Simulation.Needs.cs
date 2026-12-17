@@ -284,10 +284,10 @@ public sealed partial class Simulation
             foreach (var m in c.MoraleReasons) { w.Write(m.Text); w.Write(m.Value); }
         }
         int nb = 0;
-        foreach (var b in Buildings) if (b != null && b.CrewCount > 0) nb++;
+        foreach (var b in Buildings) if (b != null && (b.CrewCount > 0 || b.FedGrain > 0)) nb++;
         w.Write(nb);
         foreach (var b in Buildings)
-            if (b != null && b.CrewCount > 0) { w.Write(b.Id); w.Write(b.CrewCount); w.Write(b.CrewSum); }
+            if (b != null && (b.CrewCount > 0 || b.FedGrain > 0)) { w.Write(b.Id); w.Write(b.CrewCount); w.Write(b.CrewSum); w.Write(b.FedGrain); }
     }
 
     private void ReadNeedsState(BinaryReader r)
@@ -325,8 +325,8 @@ public sealed partial class Simulation
         {
             var b = GetBuilding(r.ReadInt32());
             int count = r.ReadInt32();
-            float sum = r.ReadSingle();
-            if (b != null) { b.CrewCount = count; b.CrewSum = sum; }
+            float sum = r.ReadSingle(), fed = r.ReadSingle();
+            if (b != null) { b.CrewCount = count; b.CrewSum = sum; b.FedGrain = fed; }
         }
     }
 

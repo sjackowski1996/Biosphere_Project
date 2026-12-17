@@ -117,21 +117,28 @@ public static class Crops
     public const float ResinPerTile = 1f;           // build cost
     public const float WorkSecondsPerTile = 0.6f;   // build time
     public const int TilesPerWorker = 6;
-    public const float UpkeepPerTileMinute = 0.01f; // bio-resin per tile per minute while working (~0.12 per tile per day)
+    /// <summary>Bio-resin per tile per day of growing: 1 resin for each food the field grows.</summary>
+    public const float UpkeepPerTileDay = 1f;
     public const int BinPerTile = 12;  // room for a full irrigated batch (7 x 1.5)
     public const int MaxTiles = 200;
 
     public static int Workers(int area) => Math.Max(1, (int)Math.Ceiling(area / (float)TilesPerWorker));
     public static int Cost(int area) => Math.Max(3, (int)Math.Ceiling(area * ResinPerTile));
-    public static float UpkeepPerMinute(int area) => area * UpkeepPerTileMinute;
-    public static float UpkeepPerDay(int area, float dayLengthSeconds) => UpkeepPerMinute(area) * dayLengthSeconds / 60f;
+    public static float UpkeepPerDay(int area) => area * UpkeepPerTileDay;
+    /// <summary>Bio-resin for one whole crop: the same as the full-staff harvest.</summary>
+    public static float UpkeepPerCrop(int area) => UpkeepPerDay(area) * GrowDays;
 }
 
 /// <summary>Stable numbers (placeholders).</summary>
 public static class Stables
 {
     public const int GrainPerDay = 10;
-    public const int MeatBatch = 20;
+    /// <summary>Days between meat batches (weekly, like the farms).</summary>
+    public const float CycleDays = 7f;
+    /// <summary>Meat per grain eaten during the cycle.</summary>
+    public const float MeatPerGrain = 3f;
+    /// <summary>The biggest batch: a full week of feed.</summary>
+    public const int MeatBatch = (int)(GrainPerDay * CycleDays * MeatPerGrain);
     public const float MinQuality = 0.25f;
 }
 
@@ -302,8 +309,8 @@ public static class BuildingDefs
         Add(new BuildingDef
         {
             Type = BType.Stable, Name = "Stable", Short = "STBL", Category = "Colony",
-            Description = $"Livestock. Eats {Stables.GrainPerDay} grain a day (its workers fetch it) and gives a batch of up to {Stables.MeatBatch} meat once a day. " +
-                          "Short staff or missing grain shrinks the batch. Needs the Animal Husbandry research.",
+            Description = $"Livestock. Eats {Stables.GrainPerDay} grain a day (its workers fetch it) and once a week gives {Stables.MeatPerGrain:0} meat for every grain it ate: up to {Stables.MeatBatch}. " +
+                          "Short staff shrinks the batch. Needs the Animal Husbandry research.",
             W = 3, H = 3, Cost = new[] { C(Res.Stone, 30), C(Res.Resin, 20), C(Res.Iron, 10) }, BuildWork = 18, MaxHp = 300,
             Workers = 2, StorageCapacity = Stables.MeatBatch + 10, Pollution = 0.05f, BlocksColonists = true,
             RequiresTech = Techs.Husbandry,

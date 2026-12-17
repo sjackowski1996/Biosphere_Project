@@ -345,7 +345,7 @@ public partial class Hud : CanvasLayer
         Ui.Set(_farmStats, area == 0
             ? "No tiles painted yet."
             : $"{area} tiles · cost {Crops.Cost(area)} bio-resin · {Crops.Workers(area)} workers\n" +
-              $"Upkeep {Crops.UpkeepPerMinute(area):0.#} bio-resin/min · {Crops.Batch(_game.FarmCrop, area):0} {ResInfo.Name(res).ToLowerInvariant()} per weekly harvest at full staff");
+              $"Upkeep {Crops.UpkeepPerDay(area):0.#} bio-resin a day while growing ({Crops.UpkeepPerCrop(area):0} per crop) · {Crops.Batch(_game.FarmCrop, area):0} {ResInfo.Name(res).ToLowerInvariant()} per weekly harvest at full staff");
         _farmAccept.Disabled = area == 0;
         string text = _game.PlanMode ? "Plan farm (Enter)" : "Build farm (Enter)";
         if (_farmAccept.Text != text) _farmAccept.Text = text;
@@ -710,13 +710,13 @@ public partial class Hud : CanvasLayer
         if (b.Type == BType.Stable && !b.UnderConstruction)
         {
             sb.Append($"\nEats {Stables.GrainPerDay} grain a day · {b.Input.Whole(Res.Grain)} grain on hand");
-            sb.Append($"\nNext batch {b.Progress * 100:0}% · about {Stables.MeatBatch * Simulation.StableQuality(b):0} of {Stables.MeatBatch} meat (hunger or short staff shrinks it)");
+            sb.Append($"\nNext batch {b.Progress * 100:0}% of the week · {b.FedGrain:0} grain eaten so far = about {Simulation.StableBatch(b):0} meat (3 per grain; short staff shrinks it; most {Stables.MeatBatch})");
         }
         if (def.IsPile) sb.Append("\nLeft on the ground: rots away over time. Gather it or free up warehouse space.");
         if (b.Type == BType.Farm)
         {
             sb.Append($"\nField: {b.Area} tiles · {Crops.Name(b.Crop)}");
-            sb.Append($"\nUpkeep {Crops.UpkeepPerMinute(b.Area):0.#} bio-resin/min, all the time");
+            sb.Append($"\nUpkeep {Crops.UpkeepPerDay(b.Area):0.#} bio-resin a day while growing (1 per food)");
             string stage = b.FarmStage switch
             {
                 FarmStage.Tilling => "Tilling the soil",

@@ -340,10 +340,15 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     Check(stable != null, "place a stable");
     if (stable != null)
     {
-        stable.Progress = 0.999f;
+        stable.Progress = 0.9999f;
         stable.Input.Add(Res.Grain, 10);
+        stable.FedGrain = 70f - 0.01f; // a full week of feed, minus the last tick's bite
+        stable.StaffSum = stable.StaffTime = 0;
         for (int t = 0; t < 2 * Simulation.TickRate; t++) k.Tick();
-        Check(stable.Store[Res.Meat] + k.Stock[Res.Meat] > 0, "the stable gives a batch of meat once its day is up");
+        double meat = stable.Store[Res.Meat] + k.Stock[Res.Meat];
+        Console.WriteLine($"  stable: {meat:0} meat from a week of grain");
+        Check(meat >= 70 * 3 * Stables.MinQuality - 1 && meat <= 210.5 && k.Events.Any(e => e.Text.Contains("meat ready from 70 grain")), "the stable pays 3 meat per grain once its week is up");
+        Check(Stables.MeatBatch == 210 && Stables.GrainPerDay == 10, "stable: 10 grain a day, up to 210 meat a week");
     }
 
     // Raids come in waves over the first half of the night; colonists sleep inside.
@@ -1622,6 +1627,7 @@ Simulation beltSim;
     // Fishing: one fish per in-game hour per worker. Farms: 1 food per tile per day, harvested weekly.
     Check(Math.Abs(sl.FishSeconds - 30f) < 1e-3, "a fish takes one in-game hour (30 s)");
     Check(Crops.GrowDays == 7 && Crops.Batch(Crop.Grain, 10) == 70, "farms: 7 per tile per weekly harvest");
+    Check(Math.Abs(Crops.UpkeepPerCrop(10) - 70f) < 1e-3, "farm upkeep: 1 bio-resin per food grown (70 for a 10-tile crop)");
 }
 
 Console.WriteLine(failures == 0 ? "ALL CHECKS PASSED" : $"{failures} CHECK(S) FAILED");

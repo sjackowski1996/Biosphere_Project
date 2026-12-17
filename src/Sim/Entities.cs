@@ -49,6 +49,8 @@ public sealed class Building
     public int WorkersPresent;
     /// <summary>Colonists working here this tick and the sum of their work speeds (morale, hunger, exhaustion).</summary>
     public int CrewCount;
+    /// <summary>Stable: grain eaten so far this cycle (the meat batch is 3x this).</summary>
+    public float FedGrain;
     public float CrewSum;
     public int RecipeIndex;
     public float Progress; // 0..1 of the current cycle (farms: of the current stage)

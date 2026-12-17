@@ -148,7 +148,8 @@ public sealed partial class Simulation
         if (b.Type == BType.Farm)
         {
             // About three minutes of bio-resin upkeep on hand.
-            yield return new Cost(Res.Resin, Math.Max(3, (int)Math.Ceiling(Crops.UpkeepPerMinute(b.Area) * 3)));
+            // One day of upkeep on hand.
+            yield return new Cost(Res.Resin, Math.Max(3, (int)Math.Ceiling(Crops.UpkeepPerDay(b.Area))));
             yield break;
         }
         if (b.Type == BType.Arc)
@@ -169,8 +170,8 @@ public sealed partial class Simulation
         }
         if (b.Type == BType.Stable)
         {
-            // Half a day of feed on hand.
-            yield return new Cost(Res.Grain, Stables.GrainPerDay / 2);
+            // A day of feed on hand.
+            yield return new Cost(Res.Grain, Stables.GrainPerDay);
             yield break;
         }
         var r = b.CurrentRecipe;
