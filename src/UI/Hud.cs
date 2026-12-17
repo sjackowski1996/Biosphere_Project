@@ -538,7 +538,20 @@ public partial class Hud : CanvasLayer
             };
         }
         if (b.Type == BType.Arc && !b.UnderConstruction)
+        {
+            var label = Ui.Label("", Ui.SmallFont);
+            var bar = Ui.Bar(Palette.Accent, 300);
+            _info.AddChild(label);
+            _info.AddChild(bar);
+            _infoUpdate += () =>
+            {
+                var t = Techs.Get(Sim.CurrentResearch);
+                Ui.Set(label, t == null ? "Idle: queue research in the Research panel (T)."
+                    : $"{t.Name}: {ResInfo.Name(t.Item)} {Sim.TechProgress(t.Id)}/{t.Cost}" + (Sim.ResearchQueueCount > 1 ? $" · {Sim.ResearchQueueCount - 1} more queued" : ""));
+                bar.Value = t == null ? 0 : Sim.TechProgress(t.Id) / (float)t.Cost;
+            };
             _info.AddChild(Ui.Button("Open research (T)", ToggleResearch));
+        }
         if (def.IsMechBay && !b.UnderConstruction && !b.Planned)
             BuildBayInfo(b);
 
@@ -1405,6 +1418,7 @@ public partial class Hud : CanvasLayer
         RefreshRaidBanner();
         if (_rules.Visible) RefreshRules();
         if (_research.Visible) RefreshResearch();
+        CheckQuotaPopup();
         if (_earth.Visible) RefreshEarth();
         RefreshSandbox();
 

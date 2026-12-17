@@ -59,7 +59,9 @@ public sealed class MapSettings
     public float HiveDensity = 1f;
     public float HiveDistance = 1f;
     public Difficulty Difficulty = Difficulty.Standard;
-    public int StartingCrew = 12;
+    /// <summary>Founding colonists. Every game starts with 12 (no world-generator slider); tests and dev tools may change it.</summary>
+    public int StartingCrew = DefaultStartingCrew;
+    public const int DefaultStartingCrew = 12;
     public float DayLengthMinutes = 12f;
 
     private static DepositSettings[] NewDeposits()
@@ -154,8 +156,6 @@ public sealed class MapSettings
         list.Add(new("hive_distance", "Aliens", "Hive distance", "How far the nearest nests start from the shield.",
             0.3f, 3f, 0.05f, s => s.HiveDistance, (s, v) => s.HiveDistance = v, Pct));
 
-        list.Add(new("crew", "Colony", "Starting crew", "Number of founding colonists.",
-            4, 40, 1, s => s.StartingCrew, (s, v) => s.StartingCrew = (int)Math.Round(v), v => $"{Math.Round(v)}"));
         list.Add(new("day_len", "Colony", "Day length", "Real minutes per in-game day at 1x speed.",
             2, 30, 1, s => s.DayLengthMinutes, (s, v) => s.DayLengthMinutes = v, v => $"{Math.Round(v)} min"));
 
@@ -179,19 +179,16 @@ public sealed class MapSettings
                 s.HiveDensity = 0.7f;
                 s.HiveDistance = 1.5f;
                 s.StartingRichness = 1.4f;
-                s.StartingCrew = 14;
                 break;
             case Difficulty.Frontier:
                 s.HiveDensity = 1.5f;
                 s.HiveDistance = 0.7f;
                 s.StartingRichness = 0.8f;
-                s.StartingCrew = 10;
                 break;
             case Difficulty.Deathworld:
                 s.HiveDensity = 2.5f;
                 s.HiveDistance = 0.4f;
                 s.StartingRichness = 0.6f;
-                s.StartingCrew = 8;
                 foreach (var dep in s.Deposits) dep.Richness = 0.7f;
                 break;
         }

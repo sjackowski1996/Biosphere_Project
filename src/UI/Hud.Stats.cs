@@ -205,7 +205,7 @@ public partial class Hud
     private void RefreshEarthStat()
     {
         var q = Sim.CurrentQuota;
-        string quota = q == null ? "no quota" : $"quota {(int)(q.Share * 100)}% · {TimeLeft(q.DueTime - Sim.Time)}";
+        string quota = q == null ? (Sim.QuotasMet + Sim.QuotasMissed == 0 ? $"first quota day {EarthRules.FirstQuotaDay}" : "next quota at dawn") : q.Reward == QuotaReward.None ? "PICK PAYOUT (K)" : $"quota {(int)(q.Share * 100)}% · {TimeLeft(q.DueTime - Sim.Time)}";
         string text = $"Earth {Sim.Standing} {Sim.Reputation:0} · {quota}";
         if (Sim.ShieldDown) text = "SHIELD POWER CUT · " + text;
         else if (Sim.ShutoffScheduled) text = "Shield cut tonight · " + text;

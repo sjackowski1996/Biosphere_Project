@@ -454,9 +454,15 @@ public static class BuildingDefs
         Add(new BuildingDef
         {
             Type = BType.Arc, Name = "The A.R.C.", Short = "A.R.C.", Category = "Research",
-            Description = "Advanced Research Complex. Pick a tech in the Research panel (T); haulers bring the research items it needs and it studies one every few seconds. Needs power. Only one.",
+            Description = "Advanced Research Complex. Queue up to 5 techs in the Research panel (T). Haulers, or belts through a Loader, feed it the research items; it uses them up one every few seconds while powered, and the tech unlocks when its bar fills. Upgrades (Research Methods) make it study faster. Needs power. Only one.",
             W = 3, H = 3, Cost = new[] { C(Res.Stone, 40), C(Res.Iron, 20), C(Res.RefCopper, 10) }, BuildWork = 25, MaxHp = 500,
-            PowerUse = 20, BlocksColonists = true, Unique = true,
+            PowerUse = 20, BlocksColonists = true, Unique = true, UpgradeWork = 25,
+            UpgradeCost = new[]
+            {
+                new[] { C(Res.RefIron, 20), C(Res.RefCopper, 15) },
+                new[] { C(Res.RefIron, 40), C(Res.RefCopper, 30), C(Res.RefStone, 30) },
+            },
+            UpgradeTech = new[] { Techs.Labs2, Techs.Labs3 },
         });
         Add(new BuildingDef
         {

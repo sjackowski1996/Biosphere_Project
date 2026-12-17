@@ -12,12 +12,25 @@ public sealed class ShipLine
     public int Left => Math.Max(0, Amount - Shipped);
 }
 
+public enum QuotaReward
+{
+    /// <summary>Not picked yet: a supply crate is sent if the quota is met before the player picks.</summary>
+    None,
+    Colonists,
+    Supplies,
+}
+
 /// <summary>A quota from the Earth director: ship these before the deadline.</summary>
 public sealed class Quota
 {
     public int Number;
     public readonly List<ShipLine> Lines = new();
     public float IssuedTime, DueTime;
+    /// <summary>The payout the player picked when the quota arrived.</summary>
+    public QuotaReward Reward;
+    /// <summary>What each payout would be (set when the quota arrives, from its number and Earth standing then).</summary>
+    public int RewardColonists;
+    public readonly Inventory RewardSupplies = new();
     public bool Done => Lines.TrueForAll(l => l.Left == 0);
 
     public float Share
@@ -65,9 +78,13 @@ public static class EarthRules
 {
     public const string Director = "Director Hale";
     public const float StartReputation = 60f;
-    public const float QuotaDays = 3f;           // time to fill each quota
-    public const float FirstQuotaDays = 4f;      // the first one is gentler
-    public const float BreatherDays = 0.5f;      // after an early finish, the next quota comes this much later
+    public const float QuotaDays = 3f;           // time to fill each quota (dawn to dawn)
+    public const float FirstQuotaDays = 3f;
+    public const int FirstQuotaDay = 2;          // day 1 has no quota; the first arrives at dawn on day 2
+    // Quotas arrive at dawn: the next one comes the first dawn after the last was met or missed.
+    // Payout choice. Colonists: 3, 4 when Favored, 2 when Strained or worse, +1 from quota 6 on.
+    public const int RewardColonists = 3;
+    public const int RewardColonistsLateBonusFrom = 6;
     public const float QuotaGrowth = 0.3f;       // each quota is 30% bigger than the first
     public const float MetReputation = 8f;
     public const float EarlyBonus = 4f;          // finished with more than half the time left
@@ -113,9 +130,42 @@ public sealed partial class Simulation
 
     private void SetupEarth()
     {
-        IssueQuota(EarthRules.FirstQuotaDays);
-        AddEvent(EventLevel.Info, $"Earth: \"{EarthRules.Director} here. Welcome to the contract. First quota is light: its workers load it onto the lander's rocket. Ship it within {EarthRules.FirstQuotaDays:0} days. Press K for details.\"");
+        _nextQuotaTime = -1;
+        AddEvent(EventLevel.Info, $"Earth: \"{EarthRules.Director} here. Welcome to the contract. Settle in today; your first quota arrives at dawn tomorrow.\" Press K for the Earth panel.");
     }
+
+    /// <summary>Issues the next quota right now (tests and dev flags).</summary>
+    public void DebugIssueQuota() { if (CurrentQuota == null) IssueQuota(QuotasMet + QuotasMissed == 0 ? EarthRules.FirstQuotaDays : EarthRules.QuotaDays); }
+
+    /// <summary>Picks the payout for the current quota. It can be changed until the quota is met.</summary>
+    public void ChooseQuotaReward(QuotaReward reward)
+    {
+        if (CurrentQuota == null || reward == QuotaReward.None) return;
+        CurrentQuota.Reward = reward;
+    }
+
+    /// <summary>Sets what each payout of a quota would be, from its number and Earth's standing now.</summary>
+    private void SetQuotaRewards(Quota q)
+    {
+        int n = q.Number;
+        int col = EarthRules.RewardColonists;
+        if (Reputation >= 80) col++;
+        else if (Reputation < 40) col--;
+        if (n >= EarthRules.RewardColonistsLateBonusFrom) col++;
+        q.RewardColonists = Math.Max(1, col);
+        // About 150 items for the first quota at Friendly; +25% per quota, and up to +20% (or -20%) for standing.
+        float s = (1f + 0.25f * (n - 1)) * (0.7f + Reputation / 200f);
+        var inv = q.RewardSupplies;
+        inv.Clear();
+        inv.Add(Res.Food, (int)(20 * s));
+        inv.Add(Res.Stone, (int)(40 * s));
+        inv.Add(Res.Resin, (int)(30 * s));
+        inv.Add(Res.RefIron, (int)(35 * s));
+        inv.Add(Res.RefCopper, (int)(25 * s));
+        if (n >= 2) inv.Add(Res.Blueprints, 5);
+    }
+
+    public static string RewardSuppliesText(Quota q) => InvText(q.RewardSupplies);
 
     /// <summary>Sets reputation directly (tests and dev flags).</summary>
     public void DebugSetReputation(float value) => Reputation = Math.Clamp(value, 0f, 100f);
@@ -139,7 +189,7 @@ public sealed partial class Simulation
 
     private void IssueQuota(float days)
     {
-        int n = (CurrentQuota?.Number ?? 0) + 1;
+        int n = QuotasMet + QuotasMissed + 1;
         var q = new Quota { Number = n, IssuedTime = Time, DueTime = Time + days * DayLen };
         float scale = 1f + EarthRules.QuotaGrowth * (n - 1);
         // What Earth asks for moves up the production chain as the contract goes on.
@@ -160,10 +210,11 @@ public sealed partial class Simulation
             pool.RemoveAt(pick);
             q.Lines.Add(new ShipLine { Res = res, Amount = Math.Max(5, (int)(MathF.Round(amount * scale / 5f) * 5)) });
         }
+        SetQuotaRewards(q);
         CurrentQuota = q;
         _nextQuotaTime = -1;
-        if (n > 1)
-            AddEvent(EventLevel.Info, $"Earth: quota #{n} is in: {LinesText(q.Lines)} within {days:0.#} days.");
+        AddEvent(EventLevel.Warning, $"Earth: quota #{n} is in: {LinesText(q.Lines)} within {days:0.#} days. Pick your payout in the Earth panel (K): {q.RewardColonists} colonists or a supply crate.");
+        _boardTimer = 0;
     }
 
     public static string LinesText(IEnumerable<ShipLine> lines)
@@ -175,7 +226,6 @@ public sealed partial class Simulation
 
     private void UpdateEarth()
     {
-        if (CurrentQuota == null && _nextQuotaTime >= 0 && Time >= _nextQuotaTime) IssueQuota(EarthRules.QuotaDays);
         var q = CurrentQuota;
         if (q != null && !q.Done && Time >= q.DueTime) MissQuota(q);
 
@@ -201,9 +251,10 @@ public sealed partial class Simulation
         ChangeReputation(delta);
         QuotasMet++;
         AddEvent(EventLevel.Good, $"Earth: \"Quota #{q.Number} received{(early ? ", and early" : "")}. Good work.\" Reputation +{delta:0}.");
-        SupplyDrop(q.Number);
+        DeliverQuotaReward(q);
         CurrentQuota = null;
-        _nextQuotaTime = Time + EarthRules.BreatherDays * DayLen;
+        _nextQuotaTime = -1;
+        AddEvent(EventLevel.Info, "Earth: the next quota arrives at dawn.");
         _boardTimer = 0;
     }
 
@@ -219,30 +270,35 @@ public sealed partial class Simulation
             ShutoffScheduled = true;
             AddEvent(EventLevel.Danger, $"Earth: \"{EarthRules.Director} has authorised a power cut. Your shield goes dark tonight.\" The whole dome edge will be open.");
         }
-        // Partial shipments don't carry over: the next quota starts fresh.
-        IssueQuota(EarthRules.QuotaDays);
+        // Partial shipments don't carry over: the next quota starts fresh at dawn.
+        CurrentQuota = null;
+        _nextQuotaTime = -1;
         _boardTimer = 0;
     }
 
-    /// <summary>Reward for a quota: a drop pod lands at the launch pad (or the lander) and its cargo goes to storage.</summary>
-    private void SupplyDrop(int quotaNumber)
+    /// <summary>Reward for a quota: the payout the player picked lands at the launch pad (or the lander).</summary>
+    private void DeliverQuotaReward(Quota q)
     {
         if (AidSuspended)
         {
-            AddEvent(EventLevel.Warning, "Earth: no supply drop while aid is suspended.");
+            AddEvent(EventLevel.Warning, "Earth: no payout while aid is suspended.");
+            return;
+        }
+        var at = LaunchPad;
+        float x = at?.CenterX ?? Map.CenterX, y = at?.CenterY ?? Map.CenterY;
+        if (q.Reward == QuotaReward.Colonists)
+        {
+            for (int i = 0; i < q.RewardColonists; i++)
+                SpawnColonist(x + _rng.Range(-1.5f, 1.5f), y + (at?.H ?? 2) * 0.5f + 1f);
+            AddEvent(EventLevel.Good, $"Quota payout: {q.RewardColonists} new colonists stepped off the drop pod.", x, y);
             return;
         }
         var drop = new Inventory();
-        float s = 1f + 0.25f * (quotaNumber - 1);
-        drop.Add(Res.Food, (int)(15 * s));
-        drop.Add(Res.RefIron, (int)(20 * s));
-        drop.Add(Res.RefCopper, (int)(15 * s));
-        if (quotaNumber >= 2) drop.Add(Res.Blueprints, 5);
-        var at = LaunchPad;
-        float x = at?.CenterX ?? Map.CenterX, y = at?.CenterY ?? Map.CenterY;
+        drop.AddAll(q.RewardSupplies);
         var text = InvText(drop);
         LandDropPod(drop, x, y);
-        AddEvent(EventLevel.Good, $"Supply drop landed: {text}." + (at != null ? $" The {at.Def.Name.ToLowerInvariant()}'s workers unload it." : ""), x, y);
+        AddEvent(EventLevel.Good, (q.Reward == QuotaReward.None ? "No payout picked, so Earth sent supplies. " : "") +
+            $"Supply drop landed: {text}." + (at != null ? $" The {at.Def.Name.ToLowerInvariant()}'s workers unload it." : ""), x, y);
     }
 
     private static string InvText(Inventory inv)
@@ -273,6 +329,10 @@ public sealed partial class Simulation
 
     private void EarthOnDawn()
     {
+        // Quotas run dawn to dawn: settle an overdue one, then the next arrives.
+        if (CurrentQuota is { } due && !due.Done && Time >= due.DueTime - DayLen * 0.05f) MissQuota(due);
+        if (CurrentQuota == null && Day.Day >= EarthRules.FirstQuotaDay)
+            IssueQuota(QuotasMet + QuotasMissed == 0 ? EarthRules.FirstQuotaDays : EarthRules.QuotaDays);
         if (ShieldDown)
         {
             ShieldDown = false;

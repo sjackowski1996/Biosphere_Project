@@ -16,12 +16,22 @@ public partial class Hud
     private Button _launchButton;
     private VBoxContainer _offerList;
     private string _offerKey;
+    private Label _earthNewQuota, _payoutHelp;
+    private Button _payColonists, _paySupplies;
+    private HBoxContainer _payoutRow;
+    /// <summary>Last quota number the Earth panel popped up for.</summary>
+    private int _quotaPopped = -1;
+    /// <summary>The panel was opened by a new quota and paused the game; closing it resumes this speed.</summary>
+    private int _earthPopupSpeed = -1;
 
     private void BuildEarth()
     {
         var v = new VBoxContainer { CustomMinimumSize = new Vector2(560, 0) };
         v.AddThemeConstantOverride("separation", 6);
         v.AddChild(Ui.Label("Earth", Ui.TitleFont, Palette.Accent));
+        _earthNewQuota = Wrapped(Ui.FontSize, Palette.Warn);
+        _earthNewQuota.Visible = false;
+        v.AddChild(_earthNewQuota);
 
         _earthStanding = Ui.Label("", Ui.FontSize);
         v.AddChild(_earthStanding);
@@ -31,6 +41,16 @@ public partial class Hud
         v.AddChild(Ui.Label("Current quota", Ui.FontSize, Palette.Accent));
         _earthQuota = Wrapped(Ui.FontSize);
         v.AddChild(_earthQuota);
+
+        _payoutHelp = Wrapped(Ui.SmallFont, Palette.TextDim);
+        v.AddChild(_payoutHelp);
+        _payoutRow = new HBoxContainer();
+        _payoutRow.AddThemeConstantOverride("separation", 8);
+        _payColonists = PayoutButton(QuotaReward.Colonists);
+        _paySupplies = PayoutButton(QuotaReward.Supplies);
+        _payoutRow.AddChild(_payColonists);
+        _payoutRow.AddChild(_paySupplies);
+        v.AddChild(_payoutRow);
 
         v.AddChild(Ui.Label("Launch pad", Ui.FontSize, Palette.Accent));
         _earthPad = Wrapped(Ui.SmallFont);
@@ -45,13 +65,53 @@ public partial class Hud
 
         _earthRules = Wrapped(Ui.SmallFont, Palette.TextDim);
         _earthRules.Text =
-            $"Meeting a quota: +{EarthRules.MetReputation:0} reputation (+{EarthRules.EarlyBonus:0} more with over half the time left) and a supply drop at the pad. " +
+            $"Quotas arrive at dawn (the first on day {EarthRules.FirstQuotaDay}) and run {EarthRules.QuotaDays:0} days. Meeting one: +{EarthRules.MetReputation:0} reputation (+{EarthRules.EarlyBonus:0} more with over half the time left) and the payout you picked lands at the pad. " +
             $"Missing one: up to -{EarthRules.MissedReputation:0}, less for what you did ship. Extra cargo: +1 per {EarthRules.SurplusPerRep:0} items. " +
             $"Below {EarthRules.AidSuspendedBelow:0} reputation Earth suspends aid (no drops, no offers). Below {EarthRules.PunishBelow:0}, a missed quota gets the shield cut for a night: " +
             "the whole dome edge opens, not just the weak spots. The shield runs on Earth's power, not yours.";
         v.AddChild(_earthRules);
         v.AddChild(Ui.Button("Close (K)", ToggleEarth));
         _earth = CenterPanel(v);
+    }
+
+    private Button PayoutButton(QuotaReward reward)
+    {
+        var b = new Button
+        {
+            CustomMinimumSize = new Vector2(266, 64),
+            FocusMode = Control.FocusModeEnum.None,
+            ToggleMode = true,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+        };
+        b.AddThemeFontSizeOverride("font_size", Ui.SmallFont);
+        b.Pressed += () =>
+        {
+            Sim.ChooseQuotaReward(reward);
+            // Picking the payout answers the pop-up.
+            if (_earthPopupSpeed >= 0) ToggleEarth();
+            else RefreshEarth();
+        };
+        return b;
+    }
+
+    /// <summary>
+    /// Pops the Earth panel up (and pauses) when a new quota arrives, so the player
+    /// sees it and picks a payout. Waits while aliens are inside or it's night.
+    /// </summary>
+    private void CheckQuotaPopup()
+    {
+        var q = Sim.CurrentQuota;
+        if (q == null || q.Number == _quotaPopped) return;
+        if (q.Reward != QuotaReward.None) { _quotaPopped = q.Number; return; }
+        if (Sim.IsGameOver || Sim.Aliens.Count > 0 || Sim.Day.Phase == DayPhase.Night) return;
+        if (_pauseMenu.Visible || _saveLoad.Visible || _settingsPanel.Visible) return;
+        _quotaPopped = q.Number;
+        if (!_earth.Visible) ToggleEarth();
+        _earthNewQuota.Visible = true;
+        Ui.Set(_earthNewQuota, $"New quota from {EarthRules.Director}! Pick your payout below. The game is paused until you pick or close this.");
+        if (_game.Speed > 0) { _earthPopupSpeed = _game.Speed; _game.SetSpeed(0); }
+        else _earthPopupSpeed = 0;
     }
 
     private static Label Wrapped(int size, Color? color = null)
@@ -66,6 +126,12 @@ public partial class Hud
     {
         _earth.Visible = !_earth.Visible;
         if (_earth.Visible) { _rules.Visible = false; _research.Visible = false; _offerKey = null; RefreshEarth(); }
+        else
+        {
+            _earthNewQuota.Visible = false;
+            if (_earthPopupSpeed > 0 && _game.Speed == 0) _game.SetSpeed(_earthPopupSpeed);
+            _earthPopupSpeed = -1;
+        }
     }
 
     private string TimeLeft(float seconds)
@@ -98,10 +164,28 @@ public partial class Hud
                 sb.Append($"\n  {ResInfo.Name(l.Res)}: {l.Shipped}/{l.Amount} shipped" + (loaded > 0 ? $" · {loaded} loaded" : "") + $" · {Sim.Stock.Whole(l.Res)} in warehouses");
             }
         }
+        if (q == null && Sim.QuotasMet + Sim.QuotasMissed == 0) { sb.Clear(); sb.Append($"No quota on day 1. The first one arrives at dawn on day {EarthRules.FirstQuotaDay}."); }
+        else if (q == null) { sb.Clear(); sb.Append("No quota right now. The next one arrives at dawn."); }
         if (Sim.ShutoffScheduled) sb.Append("\nEarth will cut shield power tonight!");
         if (Sim.ShieldDown) sb.Append("\nShield power is cut until dawn!");
         Ui.Set(_earthQuota, sb.ToString());
         Ui.SetColor(_earthQuota, Sim.ShutoffScheduled || Sim.ShieldDown ? Palette.Bad : Ui.Text);
+
+        _payoutRow.Visible = q != null;
+        if (q != null)
+        {
+            Ui.Set(_payoutHelp, q.Reward == QuotaReward.None
+                ? "Payout when this quota is met: pick one (you can change it until then). Colonists grow the colony but need food, water and beds; supplies are a one-off crate. Better standing means better offers."
+                : "Payout when this quota is met (you can still change it):" + (Sim.AidSuspended ? " no payout while aid is suspended!" : ""));
+            Ui.SetColor(_payoutHelp, Sim.AidSuspended ? Palette.Bad : Palette.TextDim);
+            string ct = $"{q.RewardColonists} colonists\nMore hands; more mouths to feed.";
+            string st = $"Supply crate\n{Simulation.RewardSuppliesText(q)}";
+            if (_payColonists.Text != ct) _payColonists.Text = ct;
+            if (_paySupplies.Text != st) _paySupplies.Text = st;
+            _payColonists.SetPressedNoSignal(q.Reward == QuotaReward.Colonists);
+            _paySupplies.SetPressedNoSignal(q.Reward == QuotaReward.Supplies);
+        }
+        else Ui.Set(_payoutHelp, "");
 
         if (pad == null)
         {

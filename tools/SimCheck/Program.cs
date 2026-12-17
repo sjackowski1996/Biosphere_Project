@@ -489,6 +489,33 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     for (int t = 0; t < 600 * Simulation.TickRate && !r.IsResearched(Techs.Husbandry); t++) r.Tick();
     Console.WriteLine($"  research: arc power net {arc.Network}, lab {lab.Status}, blueprints made {r.Stock[Res.Blueprints] + lab.Store[Res.Blueprints] + arc.Input[Res.Blueprints] + r.TechProgress(Techs.Husbandry)} (progress {r.TechProgress(Techs.Husbandry)}), day {r.Day.Day}");
     Check(r.IsResearched(Techs.Husbandry), "Blueprints hauled to the A.R.C. finished Animal Husbandry");
+    Check(r.TechProgress(Techs.Husbandry) == 0 && Techs.Get(Techs.Husbandry).Cost >= 10, "research is fed item by item, not bought");
+
+    // Queue: up to 5 techs; the next starts on its own; prerequisites can be queued ahead.
+    Check(r.QueueResearch(Techs.Smelting2) && r.CurrentResearch == Techs.Smelting2, "queueing with the A.R.C. idle starts that tech");
+    Check(r.QueueResearch(Techs.Smelting3), "Smelting III can be queued behind Smelting II");
+    Check(r.QueueResearch(Techs.Drills) && r.QueueResearch(Techs.Labs2) && r.QueueResearch(Techs.Conveyors), "five techs fit in the queue");
+    Check(!r.QueueResearch(Techs.Transformers) && r.ResearchQueueCount == Techs.QueueLength, "a sixth tech doesn't fit");
+    Check(r.QueuePosition(Techs.Smelting3) == 2 && r.QueuePosition(Techs.Conveyors) == 5, "queue keeps its order");
+    r.UnqueueResearch(Techs.Smelting2);
+    Check(r.QueuePosition(Techs.Smelting3) == 0 && r.CurrentResearch == Techs.Drills, "taking out Smelting II drops Smelting III and starts the next");
+    for (int t = 0; t < 600 * Simulation.TickRate && !r.IsResearched(Techs.Drills); t++) r.Tick();
+    Check(r.IsResearched(Techs.Drills) && r.CurrentResearch == Techs.Labs2, $"after Drills the A.R.C. moves on to the queue on its own ({r.CurrentResearch})");
+    for (int t = 0; t < 20 * Simulation.TickRate && r.TechProgress(Techs.Labs2) == 0; t++) r.Tick();
+    int kept = r.TechProgress(Techs.Labs2);
+    Check(r.ResearchNow(Techs.Transformers) && r.CurrentResearch == Techs.Transformers && r.QueuePosition(Techs.Labs2) == 2 && r.TechProgress(Techs.Labs2) == kept && kept > 0,
+        $"research now jumps the queue and the old tech keeps its progress ({kept})");
+    r.GrantTech(Techs.Labs2);
+    float slow = Simulation.ArcSecondsPerItem(arc);
+    arc.Level = 2;
+    Check(Simulation.ArcSecondsPerItem(arc) < slow && Simulation.ArcShelf(arc) > Techs.ArcShelf && arc.Def.MaxLevel == 3, "upgrading the A.R.C. studies faster and keeps more on the shelf");
+    arc.Level = 1;
+    using var qms = new System.IO.MemoryStream();
+    using (var qw = new System.IO.BinaryWriter(qms, System.Text.Encoding.UTF8, true)) r.WriteState(qw);
+    qms.Position = 0;
+    var qs = Simulation.ReadState(new System.IO.BinaryReader(qms));
+    Check(qs.ResearchQueue.SequenceEqual(r.ResearchQueue), "save/load keeps the research queue");
+    r.SetResearch(null);
     int sx = (int)r.Map.CenterX + 10, sy = (int)r.Map.CenterY + 10;
     bool canStable = false;
     for (int d = 0; d < 400 && !canStable; d++) canStable = r.CanPlace(BType.Stable, sx + d % 20 - 10, sy + d / 20 - 10, out _);
@@ -733,8 +760,16 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
 // ---- Earth: quotas, the launch pad, reputation, offers, punishment.
 {
     var e = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    Check(e.CurrentQuota == null && e.Reputation == EarthRules.StartReputation && e.Standing == "Friendly", "Earth starts friendly, with no quota on day 1");
+    Check(new Simulation(new MapSettings { Seed = "crew", Difficulty = Difficulty.Deathworld }).Population == 12 && !MapSettings.SliderDefs.Any(d => d.Key == "crew"), "every game starts with 12 colonists; no crew slider");
+    e.Day.TimeOfDay = 0.999f;
+    for (int t = 0; t < 2 * Simulation.TickRate && e.CurrentQuota == null; t++) e.Tick();
     var q = e.CurrentQuota;
-    Check(q != null && q.Lines.Count >= 1 && e.Reputation == EarthRules.StartReputation && e.Standing == "Friendly", $"Earth starts friendly with a quota ({Simulation.LinesText(q.Lines)})");
+    Check(q != null && e.Day.Day == 2 && q.Lines.Count >= 1 && q.Reward == QuotaReward.None, $"the first quota arrives at dawn on day 2 ({(q == null ? "none" : Simulation.LinesText(q.Lines))})");
+    Check(q != null && q.RewardColonists == 3 && q.RewardSupplies.Total() is > 120 and < 180, $"the payout choice: {q?.RewardColonists} colonists or a crate of {q?.RewardSupplies.Total():0}");
+    float dueDays = (q.DueTime - e.Time) / e.Day.DayLengthSeconds;
+    Check(Math.Abs(dueDays - EarthRules.FirstQuotaDays) < 0.05f, $"the quota runs dawn to dawn ({dueDays:0.00} days)");
+    e.ChooseQuotaReward(QuotaReward.Supplies);
     var pad = e.LaunchPad;
     Check(pad == e.Lander && pad.Def.IsPad && pad.MaxWorkers > 0, "the colony lander is the launch pad, with a launch crew");
     foreach (var l in q.Lines) e.Lander.Store.Add(l.Res, l.Amount);
@@ -746,6 +781,21 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     Console.WriteLine($"  drop pod: {pad.Unload.Total():0} left to unload, ref iron {refIron0:0} -> {e.Stock[Res.RefIron]:0}");
     Check(pad.Unload.Total() < 1 && e.Stock[Res.RefIron] > refIron0, "the launch crew unloaded the drop pod into storage");
     Check(e.CurrentQuota == null, "a breather before the next quota");
+    e.Day.TimeOfDay = 0.999f;
+    for (int t = 0; t < 2 * Simulation.TickRate && e.CurrentQuota == null; t++) e.Tick();
+    Check(e.CurrentQuota is { Number: 2 } && e.Day.Phase == DayPhase.Dawn, "the next quota arrives at the next dawn");
+    // Colonists as the payout; good standing sweetens it.
+    e.DebugSetReputation(90);
+    var q2 = e.CurrentQuota;
+    e.ChooseQuotaReward(QuotaReward.Colonists);
+    int popQ = e.Population;
+    foreach (var l in q2.Lines) e.Lander.Store.Add(l.Res, l.Amount);
+    for (int t = 0; t < 400 * Simulation.TickRate && e.QuotasMet == 1; t++) e.Tick();
+    Check(e.QuotasMet == 2 && e.Population == popQ + q2.RewardColonists, $"picking colonists brings {q2.RewardColonists} colonists ({popQ} -> {e.Population})");
+    e.Day.TimeOfDay = 0.999f;
+    for (int t = 0; t < 2 * Simulation.TickRate && e.CurrentQuota == null; t++) e.Tick();
+    Check(e.CurrentQuota != null && e.CurrentQuota.RewardColonists == 4 && e.CurrentQuota.RewardSupplies.Total() > q.RewardSupplies.Total(), "Favored standing offers more colonists and a bigger crate");
+    e.CurrentQuota.Lines.Clear(); // keep the launch crew on the offer below
 
     // Offer: colonist transfer.
     var offer = e.MakeOffer(0);
@@ -759,10 +809,11 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     // Missed quota at low reputation: aid suspended and the shield goes dark for a night.
     var m = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
     m.DebugSetReputation(20);
+    m.DebugIssueQuota();
     m.CurrentQuota.DueTime = m.Time + 0.5f;
     for (int t = 0; t < 2 * Simulation.TickRate; t++) m.Tick();
     Check(m.QuotasMissed == 1 && m.Reputation < 20 && m.AidSuspended, $"a missed quota costs reputation and suspends aid ({m.Reputation:0})");
-    Check(m.ShutoffScheduled && m.CurrentQuota != null && m.CurrentQuota.Number == 2, "Earth schedules a shield shutoff and issues the next quota");
+    Check(m.ShutoffScheduled && m.CurrentQuota == null, "Earth schedules a shield shutoff; the next quota waits for dawn");
     m.Day.TimeOfDay = m.Day.NightStart - 0.001f;
     for (int t = 0; t < 3 * Simulation.TickRate; t++) m.Tick();
     int solid = Enumerable.Range(0, m.Map.Count).First(i => m.Map.Ring[i] == WorldMap.RingSolid && m.Map.Walkable(i));
@@ -771,6 +822,7 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     for (int t = 0; t < 10 * Simulation.TickRate && m.Day.Phase != DayPhase.Dawn; t++) m.Tick();
     for (int t = 0; t < 2 * Simulation.TickRate; t++) m.Tick();
     Check(!m.ShieldDown, "shield power comes back at dawn");
+    Check(m.CurrentQuota is { Number: 2 }, "the next quota arrives at dawn after a miss");
 }
 
 // ---- Stress test: 200 colonists, 600 aliens.

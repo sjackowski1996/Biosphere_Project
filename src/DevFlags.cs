@@ -31,7 +31,7 @@ namespace Biosphere;
 ///   --research             add the A.R.C. and a Research Facility, pick a tech (before --run); --research-panel opens the panel
 ///   --radar                add a Radar Tower by the lander (before --run)
 ///   --hud=colonists|mechs|power|pollution|limits|res:Bread  open a HUD detail window
-///   --earth                add two special offers (the lander is the launch pad) (before --run); --earth-panel opens the panel
+///   --earth                issue the first quota now (its pop-up opens) and add two special offers (before --run); --earth-panel opens the panel
 ///   --save=NAME            after setup and --run, write a save with this name
 ///   --load=NAME            open the title screen's newest save of this name instead of --autostart
 ///   --title=load|settings|delete  open a title screen panel (delete: the first save's delete confirm)
@@ -387,6 +387,9 @@ public static class DevFlags
         sim.Lander.Store.Add(Res.Resin, 80);
         sim.GrantTech(Techs.Smelting2);
         sim.SetResearch(Techs.Husbandry);
+        sim.QueueResearch(Techs.Drills);
+        sim.QueueResearch(Techs.Smelting2);
+        sim.QueueResearch(Techs.Smelting3);
     }
 
     /// <summary>A tier 2 colony: every tier 1 tech, most of tier 2, and its buildings up and powered.</summary>
@@ -527,7 +530,8 @@ public static class DevFlags
 
     private static void DemoEarth(Simulation sim)
     {
-        // The lander is the launch pad now: no pad to place.
+        // The lander is the launch pad now: no pad to place. The first quota comes early so the pop-up shows.
+        sim.DebugIssueQuota();
         var o = sim.MakeOffer(0);
         o.Accepted = true;
         sim.Offers.Add(o);
