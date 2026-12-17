@@ -74,6 +74,7 @@ public partial class Hud : CanvasLayer
         BuildPauseMenu();
         BuildGameOver();
         BuildSandbox();
+        BuildLayoutBook();
         Refresh(RefreshInterval);
     }
 
@@ -184,6 +185,8 @@ public partial class Hud : CanvasLayer
             "and takes them to the nearest warehouse that accepts them. Slower than a drill. Click the zone to add or remove workers.");
         ToolButton(Tool.Cancel, "Cancel (Z)",
             "Drag over tiles to cancel every order there: harvest zones, gather marks, plans and construction (full refund), upgrades and repairs.");
+        ToolButton(Tool.ClearBelt, "Clear belt (L)",
+            "Drag over jammed belts: everything on them is dumped beside them and haulers take it to the nearest warehouse that accepts it. What doesn't fit rots on the ground.");
         ToolButton(Tool.Repair, "Repair (E)",
             "Drag over or click damaged buildings. The crew hauls repair materials and restores 25% health per step. Nothing repairs itself.");
         _planButton = Add(SmallButton("Plan (V)", _game.TogglePlanMode,
@@ -215,6 +218,10 @@ public partial class Hud : CanvasLayer
         _pipeButton.ToggleMode = true;
         _beltButton = Add(SmallButton("Belts (I)", _game.ToggleBeltOverlay, "Belt overlay: dims the map so conveyor belts, their direction and the items on them stand out."));
         _beltButton.ToggleMode = true;
+        ToolButton(Tool.Copy, "Copy (Ctrl+C)",
+            "Copy an area: drag over buildings, belts, power poles and pipes (or click one building). The copy follows the mouse: click to paste it as construction sites " +
+            "(or plans in Plan mode), R to turn it. Ctrl+V picks the last copy up again.");
+        Add(SmallButton("Layouts (Y)", ToggleLayoutBook, "Layout Book: keep copied layouts and paste them in any game, on any biosphere."));
     }
 
     // ================================================================== farm painting
@@ -1013,7 +1020,7 @@ public partial class Hud : CanvasLayer
 
     private void BuildHints()
     {
-        var l = Ui.Label("G gather · Q priority · F farm · M harvest · Z cancel · V plan · J start · E repair · Tab staff · U rules · T research · K Earth · O pipes · I belts · P power · Ctrl+C/V copy · hold RMB inspect · R draft (rotates belt parts) · F1 help",
+        var l = Ui.Label("G gather · Q priority · F farm · M harvest · Z cancel · L clear belt · V plan · J start · E repair · Tab staff · U rules · T research · K Earth · O pipes · I belts · P power · Ctrl+C/V copy area · Y layouts · hold RMB inspect · R draft (rotates belt parts) · F1 help",
             Ui.SmallFont, Palette.TextDim);
         l.AddThemeColorOverride("font_outline_color", Colors.Black);
         l.AddThemeConstantOverride("outline_size", 4);
@@ -1079,10 +1086,11 @@ public partial class Hud : CanvasLayer
             "or a harvest zone to drill it; otherwise they haul 100 at a time, build and repair. Battle mechs fight at night: right-click to set a guard post, even outside the shield.\n\n" +
             "Conveyors (research Conveyors): belts carry one lane of items, 2 a second. Drag to lay a line; it follows the mouse round one corner. " +
             "R rotates a single piece while placing it, or the selected belt part (with nothing like that in hand, R still drafts). " +
-            "A belt pointing into a building feeds it what its recipe needs, or fills a warehouse up to its storage limits; a belt leading away from a production building takes its output " +
-            "(haulers only gather there once the belt backs up). Belts pointing into the side of another belt merge onto it when there's a gap. Splitters share items between the belts leading away; " +
-            "a Filter Splitter sends the item you pick straight on and the rest out the sides; an Unloader against a warehouse pulls one item out onto a belt. Belts overlay: I.\n\n" +
-            "Hold right-click on any tile to see what's there: soil, deposits, pipes, items on the ground. Ctrl+C on a building copies it, Ctrl+V places another.\n\n" +
+            "Belts connect to buildings through Loaders, anywhere along a building's edge: arrow into the building loads it from the belt behind, arrow away unloads its output (or a warehouse's stock) onto the belt in front. " +
+            "Haulers only gather from a building with an unloading loader once its bin is three-quarters full. A Splitter turns one belt into up to three (left, front, right); a Merger turns up to three into one, taking turns; " +
+            "a Smart Splitter has a rule on each output (any item, one item, everything else, overflow, nothing). Underground Belts (two facing the same way, up to 5 tiles apart) let lines cross. " +
+            "Jammed? Pause a splitter or merger from its panel to stop the line, and use Clear belt (L) to dump what is on belts for haulers to put away. Belt overlay: I.\n\n" +
+            "Hold right-click on any tile to see what's there: soil, deposits, pipes, items on the ground. Ctrl+C copies: drag a box over buildings, belts, power poles and pipes (or press it with a building selected), then click to paste, R to turn. Ctrl+V picks the copy up again. Y opens the Layout Book, which keeps layouts for every game.\n\n" +
             "Camera: WASD/arrows to pan (Shift for fast), mouse wheel to zoom, middle mouse to drag, H to jump home.",
             Ui.FontSize);
         text.AutowrapMode = TextServer.AutowrapMode.WordSmart;
@@ -1153,6 +1161,7 @@ public partial class Hud : CanvasLayer
     {
         if (_saveLoad.Visible) { _saveLoad.Close(); return true; }
         if (SandboxOpen) { ToggleSandbox(); return true; }
+        if (LayoutBookOpen) { ToggleLayoutBook(); return true; }
         if (CloseStatWindows()) return true;
         if (_settingsPanel.Visible) { _settingsPanel.Close(); return true; }
         if (_help.Visible) { ToggleHelp(); return true; }
@@ -1235,6 +1244,7 @@ public partial class Hud : CanvasLayer
         if (_timer > 0) return;
         float elapsed = RefreshInterval - _timer;
         _timer = RefreshInterval;
+        RefreshLayoutBookLive();
 
         RefreshTopBar();
         RefreshStockColumn();

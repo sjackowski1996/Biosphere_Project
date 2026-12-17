@@ -109,12 +109,16 @@ public sealed class Building
     // ---- Conveyors (belts, splitters, filter splitters, unloaders)
     /// <summary>Facing: 0 = east, 1 = south, 2 = west, 3 = north. Only conveyor parts rotate.</summary>
     public int Dir;
-    /// <summary>Filter splitter and unloader: the item they pick out (Res.Count = none set).</summary>
+    /// <summary>Loader: the only item it passes (Res.Count = any).</summary>
     public Res Filter = Res.Count;
+    /// <summary>Smart splitter: a rule per output, left / front / right (see <see cref="SplitRules"/>).</summary>
+    public readonly int[] Rules = { SplitRules.Any, SplitRules.Any, SplitRules.Any };
     /// <summary>Items riding this belt tile (or waiting inside a splitter), front first.</summary>
     public readonly List<BeltItem> BeltItems = new();
     /// <summary>Splitters and output ports take turns between outputs (or items) with this.</summary>
     public int RoundRobin;
+    /// <summary>Belts only, worked out from the neighbours (not saved): the side items come in from when this belt is a corner, else -1.</summary>
+    public int CurveFrom = -1;
 
     private static int[] NewLimits()
     {
@@ -164,6 +168,21 @@ public struct BeltItem
     public Res Res;
     public float Pos;
     public BeltItem(Res res, float pos) { Res = res; Pos = pos; }
+}
+
+/// <summary>Smart splitter output rules. Values 0 and up are a specific item (a Res).</summary>
+public static class SplitRules
+{
+    public const int Any = -1, Rest = -2, Overflow = -3, None = -4;
+
+    public static string Name(int rule) => rule switch
+    {
+        Any => "Any item",
+        Rest => "Everything else",
+        Overflow => "Overflow",
+        None => "Nothing",
+        _ => ResInfo.Name((Res)rule),
+    };
 }
 
 public enum BayTask

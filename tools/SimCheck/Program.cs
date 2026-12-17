@@ -738,26 +738,27 @@ Simulation beltSim;
         }
         const int E = 0, S = 1, N = 3;
         var src = Put(BType.Warehouse, 0, 0);
-        // Not much iron: a full main line has priority, so copper only merges once the iron thins out.
-        src.Store.Add(Res.Iron, filter ? 50 : 300);
+        src.Store.Add(Res.Iron, 300);
         src.Store.Add(Res.Copper, 300);
-        var u1 = Put(BType.Unloader, 3, 0, E); cv.SetFilter(u1, Res.Iron);
-        var u2 = Put(BType.Unloader, 3, 2, E); cv.SetFilter(u2, Res.Copper);
+        var u1 = Put(BType.Loader, 3, 0, E); cv.SetFilter(u1, Res.Iron);
+        var u2 = Put(BType.Loader, 3, 2, E); cv.SetFilter(u2, Res.Copper);
         var first = Put(BType.Belt, 4, 0, E);
-        Put(BType.Belt, 5, 0, E); Put(BType.Belt, 6, 0, E);
-        Put(BType.Belt, 4, 2, N); Put(BType.Belt, 4, 1, N);           // copper side-loads onto the main line
-        var split = Put(filter ? BType.FilterSplitter : BType.Splitter, 7, 0, E);
-        if (filter) cv.SetFilter(split, Res.Copper);
-        Put(BType.Belt, 8, 0, E); Put(BType.Belt, 9, 0, E);
+        Put(BType.Belt, 5, 0, E);
+        Put(BType.Belt, 4, 2, E); Put(BType.Belt, 5, 2, E); Put(BType.Belt, 6, 2, N); Put(BType.Belt, 6, 1, N);
+        Put(BType.Merger, 6, 0, E);                                 // iron in the back, copper in the right side
+        var split = Put(filter ? BType.SmartSplitter : BType.Splitter, 7, 0, E);
+        if (filter) { cv.SetRule(split, 0, SplitRules.None); cv.SetRule(split, 1, (int)Res.Copper); cv.SetRule(split, 2, SplitRules.Rest); }
+        Put(BType.Belt, 8, 0, E); Put(BType.Loader, 9, 0, E);
         var whA = Put(BType.Warehouse, 10, 0);
-        Put(BType.Belt, 7, 1, S); Put(BType.Belt, 7, 2, S); Put(BType.Belt, 7, 3, S);
+        Put(BType.Belt, 7, 1, S); Put(BType.Belt, 7, 2, S); Put(BType.Loader, 7, 3, S);
         var whB = Put(BType.Warehouse, 6, 4);
         Put(BType.PowerPole, 3, 3); Put(BType.SolarPanel, 3, 4); Put(BType.PowerPole, 3, 6);
-        // Iron straight into a smelter; its refined iron rides a belt into warehouse B.
-        var u3 = Put(BType.Unloader, 1, 3, S); cv.SetFilter(u3, Res.Iron);
-        Put(BType.Belt, 1, 4, S); Put(BType.Belt, 1, 5, S); Put(BType.Belt, 1, 6, S);
+        // Iron loaded into a smelter; its refined iron unloaded onto a belt into warehouse B.
+        var u3 = Put(BType.Loader, 1, 3, S); cv.SetFilter(u3, Res.Iron);
+        Put(BType.Belt, 1, 4, S); Put(BType.Belt, 1, 5, S); Put(BType.Loader, 1, 6, S);
         var sm = Put(BType.Smelter, 1, 7);
-        Put(BType.Belt, 3, 8, E); Put(BType.Belt, 4, 8, E); Put(BType.Belt, 5, 8, E); Put(BType.Belt, 6, 8, N); Put(BType.Belt, 6, 7, N);
+        Put(BType.Loader, 3, 8, E);
+        Put(BType.Belt, 4, 8, E); Put(BType.Belt, 5, 8, E); Put(BType.Belt, 6, 8, N); Put(BType.Loader, 6, 7, N);
         cv.Day.TimeOfDay = cv.Day.DayStart + 0.05f;
         parts = (src, whA, whB, sm, whB, first);
         return cv;
@@ -767,19 +768,31 @@ Simulation beltSim;
     Check(p1.firstBelt != null && p1.firstBelt.IsFloor && cv1.ColonistPassable(cv1.Map.Idx(p1.firstBelt.X, p1.firstBelt.Y)), "belts are floors: colonists walk over them, aliens ignore them");
     for (int t = 0; t < 60 * Simulation.TickRate; t++) cv1.Tick();
     Console.WriteLine($"  conveyors (filter): A iron {p1.A.Store[Res.Iron]} copper {p1.A.Store[Res.Copper]}, B iron {p1.B.Store[Res.Iron]} copper {p1.B.Store[Res.Copper]} ref.iron {p1.B.Store[Res.RefIron]}, smelter in {p1.smelter.Input[Res.Iron]} {p1.smelter.Status}, on belts {cv1.OnBelts.Total()}");
-    Check(p1.A.Store[Res.Copper] > 10 && p1.A.Store[Res.Iron] == 0, "the filter splitter sends copper straight on");
-    Check(p1.B.Store[Res.Iron] > 10 && p1.B.Store[Res.Copper] == 0, "everything else goes out the side");
+    Check(p1.A.Store[Res.Copper] > 10 && p1.A.Store[Res.Iron] == 0, "the smart splitter sends copper out its copper output");
+    Check(p1.B.Store[Res.Iron] > 10 && p1.B.Store[Res.Copper] == 0, "everything else goes out the Everything-else output");
     double through = p1.A.Store[Res.Copper] + p1.B.Store[Res.Iron];
-    Check(through > 60 && through < 125, $"one belt line moves up to 2 items a second ({through / 60:0.0}/s, copper merging in from the side)");
-    Check(p1.smelter.Input[Res.Iron] > 0 && p1.smelter.Input[Res.Iron] <= 6 + 1e-6, $"a belt feeds the smelter only what it needs ({p1.smelter.Input[Res.Iron]})");
-    Check(p1.B.Store[Res.RefIron] > 0, "the smelter's output rides a belt into a warehouse");
+    Check(through > 60 && through < 155, $"two belts merged and split again move 2 to 2.5 items a second ({through / 60:0.1}/s)");
+    Check(Math.Abs(p1.A.Store[Res.Copper] - p1.B.Store[Res.Iron]) < 0.25 * through, $"the merger takes from both full inputs in turn ({p1.A.Store[Res.Copper]} copper, {p1.B.Store[Res.Iron]} iron)");
+    Check(p1.smelter.Input[Res.Iron] > 0 && p1.smelter.Input[Res.Iron] <= 6 + 1e-6, $"a loader feeds the smelter only what it needs ({p1.smelter.Input[Res.Iron]})");
+    Check(p1.B.Store[Res.RefIron] > 0, "a loader unloads the smelter's output onto a belt into a warehouse");
     Check(cv1.OnBelts.Total() > 0, "items on belts are counted separately from storage");
 
+    // A belt pointing straight at a building does nothing without a loader.
+    {
+        var lone = cv1.Buildings.First(b => b != null && b.Type == BType.Loader && b.X == p1.A.X - 1);
+        double a0 = p1.A.Store[Res.Copper];
+        cv1.Deconstruct(lone);
+        var straight = cv1.Place(BType.Belt, p1.A.X - 1, p1.A.Y, false, 0);
+        straight.UnderConstruction = false; straight.Hp = straight.Def.MaxHp; straight.Status = BuildingStatus.Ok; cv1.BuildingsVersion++;
+        for (int t = 0; t < 10 * Simulation.TickRate; t++) cv1.Tick();
+        Check(p1.A.Store[Res.Copper] <= a0 + 1, "belts only connect to buildings through loaders");
+    }
+
     // Warehouse limits stop a belt: it backs up instead.
-    cv1.SetLimit(p1.A, Res.Copper, (int)p1.A.Store[Res.Copper] + 3);
+    cv1.SetLimit(p1.B, Res.Iron, (int)p1.B.Store[Res.Iron] + 3);
     for (int t = 0; t < 20 * Simulation.TickRate; t++) cv1.Tick();
     int limitA = cv1.Buildings.Where(b => b != null && b.Type == BType.Belt).Count(b => b.BeltItems.Count == Simulation.BeltSlots);
-    Check(p1.A.Store[Res.Copper] <= p1.A.Limit[(int)Res.Copper] && limitA > 0, $"a warehouse at its item limit refuses belt items and the line backs up ({limitA} full tiles)");
+    Check(p1.B.Store[Res.Iron] <= p1.B.Limit[(int)Res.Iron] && limitA > 0, $"a warehouse at its item limit refuses belt items and the line backs up ({limitA} full tiles)");
 
     // Removing a belt puts its items in storage.
     var fullBelt = cv1.Buildings.First(b => b != null && b.Type == BType.Belt && b.BeltItems.Count > 0);
@@ -793,12 +806,227 @@ Simulation beltSim;
     for (int t = 0; t < 40 * Simulation.TickRate; t++) cv2.Tick();
     Console.WriteLine($"  conveyors (splitter): A {p2.A.Store.Total()} B {p2.B.Store.Total() - p2.B.Store[Res.RefIron]}");
     double a2 = p2.A.Store[Res.Iron] + p2.A.Store[Res.Copper], b2 = p2.B.Store[Res.Iron] + p2.B.Store[Res.Copper];
-    Check(a2 > 10 && b2 > 10 && Math.Abs(a2 - b2) < 0.3 * (a2 + b2), "a splitter shares items between its outputs");
+    Check(a2 > 10 && b2 > 10 && Math.Abs(a2 - b2) < 0.3 * (a2 + b2), "a splitter shares items between its outputs (its left output is open ground, so skipped)");
 
     // Rotating a belt the wrong way stops the line.
     var rot = cv2.Buildings.First(b => b != null && b.Type == BType.Belt && b.Dir == 0);
     cv2.Rotate(rot, 2);
     Check(rot.Dir == 2, "R turns a placed belt");
+
+    // ---- Copy an area and paste it elsewhere; the Layout Book keeps layouts on disk.
+    {
+        var src = MakeBeltBase(true, out var sp);
+        int sx = sp.S.X, sy = sp.S.Y;
+        var pipe = src.Place(BType.Pipe, sx + 4, sy + 1);
+        var layout = src.CopyLayout(sx, sy, sx + 13, sy + 9);
+        int Count(Layout l, BType t) => l.Parts.Count(q => q.Type == t);
+        Console.WriteLine($"  copied layout {layout.W}x{layout.H}: {layout.Summary()}");
+        Check(Count(layout, BType.Belt) >= 10 && Count(layout, BType.Warehouse) == 3 && Count(layout, BType.PowerPole) == 2 && Count(layout, BType.Smelter) == 1,
+            "copying an area takes its buildings, belts and power poles");
+        Check(pipe != null && Count(layout, BType.Pipe) == 1, "copying an area takes the pipes under it");
+        var ss = layout.Parts.First(q => q.Type == BType.SmartSplitter);
+        Check(ss.Rules[1] == (int)Res.Copper && ss.Rules[2] == SplitRules.Rest && ss.Rules[0] == SplitRules.None, "a copied smart splitter keeps its rules");
+        Check(layout.Parts.Count(q => q.Type == BType.Loader && q.Filter == Res.Iron) == 2, "copied loaders keep their filters");
+        var one = src.CopyLayout(sp.smelter.X, sp.smelter.Y, sp.smelter.X, sp.smelter.Y, pipes: false);
+        Check(one.Parts.Count == 1 && one.Parts[0].Type == BType.Smelter && one.W == 2 && one.H == 2, "a one-tile box over a building copies that building");
+
+        // Turning: four quarter turns give back the same layout; one turn turns belts too.
+        string Sig(Layout l) => string.Join(";", l.Parts.Select(q => $"{q.Type},{q.Dx},{q.Dy},{q.Dir}").OrderBy(x => x));
+        var r1 = layout.RotatedClockwise();
+        Check(Sig(r1.RotatedClockwise().RotatedClockwise().RotatedClockwise()) == Sig(layout) && r1.W == layout.H && r1.H == layout.W, "four quarter turns give the same layout");
+        Check(r1.Parts.Count(q => q.Type == BType.Belt && q.Dir == 1) == layout.Parts.Count(q => q.Type == BType.Belt && q.Dir == 0), "a turned layout turns its belts");
+        bool overlap = false;
+        var cells = new System.Collections.Generic.HashSet<(int, int, bool)>();
+        foreach (var q in r1.Parts)
+            for (int y = 0; y < q.H; y++) for (int x = 0; x < q.W; x++)
+                if (!cells.Add((q.Dx + x, q.Dy + y, q.Type == BType.Pipe))) overlap = true;
+        Check(!overlap && r1.Parts.All(q => q.Dx >= 0 && q.Dy >= 0 && q.Dx + q.W <= r1.W && q.Dy + q.H <= r1.H), "a turned layout has nothing overlapping or outside its box");
+
+        (int x, int y) Clear(Simulation s, int w, int h, int minRad)
+        {
+            for (float rad = minRad; rad < 60; rad += 1f)
+            for (float ang = 0; ang < MathF.Tau; ang += 0.15f)
+            {
+                int x0 = (int)(s.Map.CenterX + MathF.Cos(ang) * rad), y0 = (int)(s.Map.CenterY + MathF.Sin(ang) * rad);
+                bool clear = true;
+                for (int y = y0 - 1; y < y0 + h + 1 && clear; y++)
+                for (int x = x0 - 1; x < x0 + w + 1 && clear; x++)
+                    clear = s.CanPlace(BType.Wall, x, y, out _) && s.PipeAtTile(x, y) == null;
+                if (clear) return (x0, y0);
+            }
+            return (-1, -1);
+        }
+
+        // Without the Conveyors research, belt parts are skipped and everything else is placed.
+        var locked = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+        var (lx, ly) = Clear(locked, layout.W, layout.H, 8);
+        Check(locked.CopyLayout(lx, ly, lx + 3, ly + 3).IsEmpty, "copying empty ground gives nothing");
+        var (lp, lsk) = locked.PasteLayout(layout, lx, ly, plan: false);
+        Check(lsk >= Count(layout, BType.Belt) && lp == Count(layout, BType.Warehouse) + Count(layout, BType.PowerPole) + Count(layout, BType.Smelter) + Count(layout, BType.SolarPanel) + Count(layout, BType.Pipe),
+            $"pasting respects research: conveyor parts are skipped until researched ({lp} placed, {lsk} skipped)");
+        Check(locked.Buildings.Where(b => b != null && b.Alive && b.Type == BType.Smelter).All(b => b.UnderConstruction && b.Materials.IsEmpty), "pasted buildings are construction sites that still need their materials");
+
+        // Plan mode pastes plans.
+        var planSim = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+        planSim.GrantTech(Techs.Conveyors);
+        var (px, py) = Clear(planSim, layout.W, layout.H, 8);
+        var (pp, psk) = planSim.PasteLayout(layout, px, py, plan: true);
+        Check(pp == layout.Parts.Count && psk == 0 && planSim.Buildings.Count(b => b != null && b.Alive && b.Planned) == pp, "pasting in plan mode leaves plans");
+        var (_, again) = planSim.PasteLayout(layout, px, py, plan: true);
+        Check(again == layout.Parts.Count, "pasting on top of the same spot places nothing");
+
+        // Sandbox free build: everything finished at once, wires come back, and the copy works.
+        var dst = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 }) { FreeBuild = true };
+        var (dx, dy) = Clear(dst, layout.W, layout.H, 8);
+        var (dp, dsk) = dst.PasteLayout(layout, dx, dy, plan: false);
+        var pasted = dst.Buildings.Where(b => b != null && b.Alive && b.X >= dx && b.Y >= dy && b.X < dx + layout.W && b.Y < dy + layout.H && Simulation.Copyable(b)).ToList();
+        Check(dp == layout.Parts.Count && dsk == 0 && pasted.All(b => !b.UnderConstruction), $"free build pastes the whole layout finished ({dp} of {layout.Parts.Count})");
+        var dss = pasted.First(b => b.Type == BType.SmartSplitter);
+        Check(dss.Rules[1] == (int)Res.Copper && dss.Rules[2] == SplitRules.Rest && pasted.Count(b => b.Type == BType.Loader && b.Filter == Res.Iron) == 2, "pasted loaders and smart splitters keep their settings");
+        bool dirsMatch = layout.Parts.Where(q => BuildingDefs.Get(q.Type).Rotates).All(q => pasted.Any(b => b.Type == q.Type && b.X == dx + q.Dx && b.Y == dy + q.Dy && b.Dir == q.Dir));
+        Check(dirsMatch, "pasted belts face the way they were copied");
+        dst.Tick();
+        var dsm = pasted.First(b => b.Type == BType.Smelter);
+        int poleWires = dst.Power.Wires.Count(w => pasted.Contains(w.a) && pasted.Contains(w.b));
+        Check(poleWires >= 1 && dsm.Network >= 0, $"pasted power poles wire themselves up ({poleWires} wires, smelter on grid {dsm.Network})");
+        var dsrc = pasted.First(b => b.Type == BType.Warehouse && b.X == dx && b.Y == dy);
+        dsrc.Store.Add(Res.Iron, 300); dsrc.Store.Add(Res.Copper, 300);
+        dst.FreeBuild = false;
+        dst.Day.TimeOfDay = dst.Day.DayStart + 0.05f;
+        for (int t = 0; t < 40 * Simulation.TickRate; t++) dst.Tick();
+        var dA = pasted.First(b => b.Type == BType.Warehouse && b.X == dx + 10);
+        Check(dA.Store[Res.Copper] > 5 && dA.Store[Res.Iron] == 0, $"a pasted conveyor line runs like the original ({dA.Store[Res.Copper]} copper sorted)");
+
+        // A farm keeps its shape and crop.
+        var farmSim = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+        int fx0 = -1, fy0 = -1;
+        for (int y = 2; y < farmSim.Map.H - 4 && fx0 < 0; y++)
+        for (int x = 2; x < farmSim.Map.W - 4 && fx0 < 0; x++)
+            if (farmSim.CanFarmTile(x, y, out _) && farmSim.CanFarmTile(x + 1, y, out _) && farmSim.CanFarmTile(x, y + 1, out _)) { fx0 = x; fy0 = y; }
+        var lfarm = farmSim.PlaceFarm(new[] { farmSim.Map.Idx(fx0, fy0), farmSim.Map.Idx(fx0 + 1, fy0), farmSim.Map.Idx(fx0, fy0 + 1) }, Crop.Fruit);
+        var fl = farmSim.CopyLayout(fx0, fy0, fx0 + 1, fy0 + 1);
+        Check(fl.Parts.Count == 1 && fl.Parts[0].Mask.Count(m => m) == 3 && fl.Parts[0].Crop == Crop.Fruit, "a copied farm keeps its shape and crop");
+        Check(fl.RotatedClockwise().Parts[0].Mask.Count(m => m) == 3, "a turned farm keeps its tiles");
+
+        // The Layout Book: starts empty, keeps layouts on disk, names stay unique, rename and delete.
+        string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "biosphere-layouts-" + Guid.NewGuid().ToString("N"));
+        string file = System.IO.Path.Combine(dir, "layout_book.json");
+        var book = LayoutBook.Load(file);
+        Check(book.Layouts.Count == 0 && book.LoadError == null, "the Layout Book starts empty");
+        var kept = book.Add(layout, "  Sorting line  ");
+        book.Add(fl, "Sorting line");
+        Check(kept.Name == "Sorting line" && book.Layouts[1].Name == "Sorting line 2", "Layout Book names are trimmed and kept unique");
+        var reread = LayoutBook.Load(file);
+        Check(reread.Layouts.Count == 2 && Sig(reread.Layouts[0]) == Sig(layout) && reread.Layouts[0].W == layout.W && reread.Layouts[0].H == layout.H, "saved layouts load back the same");
+        var rss = reread.Layouts[0].Parts.First(q => q.Type == BType.SmartSplitter);
+        Check(rss.Rules[1] == (int)Res.Copper && rss.Rules[2] == SplitRules.Rest && reread.Layouts[0].Parts.Count(q => q.Type == BType.Loader && q.Filter == Res.Iron) == 2, "saved layouts keep loader and splitter settings");
+        Check(reread.Layouts[1].Parts[0].Mask.Count(m => m) == 3 && reread.Layouts[1].Parts[0].Crop == Crop.Fruit, "saved farms keep their shape and crop");
+        Check(System.IO.File.ReadAllText(file).Contains("\"SmartSplitter\"") && System.IO.File.ReadAllText(file).Contains("\"Copper\""), "the book stores building and item names, not numbers");
+        reread.Rename(reread.Layouts[1], "Fruit patch");
+        reread.Delete(reread.Layouts[0]);
+        var third = LayoutBook.Load(file);
+        Check(third.Layouts.Count == 1 && third.Layouts[0].Name == "Fruit patch", "renaming and deleting layouts is saved");
+        System.IO.File.WriteAllText(file, "{ not json");
+        var broken = LayoutBook.Load(file);
+        Check(broken.Layouts.Count == 0 && broken.LoadError != null, "a damaged Layout Book loads empty with an error");
+        System.IO.Directory.Delete(dir, true);
+    }
+
+    // Underground belts cross another line; junction pause; Clear Belt order.
+    {
+        var ug = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+        ug.GrantTech(Techs.Conveyors);
+        int ox = -1, oy = -1;
+        for (float rad = 8; rad < 50 && ox < 0; rad += 1f)
+        for (float ang = 0; ang < MathF.Tau && ox < 0; ang += 0.2f)
+        {
+            int x0 = (int)(ug.Map.CenterX + MathF.Cos(ang) * rad), y0 = (int)(ug.Map.CenterY + MathF.Sin(ang) * rad);
+            bool clear = true;
+            for (int y = y0 - 1; y < y0 + 10 && clear; y++)
+            for (int x = x0 - 1; x < x0 + 12 && clear; x++)
+                clear = ug.CanPlace(BType.Belt, x, y, out _);
+            if (clear) { ox = x0; oy = y0; }
+        }
+        Building P(BType t, int x, int y, int dir = 0)
+        {
+            var b = ug.Place(t, ox + x, oy + y, false, dir);
+            b.UnderConstruction = false; b.Hp = b.Def.MaxHp; b.Status = BuildingStatus.Ok;
+            ug.BuildingsVersion++;
+            return b;
+        }
+        // Iron runs east along row 3 and dives under a copper line running south down column 5.
+        var wi = P(BType.Warehouse, 0, 2); wi.Store.Add(Res.Iron, 200);
+        ug.SetFilter(P(BType.Loader, 3, 3, 0), Res.Iron);
+        P(BType.Tunnel, 4, 3, 0); P(BType.Tunnel, 6, 3, 0);
+        P(BType.Belt, 7, 3, 0); P(BType.Loader, 8, 3, 0);
+        var wiOut = P(BType.Warehouse, 9, 2);
+        var wc = P(BType.Warehouse, 4, -1 + 0); // just above column 5? (4..6, -1..1)
+        wc.Store.Add(Res.Copper, 200);
+        ug.SetFilter(P(BType.Loader, 5, 2, 1), Res.Copper);
+        P(BType.Belt, 5, 3, 1); P(BType.Belt, 5, 4, 1);
+        var merger = P(BType.Merger, 5, 5, 1);
+        P(BType.Loader, 5, 6, 1);
+        var wcOut = P(BType.Warehouse, 4, 7);
+        for (int t = 0; t < 30 * Simulation.TickRate; t++) ug.Tick();
+        Console.WriteLine($"  underground: iron out {wiOut.Store[Res.Iron]} copper {wiOut.Store[Res.Copper]}, copper out {wcOut.Store[Res.Copper]} iron {wcOut.Store[Res.Iron]}");
+        Check(wiOut.Store[Res.Iron] > 20 && wiOut.Store[Res.Copper] == 0 && wcOut.Store[Res.Copper] > 20 && wcOut.Store[Res.Iron] == 0, "an underground belt carries iron under a copper line without mixing them");
+
+        ug.SetBeltPaused(merger, true);
+        for (int t = 0; t < 3 * Simulation.TickRate; t++) ug.Tick();
+        double c0 = wcOut.Store[Res.Copper];
+        for (int t = 0; t < 10 * Simulation.TickRate; t++) ug.Tick();
+        Check(wcOut.Store[Res.Copper] <= c0 + 1, "a paused merger stops its line");
+        var plain = ug.Buildings.First(b => b != null && b.Type == BType.Belt);
+        ug.SetBeltPaused(plain, true);
+        Check(!plain.Paused, "plain belts can't be paused, only junctions");
+
+        double onBelts = ug.OnBelts.Total();
+        int cleared = ug.ClearBelts(ox + 5, oy + 2, ox + 5, oy + 5);
+        ug.Tick();
+        Check(cleared > 0 && ug.Buildings.Any(b => b != null && b.Alive && b.Def.IsPile), $"Clear Belt dumps {cleared} items on the ground for haulers");
+        ug.SetBeltPaused(merger, false);
+        for (int t = 0; t < 120 * Simulation.TickRate; t++) ug.Tick();
+        Check(!ug.Buildings.Any(b => b != null && b.Alive && b.Def.IsPile && b.Store.Total() > 0.5), "haulers put the cleared items away");
+    }
+    // Corners: a belt fed only from one side (nothing behind) turns into a curve, like Factorio's.
+    {
+        var cs = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+        cs.GrantTech(Techs.Conveyors);
+        int ox = -1, oy = -1;
+        for (float rad = 8; rad < 50 && ox < 0; rad += 1f)
+        for (float ang = 0; ang < MathF.Tau && ox < 0; ang += 0.2f)
+        {
+            int x0 = (int)(cs.Map.CenterX + MathF.Cos(ang) * rad), y0 = (int)(cs.Map.CenterY + MathF.Sin(ang) * rad);
+            bool clear = true;
+            for (int y = y0 - 1; y < y0 + 8 && clear; y++)
+            for (int x = x0 - 1; x < x0 + 9 && clear; x++)
+                clear = cs.CanPlace(BType.Belt, x, y, out _);
+            if (clear) { ox = x0; oy = y0; }
+        }
+        Building P(BType t, int x, int y, int dir = 0)
+        {
+            var b = cs.Place(t, ox + x, oy + y, false, dir);
+            b.UnderConstruction = false; b.Hp = b.Def.MaxHp; b.Status = BuildingStatus.Ok;
+            cs.BuildingsVersion++;
+            return b;
+        }
+        var src = P(BType.Warehouse, 0, 0); src.Store.Add(Res.Iron, 200);
+        cs.SetFilter(P(BType.Loader, 3, 1, 0), Res.Iron);
+        P(BType.Belt, 4, 1, 0);
+        var corner = P(BType.Belt, 5, 1, 1);
+        var after = P(BType.Belt, 5, 2, 1);
+        P(BType.Loader, 5, 3, 1);
+        var dst = P(BType.Warehouse, 4, 4);
+        Check(cs.CurveOf(corner) == 2 && cs.CurveOf(after) == -1, "a belt fed only from its side becomes a corner; one fed from behind stays straight");
+        var other = P(BType.Belt, 6, 1, 2);
+        Check(cs.CurveOf(corner) == -1, "a belt fed from both sides stays straight (both side-load)");
+        cs.Deconstruct(other);
+        cs.Tick();
+        Check(cs.CurveOf(corner) == 2, "removing the second side input turns it back into a corner");
+        for (int t = 0; t < 30 * Simulation.TickRate; t++) cs.Tick();
+        Console.WriteLine($"  corner: {dst.Store[Res.Iron]} iron round the corner in 30 s");
+        Check(dst.Store[Res.Iron] >= 45, "items ride round a corner at full belt speed");
+    }
     beltSim = cv1;
 }
 

@@ -184,7 +184,7 @@ public partial class FxLayer : Node2D
             }
         }
 
-        if (_game.CurrentTool is Tool.Gather or Tool.Ungather or Tool.Priority or Tool.StartJob or Tool.Repair or Tool.Harvest or Tool.Cancel)
+        if (_game.CurrentTool is Tool.Gather or Tool.Ungather or Tool.Priority or Tool.StartJob or Tool.Repair or Tool.Harvest or Tool.Cancel or Tool.ClearBelt or Tool.Copy)
         {
             var color = _game.CurrentTool switch
             {
@@ -194,6 +194,8 @@ public partial class FxLayer : Node2D
                 Tool.Repair => new Color(0.5f, 1f, 0.7f),
                 Tool.Harvest => Palette.Harvest,
                 Tool.Cancel => Palette.Bad,
+                Tool.ClearBelt => new Color(1f, 0.75f, 0.3f),
+                Tool.Copy => new Color(0.55f, 0.8f, 1f),
                 _ => MarksLayer.PriorityColor(_game.PriorityBrush),
             };
             Rect2 r;
@@ -224,6 +226,8 @@ public partial class FxLayer : Node2D
                 Tool.Repair => "Repair",
                 Tool.Harvest => "Harvest by hand",
                 Tool.Cancel => "Cancel orders",
+                Tool.ClearBelt => "Clear belts",
+                Tool.Copy => "Copy: drag over what to copy, or click a building",
                 _ => $"Priority {_game.PriorityBrush}",
             };
             DrawString(font, new Vector2(r.Position.X, r.End.Y + 13), label, HorizontalAlignment.Left, -1, 12, color);
@@ -248,6 +252,8 @@ public partial class FxLayer : Node2D
                     DrawString(font, new Vector2(rect.Position.X - 40, rect.End.Y + 14), reason, HorizontalAlignment.Center, rect.Size.X + 80, 12, Palette.Bad);
             }
         }
+
+        if (_game.Pasting != null) DrawPaste(sim, font);
 
         if (_game.StaffOverlay) DrawStaffing(sim, font);
 
@@ -295,6 +301,73 @@ public partial class FxLayer : Node2D
             if (!linked && _game.GhostSingle)
                 DrawString(ThemeDB.FallbackFont, new Vector2(x * T - 60, (y + def.H) * T + 26), "No pole in reach", HorizontalAlignment.Center, def.W * T + 120, 12, Palette.Warn);
         }
+    }
+
+    /// <summary>The layout being pasted: each part green (fits), blue (plan) or red (won't), belts with their arrows, pole wires.</summary>
+    private void DrawPaste(Simulation sim, Font font)
+    {
+        const float T = Palette.TileSize;
+        var layout = _game.Pasting;
+        var (ox, oy) = _game.PasteOrigin();
+        int fits = 0;
+        var wire = new Color(Palette.Power, 0.6f);
+        for (int i = 0; i < layout.Parts.Count; i++)
+        {
+            var p = layout.Parts[i];
+            var def = BuildingDefs.Get(p.Type);
+            bool ok = sim.CanPastePart(p, ox, oy, out _);
+            if (ok) fits++;
+            var color = !ok ? new Color(1f, 0.3f, 0.25f, 0.35f) : _game.PlanMode ? new Color(Palette.Plan, 0.35f) : new Color(0.4f, 1f, 0.5f, 0.35f);
+            if (def.Layer == BuildLayer.Pipe) color = new Color(color, 0.2f);
+            if (p.Mask != null)
+            {
+                for (int y = 0; y < p.H; y++)
+                for (int x = 0; x < p.W; x++)
+                    if (p.Mask[y * p.W + x]) DrawRect(new Rect2((ox + p.Dx + x) * T, (oy + p.Dy + y) * T, T, T), color);
+                continue;
+            }
+            var rect = new Rect2((ox + p.Dx) * T, (oy + p.Dy) * T, p.W * T, p.H * T);
+            if (def.Layer == BuildLayer.Pipe) { DrawRect(rect.Grow(-T * 0.35f), new Color(color, 0.8f)); continue; }
+            DrawRect(rect, color);
+            DrawRect(rect, new Color(color, 0.9f), false, 1.5f);
+            if (p.W > 1 && !string.IsNullOrEmpty(def.Short))
+                DrawString(font, new Vector2(rect.Position.X, rect.GetCenter().Y + 5), def.Short, HorizontalAlignment.Center, rect.Size.X, 12, new Color(1, 1, 1, 0.85f));
+            if (def.Rotates)
+            {
+                // Arrow along the facing.
+                var c = rect.GetCenter();
+                var d = new Vector2(Simulation.DirX[p.Dir], Simulation.DirY[p.Dir]);
+                var side = new Vector2(-d.Y, d.X);
+                DrawColoredPolygon(new[] { c + d * 5f, c - d * 3f + side * 4f, c - d * 3f - side * 4f }, new Color(1, 1, 1, 0.9f));
+            }
+            if (def.IsPole)
+            {
+                // Wires to other poles in the layout and to poles already standing.
+                var a = new Vector2(ox + p.Dx + p.W / 2f, oy + p.Dy + p.H / 2f);
+                for (int j = 0; j < i; j++)
+                {
+                    var q = layout.Parts[j];
+                    var qd = BuildingDefs.Get(q.Type);
+                    if (!qd.IsPole) continue;
+                    var b = new Vector2(ox + q.Dx + q.W / 2f, oy + q.Dy + q.H / 2f);
+                    float reach = System.Math.Min(def.WireReach, qd.WireReach);
+                    if (a.DistanceSquaredTo(b) <= reach * reach) DrawLine(a * T, b * T, wire, 2f);
+                }
+                foreach (var b in sim.Buildings)
+                {
+                    if (b == null || !b.Alive || !b.Def.IsPole) continue;
+                    float reach = System.Math.Min(def.WireReach, b.Def.WireReach);
+                    var c2 = new Vector2(b.CenterX, b.CenterY);
+                    if (a.DistanceSquaredTo(c2) <= reach * reach) DrawLine(a * T, c2 * T, wire, 2f);
+                }
+            }
+        }
+        var box = new Rect2(ox * T, oy * T, layout.W * T, layout.H * T);
+        DrawRect(box, new Color(0.55f, 0.8f, 1f, 0.8f), false, 1f);
+        string name = string.IsNullOrEmpty(layout.Name) ? "Copied layout" : layout.Name;
+        string fitText = fits == layout.Parts.Count ? "" : $" · {layout.Parts.Count - fits} won't fit";
+        DrawString(font, new Vector2(box.Position.X, box.Position.Y - 20), $"{name}: {layout.Summary()}{fitText}", HorizontalAlignment.Left, -1, 12, fits > 0 ? new Color(0.55f, 0.8f, 1f) : Palette.Bad);
+        DrawString(font, new Vector2(box.Position.X, box.Position.Y - 6), "Click to paste · R turn · right-click put away" + (_game.PlanMode ? " · plan mode" : ""), HorizontalAlignment.Left, -1, 11, Palette.TextDim);
     }
 
     private void DrawStaffing(Simulation sim, Font font)
