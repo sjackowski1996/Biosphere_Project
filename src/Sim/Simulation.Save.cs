@@ -19,7 +19,7 @@ namespace Biosphere.Sim;
 public sealed partial class Simulation
 {
     /// <summary>Format version of the simulation body. Bump when the layout changes.</summary>
-    public const int SaveVersion = 9;
+    public const int SaveVersion = 10;
 
     public void WriteState(BinaryWriter w)
     {
@@ -499,6 +499,7 @@ public sealed partial class Simulation
         else UpgradeVersion7Needs();
         if (version >= 9) ReadQueueAndPayouts(r);
         else UpgradeVersion8Earth();
+        if (version < 10) UpgradeVersion9Lander();
         UpdateStock();
         ResetHoldings();
         BuildingsVersion++;
@@ -953,5 +954,32 @@ public sealed partial class Simulation
     private void UpgradeVersion8Earth()
     {
         if (CurrentQuota != null) SetQuotaRewards(CurrentQuota);
+    }
+
+    /// <summary>
+    /// Saves from before version 10: the lander stops being the launch pad. Rocket cargo and an
+    /// unopened drop pod go back into its landing supplies, and its launch crew is let go.
+    /// </summary>
+    private void UpgradeVersion9Lander()
+    {
+        var l = Lander;
+        if (l == null) return;
+        l.Store.AddAll(l.Input);
+        l.Store.AddAll(l.Unload);
+        l.Input.Clear();
+        l.Unload.Clear();
+        l.InputIncoming.Clear();
+        l.UnloadCarry = 0;
+        l.MaxWorkers = 0;
+        l.DesiredWorkers = 0;
+        foreach (var c in Colonists)
+        {
+            if (c.Workplace == l.Id) c.Workplace = -1;
+            if (c.Job != null && c.Job.Target == l.Id && c.Job.Slot == Slot.Input) AbortJob(c);
+        }
+        foreach (var m in Mechs)
+        {
+            if (m.Alive && m.Job != null && m.Job.Target == l.Id && m.Job.Slot == Slot.Input) AbortJob(m);
+        }
     }
 }

@@ -513,8 +513,11 @@ public partial class Hud : CanvasLayer
             row.AddChild(workersLabel);
             row.AddChild(Ui.Button("-", () => Sim.SetDesiredWorkers(b, b.DesiredWorkers - 1), "Fewer workers"));
             row.AddChild(Ui.Button("+", () => Sim.SetDesiredWorkers(b, b.DesiredWorkers + 1), "More workers"));
-            var pause = Ui.Button(b.Paused ? "Resume" : "Pause", null, "Stop this building and free its workers");
-            pause.Pressed += () => { Sim.SetPaused(b, !b.Paused); pause.Text = b.Paused ? "Resume" : "Pause"; };
+            string PauseText() => b.Def.IsPad ? (b.Paused ? "Resume loading" : "Hold cargo") : b.Paused ? "Resume" : "Pause";
+            var pause = Ui.Button(PauseText(), null, b.Def.IsPad
+                ? "Hold cargo: stop loading and launching so you keep your resources. Nothing already loaded is lost."
+                : "Stop this building and free its workers");
+            pause.Pressed += () => { Sim.SetPaused(b, !b.Paused); pause.Text = PauseText(); };
             row.AddChild(pause);
             _info.AddChild(row);
         }
@@ -1233,7 +1236,7 @@ public partial class Hud : CanvasLayer
             "Dawn: the weak spots seal and aliens outside retreat. Release your soldiers (F) so they get back to work. " +
             "Colonists can never cross the shield.\n\n" +
             "Pollution from mines, smelters and burners makes raids bigger. Click Colonists, Mechs, Power or Pollution in the top bar for a closer look. A warehouse's Storage limits set which items it takes and how many.\n\n" +
-            "Earth (K): the director sets quotas. The colony lander is your launch pad: its crew (set its workers) loads what the quota needs and it launches on its own; they also unload Earth's drop pods. " +
+            "Earth (K): the director sets quotas, from day 2. Build a Launch Pad (Logistics): it only takes what the quota needs, from its crew or from belts through a Loader, and launches once the quota is loaded. Hold cargo on the pad keeps your resources back. Payouts (supplies or new colonists) arrive at the lander; you can only take things out of the lander. " +
             "Meeting quotas raises reputation and brings supply drops and, now and then, limited-time special offers. Low reputation suspends aid, " +
             "and a missed quota at very low reputation gets the shield's power cut for a night.\n\n" +
             "Research (T): build The A.R.C. and a Research Facility. Colonists turn bio-resin into Blueprints; gather them to a warehouse and haulers " +

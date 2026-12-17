@@ -143,7 +143,7 @@ public sealed partial class Simulation
     /// <summary>How many more of an item a warehouse will take, after its total space and its limit for that item.</summary>
     public int SpaceFor(Building w, Res r)
     {
-        if (!w.Accepts[(int)r]) return 0;
+        if (!w.Accepts[(int)r] || w.Def.TakeOnly) return 0;
         int free = FreeSpace(w);
         int limit = w.Limit[(int)r];
         if (limit < 0) return free;
@@ -171,6 +171,8 @@ public sealed partial class Simulation
             for (int i = 0; i < (int)Res.Count; i++)
             {
                 if (i == (int)Res.Water) continue;
+                // The lander only ever holds what's left of its landing supplies.
+                if (b.Def.TakeOnly) { StockCap.Add((Res)i, b.Store[(Res)i]); continue; }
                 if (!b.Accepts[i]) continue;
                 int lim = b.Limit[i];
                 StockCap.Add((Res)i, lim < 0 ? b.Capacity : Math.Min(lim, b.Capacity));

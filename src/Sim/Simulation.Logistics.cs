@@ -142,6 +142,9 @@ public sealed partial class Simulation
         return null;
     }
 
+    /// <summary>What a building currently asks haulers and belts for (tests and UI).</summary>
+    public IEnumerable<Cost> InputTargetsFor(Building b) => InputTargets(b);
+
     /// <summary>Inputs a working building wants kept on hand (three cycles' worth, or 10 fuel).</summary>
     private IEnumerable<Cost> InputTargets(Building b)
     {

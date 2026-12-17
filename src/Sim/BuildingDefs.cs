@@ -207,6 +207,8 @@ public sealed class BuildingDef
     public bool Unique;
     /// <summary>Ships cargo to Earth and takes Earth's drop pods (the Colony Lander, and the old Launch Pad).</summary>
     public bool IsPad;
+    /// <summary>Storage that items can only be taken out of (the Colony Lander's landing supplies): nothing is ever added.</summary>
+    public bool TakeOnly;
     /// <summary>Conveyor parts: placed facing a direction (R rotates while placing).</summary>
     public bool Rotates;
     /// <summary>Belts, splitters and filter splitters: they carry items tile to tile.</summary>
@@ -265,10 +267,10 @@ public static class BuildingDefs
         Add(new BuildingDef
         {
             Type = BType.Lander, Name = "Colony Lander", Short = "LANDER", Category = "Colony",
-            Description = "The ship you arrived in, and your launch pad for Earth. Small reactor and power coverage, your first warehouse, and the landing water supply (colonists drink here until you build wells). No bunks: build a Habitat. " +
-                          "Its workers only load quota cargo into the rocket and unload Earth's drop pods into storage.",
+            Description = "The ship you arrived in. Small reactor and power coverage, the landing supplies and the landing water supply (colonists drink here until you build wells). No bunks: build a Habitat. " +
+                          "Only Earth can add to it (quota payouts and offer rewards land here); you can only take things out, so build a Warehouse. Quotas ship from a Launch Pad.",
             W = 3, H = 3, Buildable = false, MaxHp = 1500, PowerGen = 40, SupplyRadius = 6.5f, WireReach = 10,
-            BlocksColonists = true, IsWarehouse = true, StorageCapacity = 1200, Workers = 2, DrinkSource = true, IsPad = true,
+            BlocksColonists = true, IsWarehouse = true, TakeOnly = true, StorageCapacity = 1200, DrinkSource = true,
             RepairCost = new[] { C(Res.Iron, 30), C(Res.Copper, 10) },
         });
         Add(new BuildingDef
@@ -396,10 +398,10 @@ public static class BuildingDefs
         Add(new BuildingDef
         {
             Type = BType.LaunchPad, Name = "Launch Pad", Short = "PAD", Category = "Logistics",
-            Description = "Ships cargo to Earth. Its workers load what the current quota (and any accepted special offers) still needs, up to 200 items, and unload drop pods. It launches on its own once everything is loaded, or press Launch. " +
-                          "(Older colonies only: the Colony Lander is the launch pad now.)",
+            Description = "Ships cargo to Earth. It only takes what the current quota (and any special offer you accepted) still needs, up to 200 items: its workers fetch it from storage, or feed it with belts through a Loader. " +
+                          "It launches once the quota is loaded, or press Launch now. Hold cargo stops loading and launching until you're ready. Only one. (Earth's payouts arrive at the lander.)",
             W = 3, H = 3, Cost = new[] { C(Res.Stone, 40), C(Res.Iron, 25), C(Res.Copper, 10) }, BuildWork = 20, MaxHp = 400,
-            BlocksColonists = true, Unique = true, Buildable = false, Workers = 2, IsPad = true,
+            BlocksColonists = true, Unique = true, Workers = 2, IsPad = true,
         });
 
         // ------------------------------------------------------------ production

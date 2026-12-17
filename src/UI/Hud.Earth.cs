@@ -65,7 +65,7 @@ public partial class Hud
 
         _earthRules = Wrapped(Ui.SmallFont, Palette.TextDim);
         _earthRules.Text =
-            $"Quotas arrive at dawn (the first on day {EarthRules.FirstQuotaDay}) and run {EarthRules.QuotaDays:0} days. Meeting one: +{EarthRules.MetReputation:0} reputation (+{EarthRules.EarlyBonus:0} more with over half the time left) and the payout you picked lands at the pad. " +
+            $"Quotas arrive at dawn (the first on day {EarthRules.FirstQuotaDay}) and run {EarthRules.QuotaDays:0} days. Meeting one: +{EarthRules.MetReputation:0} reputation (+{EarthRules.EarlyBonus:0} more with over half the time left) and the payout you picked lands at the lander. " +
             $"Missing one: up to -{EarthRules.MissedReputation:0}, less for what you did ship. Extra cargo: +1 per {EarthRules.SurplusPerRep:0} items. " +
             $"Below {EarthRules.AidSuspendedBelow:0} reputation Earth suspends aid (no drops, no offers). Below {EarthRules.PunishBelow:0}, a missed quota gets the shield cut for a night: " +
             "the whole dome edge opens, not just the weak spots. The shield runs on Earth's power, not yours.";
@@ -189,7 +189,7 @@ public partial class Hud
 
         if (pad == null)
         {
-            Ui.Set(_earthPad, "No launch pad: the colony lander is gone. Earth's drop pods go straight to storage.");
+            Ui.Set(_earthPad, "No launch pad yet. Build one (Logistics tab) to ship quotas. Payouts arrive at the lander.");
             _launchButton.Disabled = true;
         }
         else
@@ -198,8 +198,8 @@ public partial class Hud
             int crew = 0;
             foreach (var c in Sim.Colonists) if (c.Alive && c.Workplace == pad.Id) crew++;
             Ui.Set(_earthPad, $"Rocket on the {pad.Def.Name.ToLowerInvariant()} ({pad.Input.Total():0}/{EarthRules.PadCapacity}): {InvText(pad.Input)}" +
-                (pad.Cooldown > 0 ? $" · rocket back in {pad.Cooldown:0} s" : "") + (pad.AutoLaunch ? " · auto-launch on" : " · auto-launch off") +
-                $"\nLaunch crew: {crew} (they load the rocket and unload drop pods; set them in the lander's panel)" +
+                (pad.Cooldown > 0 ? $" · rocket back in {pad.Cooldown:0} s" : "") + (pad.Paused ? " · HOLDING CARGO" : pad.AutoLaunch ? " · auto-launch on" : " · auto-launch off") +
+                $"\nLaunch crew: {crew} (they load the rocket; set them, or Hold cargo, in the pad's panel). Payouts arrive at the lander" +
                 (pad.Unload.Total() >= 1 ? $"\nDrop pod waiting to be unloaded: {InvText(pad.Unload)}" : ""));
             _launchButton.Disabled = !can;
             _launchButton.TooltipText = can ? "Send whatever is loaded right away." : why;

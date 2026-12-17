@@ -284,7 +284,8 @@ public sealed partial class Simulation
             AddEvent(EventLevel.Warning, "Earth: no payout while aid is suspended.");
             return;
         }
-        var at = LaunchPad;
+        // Payouts arrive at the lander.
+        var at = Lander is { Alive: true } ? Lander : LaunchPad;
         float x = at?.CenterX ?? Map.CenterX, y = at?.CenterY ?? Map.CenterY;
         if (q.Reward == QuotaReward.Colonists)
         {
@@ -298,7 +299,7 @@ public sealed partial class Simulation
         var text = InvText(drop);
         LandDropPod(drop, x, y);
         AddEvent(EventLevel.Good, (q.Reward == QuotaReward.None ? "No payout picked, so Earth sent supplies. " : "") +
-            $"Supply drop landed: {text}." + (at != null ? $" The {at.Def.Name.ToLowerInvariant()}'s workers unload it." : ""), x, y);
+            $"Supply drop landed at the {(at?.Def.Name ?? "colony").ToLowerInvariant()}: {text}. Take it from there.", x, y);
     }
 
     private static string InvText(Inventory inv)
@@ -407,7 +408,8 @@ public sealed partial class Simulation
     {
         Offers.Remove(o);
         ChangeReputation(EarthRules.OfferReputation);
-        var at = LaunchPad;
+        // Payouts arrive at the lander.
+        var at = Lander is { Alive: true } ? Lander : LaunchPad;
         float x = at?.CenterX ?? Map.CenterX, y = at?.CenterY ?? Map.CenterY;
         if (o.RewardKind == OfferReward.Colonists)
         {
@@ -430,7 +432,6 @@ public sealed partial class Simulation
     {
         get
         {
-            if (Lander != null && Lander.Operational) return Lander;
             foreach (var b in Buildings) if (b != null && b.Operational && b.Def.IsPad) return b;
             return null;
         }
@@ -468,6 +469,7 @@ public sealed partial class Simulation
     {
         reason = null;
         if (pad == null || !pad.Operational) { reason = "No launch pad"; return false; }
+        if (pad.Paused) { reason = "Holding cargo: press Resume loading first"; return false; }
         if (pad.Cooldown > 0) { reason = $"Refuelling: {pad.Cooldown:0} s"; return false; }
         if (pad.Input.Total() < 1 - 1e-6) { reason = "No cargo loaded"; return false; }
         return true;
@@ -512,19 +514,35 @@ public sealed partial class Simulation
         return true;
     }
 
-    /// <summary>Pad: counts down its refuel timer; auto-launch fires once everything needed is loaded (or it's full).</summary>
+    /// <summary>
+    /// Pad: counts down its refuel timer. Auto-launch fires once the quota is fully loaded
+    /// (accepted offers ride along with whatever of them is loaded), everything is loaded, or it's full.
+    /// Holding cargo (paused) stops loading and launching.
+    /// </summary>
     private void PadTick(Building b)
     {
         if (b.Cooldown > 0) b.Cooldown = Math.Max(0, b.Cooldown - Dt);
         double loaded = b.Input.Total();
         bool waiting = b.InputIncoming.Total() > 0;
+        if (b.Paused) { SetStatus(b, BuildingStatus.Idle); return; }
         SetStatus(b, b.Cooldown > 0 ? BuildingStatus.Idle : loaded > 0 ? BuildingStatus.Ok : ShippingNeeds().Total() >= 1 ? BuildingStatus.MissingInput : BuildingStatus.Idle);
         if (!b.AutoLaunch || b.Cooldown > 0 || loaded < 1) return;
+        if (waiting && loaded < EarthRules.PadCapacity) return;
         bool everything = true;
         var need = ShippingNeeds();
         for (int r = 0; r < (int)Res.Count; r++)
             if (b.Input[(Res)r] + 1e-6 < Math.Min(need[(Res)r], EarthRules.PadCapacity)) everything = false;
-        if ((everything && !waiting) || loaded >= EarthRules.PadCapacity) Launch(b);
+        if (everything || QuotaLoaded(b) || loaded >= EarthRules.PadCapacity) Launch(b);
+    }
+
+    /// <summary>Everything the current quota still needs is on this pad.</summary>
+    private bool QuotaLoaded(Building pad)
+    {
+        var q = CurrentQuota;
+        if (q == null || q.Done) return false;
+        foreach (var l in q.Lines)
+            if (l.Left > 0 && pad.Input[l.Res] + 1e-6 < l.Left) return false;
+        return true;
     }
 
     public void SetAutoLaunch(Building b, bool on)

@@ -72,8 +72,29 @@ foreach (int size in new[] { 128, 512 })
     Console.WriteLine($"  {size}x{size} generated in {sw.ElapsedMilliseconds} ms");
 }
 
+// Every test colony starts with a finished Warehouse by the lander: the lander only holds
+// its landing supplies (nothing can be added), so gathering needs somewhere to go.
+static Simulation Colony(MapSettings settings)
+{
+    var s = new Simulation(settings);
+    var l = s.Lander;
+    s.FreeBuild = true;
+    bool placed = false;
+    for (float r = 5; r < 20 && !placed; r += 0.5f)
+    for (float a = 0; a < MathF.Tau && !placed; a += 0.2f)
+    {
+        int x = (int)(l.CenterX + MathF.Cos(a) * r), y = (int)(l.CenterY + MathF.Sin(a) * r);
+        if (s.CanPlace(BType.Warehouse, x, y, out _)) placed = s.Place(BType.Warehouse, x, y) != null;
+    }
+    s.SandboxFinishSites();
+    s.FreeBuild = false;
+    // No warehouse workers, so tests decide what gets gathered.
+    foreach (var b in s.Buildings) if (b != null && b.Type == BType.Warehouse) s.SetDesiredWorkers(b, 0);
+    return s;
+}
+
 // ---- Run the simulation with a small scripted base, built the hauling way.
-var sim = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+var sim = Colony(new MapSettings { Seed = "suits", StartingCrew = 16 });
 // Early resin comes from hand harvesting now; this base skips that step.
 sim.Lander.Store.Add(Res.Resin, 200);
 Building PlaceNear(BType t, float r0 = 4, Func<int, int, bool> extra = null)
@@ -95,7 +116,7 @@ int fx = (int)sim.Map.CenterX + 9, fy = (int)sim.Map.CenterY + 9;
 Check(!sim.CanPlace(BType.Farm, fx, fy, out _) || (sim.Map.Fertile[sim.Map.Idx(fx, fy)]), "farms only on fertile soil");
 var farm = PlaceNear(BType.Farm, 8);
 Check(!sim.CanPlace(BType.Mine, (int)sim.Map.CenterX + 8, (int)sim.Map.CenterY + 8, out var drillWhy) && drillWhy.StartsWith("Needs research"), "drills are locked behind Tier 1 research");
-Check(!BuildingDefs.Get(BType.ResinHarvester).Buildable && !BuildingDefs.Get(BType.LaunchPad).Buildable && BuildingDefs.Get(BType.Lander).Beds == 0, "harvesters and the separate launch pad are retired; the lander has no beds");
+Check(!BuildingDefs.Get(BType.ResinHarvester).Buildable && BuildingDefs.Get(BType.LaunchPad).Buildable && BuildingDefs.Get(BType.Lander).Beds == 0 && !BuildingDefs.Get(BType.Lander).IsPad, "harvesters are retired; the Launch Pad is back and the lander is no pad and has no beds");
 sim.GrantTech(Techs.Drills);
 var mine = PlaceNear(BType.Mine, 5);
 var smelter = PlaceNear(BType.Smelter, 4);
@@ -239,7 +260,7 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
 
 // ---- Orders: manual harvest, cancel, ground piles, aliens ignoring floors.
 {
-    var o = new Simulation(new MapSettings { Seed = "suits" });
+    var o = Colony(new MapSettings { Seed = "suits" });
     Building zone = null;
     // Find bio-resin near the start and order a 3x3 harvest over it.
     for (float r = 4; r < 45 && zone == null; r += 1)
@@ -288,7 +309,7 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
 {
     // Regression: with nothing to drink, thirsty colonists used to drop and re-take jobs every tick
     // (jittering in place), so pipe sites never got built.
-    var p = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    var p = Colony(new MapSettings { Seed = "suits", StartingCrew = 16 });
     int px = (int)p.Map.CenterX, py = (int)p.Map.CenterY;
     p.Lander.Store[Res.Water] = 0;
     int pipes = 0;
@@ -301,7 +322,7 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     Check(p.ColonistPassable(p.Map.Idx(px, py + 6)), "pipes never block walking");
 
     // Fishing: a harvest order on shore water brings in raw meat, forever.
-    var f = new Simulation(new MapSettings { Seed = "suits" });
+    var f = Colony(new MapSettings { Seed = "suits" });
     Building fish = null;
     for (float r = 3; r < 60 && fish == null; r += 1)
     for (float a = 0; a < MathF.Tau && fish == null; a += 0.05f)
@@ -315,7 +336,7 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     Check(f.Stock[Res.Meat] > 0 && fish.Alive, "fishing delivers raw meat and the zone never runs out");
 
     // Kitchen: 2 grain -> 1 bread, powered by the lander.
-    var k = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    var k = Colony(new MapSettings { Seed = "suits", StartingCrew = 16 });
     Building kitchen = null;
     for (float r = 3; r < 12 && kitchen == null; r += 1)
     for (float a = 0; a < MathF.Tau && kitchen == null; a += 0.2f)
@@ -363,7 +384,7 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     }
 
     // Raids come in waves over the first half of the night; colonists sleep inside.
-    var ni = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    var ni = Colony(new MapSettings { Seed = "suits", StartingCrew = 16 });
     // The lander has no bunks: put up two habitats first.
     ni.FreeBuild = true;
     for (int r = 6, placed = 0; r < 40 && placed < 2; r++)
@@ -384,7 +405,7 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
 
 // ---- HUD history: made/spent ledger, per-item warehouse limits, radar.
 {
-    var h = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 4 });
+    var h = Colony(new MapSettings { Seed = "suits", StartingCrew = 4 });
     h.Tick();
     double made0 = h.Made[0, (int)Res.Pie], spent0 = h.Spent[0, (int)Res.Pie];
     h.Lander.Store.Add(Res.Pie, 30);
@@ -401,17 +422,19 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     c0.CarryAmount = 0; h.Lander.Store[Res.Stone] += 7;
     h.Tick();
 
-    int stone = h.Lander.Store.Whole(Res.Stone);
-    h.SetLimit(h.Lander, Res.Stone, stone + 5);
-    Check(h.SpaceFor(h.Lander, Res.Stone) == 5, $"a warehouse item limit caps how much more it takes ({h.SpaceFor(h.Lander, Res.Stone)})");
-    h.SetLimit(h.Lander, Res.Stone, 0);
-    Check(h.SpaceFor(h.Lander, Res.Stone) == 0 && !h.Lander.Accepts[(int)Res.Stone], "limit 0 refuses the item");
-    h.SetLimit(h.Lander, Res.Stone, -1);
+    var hw = h.Buildings.First(b => b != null && b.Type == BType.Warehouse);
+    hw.Store.Add(Res.Stone, 40);
+    int stone = hw.Store.Whole(Res.Stone);
+    h.SetLimit(hw, Res.Stone, stone + 5);
+    Check(h.SpaceFor(hw, Res.Stone) == 5, $"a warehouse item limit caps how much more it takes ({h.SpaceFor(hw, Res.Stone)})");
+    h.SetLimit(hw, Res.Stone, 0);
+    Check(h.SpaceFor(hw, Res.Stone) == 0 && !hw.Accepts[(int)Res.Stone], "limit 0 refuses the item");
+    h.SetLimit(hw, Res.Stone, -1);
     h.Tick();
-    Check(h.SpaceFor(h.Lander, Res.Stone) > 0 && h.StockCap[Res.Stone] >= h.Lander.Capacity, $"no limit means the whole warehouse (room {h.StockCap[Res.Stone]:0})");
-    h.SetLimit(h.Lander, Res.Iron, 300);
+    Check(h.SpaceFor(hw, Res.Stone) > 0 && h.StockCap[Res.Stone] >= hw.Capacity, $"no limit means the whole warehouse (room {h.StockCap[Res.Stone]:0})");
+    h.SetLimit(hw, Res.Iron, 300);
     h.Tick();
-    Check(Math.Abs(h.StockCap[Res.Iron] - 300) < 1e-6, $"storage room per item adds up warehouse limits ({h.StockCap[Res.Iron]:0})");
+    Check(Math.Abs(h.StockCap[Res.Iron] - 300 - h.Lander.Store[Res.Iron]) < 1e-6, $"storage room per item adds up warehouse limits, plus what's left in the lander ({h.StockCap[Res.Iron]:0})");
     Check(!h.HasRadar, "no radar at landfall: the raid forecast is hidden");
 
     for (int t = 0; t < 2 * Simulation.TickRate; t++) h.Tick();
@@ -431,12 +454,12 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     }
     Simulation hl;
     using (var br = new System.IO.BinaryReader(new System.IO.MemoryStream(hbytes))) hl = Simulation.ReadState(br);
-    Check(hl.Made[1, (int)Res.Pie] == h.Made[1, (int)Res.Pie] && hl.Lander.Limit[(int)Res.Iron] == 300, "save/load keeps history and warehouse limits");
+    Check(hl.Made[1, (int)Res.Pie] == h.Made[1, (int)Res.Pie] && hl.GetBuilding(hw.Id).Limit[(int)Res.Iron] == 300, "save/load keeps history and warehouse limits");
 }
 
 // ---- Wild food: picked by hand once, never regrows.
 {
-    var w = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    var w = Colony(new MapSettings { Seed = "suits", StartingCrew = 16 });
     int wt = Enumerable.Range(0, w.Map.Count).Where(i => w.Map.Deposit[i] == Deposit.WildGrain)
         .OrderBy(i => (i % w.Map.W - w.Map.CenterX) * (i % w.Map.W - w.Map.CenterX) + (i / w.Map.W - w.Map.CenterY) * (i / w.Map.W - w.Map.CenterY)).First();
     int wx = wt % w.Map.W, wy = wt / w.Map.W;
@@ -452,7 +475,7 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
 
 // ---- Research: a Research Facility makes Blueprints, the A.R.C. studies them.
 {
-    var r = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    var r = Colony(new MapSettings { Seed = "suits", StartingCrew = 16 });
     Building Near(BType t, float maxR)
     {
         for (float rad = 3; rad < maxR; rad += 0.5f)
@@ -532,7 +555,7 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
 
 // ---- Tier 2: Prototype Facility, Schematics, radar, geothermal, mines, rifles, infirmary, irrigation, harnesses, uplink.
 {
-    var t2 = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    var t2 = Colony(new MapSettings { Seed = "suits", StartingCrew = 16 });
     (int x, int y) Spot(BType t, float minR = 4, float maxR = 40)
     {
         for (float rad = minR; rad < maxR; rad += 0.5f)
@@ -759,9 +782,9 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
 
 // ---- Earth: quotas, the launch pad, reputation, offers, punishment.
 {
-    var e = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    var e = Colony(new MapSettings { Seed = "suits", StartingCrew = 16 });
     Check(e.CurrentQuota == null && e.Reputation == EarthRules.StartReputation && e.Standing == "Friendly", "Earth starts friendly, with no quota on day 1");
-    Check(new Simulation(new MapSettings { Seed = "crew", Difficulty = Difficulty.Deathworld }).Population == 12 && !MapSettings.SliderDefs.Any(d => d.Key == "crew"), "every game starts with 12 colonists; no crew slider");
+    Check(Colony(new MapSettings { Seed = "crew", Difficulty = Difficulty.Deathworld }).Population == 12 && !MapSettings.SliderDefs.Any(d => d.Key == "crew"), "every game starts with 12 colonists; no crew slider");
     e.Day.TimeOfDay = 0.999f;
     for (int t = 0; t < 2 * Simulation.TickRate && e.CurrentQuota == null; t++) e.Tick();
     var q = e.CurrentQuota;
@@ -770,16 +793,33 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     float dueDays = (q.DueTime - e.Time) / e.Day.DayLengthSeconds;
     Check(Math.Abs(dueDays - EarthRules.FirstQuotaDays) < 0.05f, $"the quota runs dawn to dawn ({dueDays:0.00} days)");
     e.ChooseQuotaReward(QuotaReward.Supplies);
-    var pad = e.LaunchPad;
-    Check(pad == e.Lander && pad.Def.IsPad && pad.MaxWorkers > 0, "the colony lander is the launch pad, with a launch crew");
+    Check(e.LaunchPad == null && !e.Lander.Def.IsPad && e.Lander.MaxWorkers == 0, "the lander is not a launch pad and has no launch crew");
+    // Nothing can be added to the lander: it's take-only storage.
+    Check(e.SpaceFor(e.Lander, Res.Stone) == 0, "the lander takes no new items");
+    e.FreeBuild = true;
+    Building pad = null;
+    for (float r = 6; r < 25 && pad == null; r += 0.5f)
+    for (float a = 0; a < MathF.Tau && pad == null; a += 0.2f)
+    {
+        int x = (int)(e.Lander.CenterX + MathF.Cos(a) * r), y = (int)(e.Lander.CenterY + MathF.Sin(a) * r);
+        if (e.CanPlace(BType.LaunchPad, x, y, out _)) pad = e.Place(BType.LaunchPad, x, y);
+    }
+    e.SandboxFinishSites();
+    e.FreeBuild = false;
+    Check(pad != null && e.LaunchPad == pad && pad.MaxWorkers > 0, "a Launch Pad can be built, with a launch crew");
+    // Hold cargo: the pad loads and launches nothing.
+    e.SetPaused(pad, true);
     foreach (var l in q.Lines) e.Lander.Store.Add(l.Res, l.Amount);
-    double refIron0 = e.Stock[Res.RefIron];
+    for (int t = 0; t < 60 * Simulation.TickRate; t++) e.Tick();
+    Check(pad.Input.Total() < 1 && e.QuotasMet == 0 && !e.CanLaunch(pad, out _), "Hold cargo keeps the resources back");
+    e.SetPaused(pad, false);
+    double refIron0 = e.Lander.Store[Res.RefIron];
     for (int t = 0; t < 400 * Simulation.TickRate && e.QuotasMet == 0; t++) e.Tick();
-    Check(e.QuotasMet == 1 && e.Reputation > EarthRules.StartReputation, $"the launch crew loaded the rocket, it launched and the quota was met (reputation {e.Reputation:0})");
-    Check(pad.Unload.Total() > 0 || e.Stock[Res.RefIron] > refIron0, "the quota reward arrives as a drop pod at the lander");
-    for (int t = 0; t < 120 * Simulation.TickRate && pad.Unload.Total() > 0; t++) e.Tick();
-    Console.WriteLine($"  drop pod: {pad.Unload.Total():0} left to unload, ref iron {refIron0:0} -> {e.Stock[Res.RefIron]:0}");
-    Check(pad.Unload.Total() < 1 && e.Stock[Res.RefIron] > refIron0, "the launch crew unloaded the drop pod into storage");
+    Check(e.QuotasMet == 1 && e.Reputation > EarthRules.StartReputation, $"the launch crew loaded the rocket from the lander's supplies, it launched and the quota was met (reputation {e.Reputation:0})");
+    Check(e.Lander.Store[Res.RefIron] > refIron0 && pad.Unload.Total() < 1, $"the supply crate lands straight in the lander ({refIron0:0} -> {e.Lander.Store[Res.RefIron]:0} refined iron)");
+    // The pad takes only what Earth wants.
+    var notWanted = e.ShippingNeeds()[Res.Copper] < 1 ? Res.Copper : Res.Xeno;
+    Check(!e.InputTargetsFor(pad).Any(c => c.Res == notWanted), "the pad only asks for what the quota needs");
     Check(e.CurrentQuota == null, "a breather before the next quota");
     e.Day.TimeOfDay = 0.999f;
     for (int t = 0; t < 2 * Simulation.TickRate && e.CurrentQuota == null; t++) e.Tick();
@@ -791,7 +831,9 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     int popQ = e.Population;
     foreach (var l in q2.Lines) e.Lander.Store.Add(l.Res, l.Amount);
     for (int t = 0; t < 400 * Simulation.TickRate && e.QuotasMet == 1; t++) e.Tick();
+    var newest = e.Colonists[^1];
     Check(e.QuotasMet == 2 && e.Population == popQ + q2.RewardColonists, $"picking colonists brings {q2.RewardColonists} colonists ({popQ} -> {e.Population})");
+    Check(MathF.Abs(newest.X - e.Lander.CenterX) < 6 && MathF.Abs(newest.Y - e.Lander.CenterY) < 6, "new colonists step off at the lander");
     e.Day.TimeOfDay = 0.999f;
     for (int t = 0; t < 2 * Simulation.TickRate && e.CurrentQuota == null; t++) e.Tick();
     Check(e.CurrentQuota != null && e.CurrentQuota.RewardColonists == 4 && e.CurrentQuota.RewardSupplies.Total() > q.RewardSupplies.Total(), "Favored standing offers more colonists and a bigger crate");
@@ -807,7 +849,7 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     Check(e.Population == pop0 + 3, $"an accepted colonist-transfer offer brings 3 colonists ({pop0} -> {e.Population})");
 
     // Missed quota at low reputation: aid suspended and the shield goes dark for a night.
-    var m = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    var m = Colony(new MapSettings { Seed = "suits", StartingCrew = 16 });
     m.DebugSetReputation(20);
     m.DebugIssueQuota();
     m.CurrentQuota.DueTime = m.Time + 0.5f;
@@ -826,7 +868,7 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
 }
 
 // ---- Stress test: 200 colonists, 600 aliens.
-var stress = new Simulation(new MapSettings { Seed = "stress", StartingCrew = 200, Difficulty = Difficulty.Deathworld });
+var stress = Colony(new MapSettings { Seed = "stress", StartingCrew = 200, Difficulty = Difficulty.Deathworld });
 for (int i = 0; i < 40; i++)
 {
     int x = (int)stress.Map.CenterX - 30 + (i % 10) * 6, y = (int)stress.Map.CenterY + 8 + (i / 10) * 5;
@@ -847,7 +889,7 @@ Check(sw.Elapsed.TotalMilliseconds / 600 < 5, "stress tick under 5 ms");
 // ---- Mechs: bays, parts carriers, worker jobs, battle shifts, upgrades, refits, rebuilds.
 Simulation mechSim;
 {
-    var mk = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    var mk = Colony(new MapSettings { Seed = "suits", StartingCrew = 16 });
     mechSim = mk;
     Building Near(BType t, float minR, float maxR = 30)
     {
@@ -1020,7 +1062,7 @@ Simulation beltSim;
 {
     Simulation MakeBeltBase(bool filter, out (Building S, Building A, Building B, Building smelter, Building outWh, Building firstBelt) parts)
     {
-        var cv = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+        var cv = Colony(new MapSettings { Seed = "suits", StartingCrew = 16 });
         parts = default;
         Check(!cv.CanPlace(BType.Belt, (int)cv.Map.CenterX + 8, (int)cv.Map.CenterY + 8, out var lockWhy) && lockWhy.StartsWith("Needs research"), "belts are locked behind the Conveyors research");
         cv.GrantTech(Techs.Conveyors);
@@ -1166,7 +1208,7 @@ Simulation beltSim;
         }
 
         // Without the Conveyors research, belt parts are skipped and everything else is placed.
-        var locked = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+        var locked = Colony(new MapSettings { Seed = "suits", StartingCrew = 16 });
         var (lx, ly) = Clear(locked, layout.W, layout.H, 8);
         Check(locked.CopyLayout(lx, ly, lx + 3, ly + 3).IsEmpty, "copying empty ground gives nothing");
         var (lp, lsk) = locked.PasteLayout(layout, lx, ly, plan: false);
@@ -1175,7 +1217,7 @@ Simulation beltSim;
         Check(locked.Buildings.Where(b => b != null && b.Alive && b.Type == BType.Smelter).All(b => b.UnderConstruction && b.Materials.IsEmpty), "pasted buildings are construction sites that still need their materials");
 
         // Plan mode pastes plans.
-        var planSim = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+        var planSim = Colony(new MapSettings { Seed = "suits", StartingCrew = 16 });
         planSim.GrantTech(Techs.Conveyors);
         var (px, py) = Clear(planSim, layout.W, layout.H, 8);
         var (pp, psk) = planSim.PasteLayout(layout, px, py, plan: true);
@@ -1184,7 +1226,7 @@ Simulation beltSim;
         Check(again == layout.Parts.Count, "pasting on top of the same spot places nothing");
 
         // Sandbox free build: everything finished at once, wires come back, and the copy works.
-        var dst = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 }) { FreeBuild = true };
+        var dst = Colony(new MapSettings { Seed = "suits", StartingCrew = 16 }); dst.FreeBuild = true;
         var (dx, dy) = Clear(dst, layout.W, layout.H, 8);
         var (dp, dsk) = dst.PasteLayout(layout, dx, dy, plan: false);
         var pasted = dst.Buildings.Where(b => b != null && b.Alive && b.X >= dx && b.Y >= dy && b.X < dx + layout.W && b.Y < dy + layout.H && Simulation.Copyable(b)).ToList();
@@ -1206,7 +1248,7 @@ Simulation beltSim;
         Check(dA.Store[Res.Copper] > 5 && dA.Store[Res.Iron] == 0, $"a pasted conveyor line runs like the original ({dA.Store[Res.Copper]} copper sorted)");
 
         // A farm keeps its shape and crop.
-        var farmSim = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+        var farmSim = Colony(new MapSettings { Seed = "suits", StartingCrew = 16 });
         int fx0 = -1, fy0 = -1;
         for (int y = 2; y < farmSim.Map.H - 4 && fx0 < 0; y++)
         for (int x = 2; x < farmSim.Map.W - 4 && fx0 < 0; x++)
@@ -1242,7 +1284,7 @@ Simulation beltSim;
 
     // Underground belts cross another line; junction pause; Clear Belt order.
     {
-        var ug = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+        var ug = Colony(new MapSettings { Seed = "suits", StartingCrew = 16 });
         ug.GrantTech(Techs.Conveyors);
         int ox = -1, oy = -1;
         for (float rad = 8; rad < 50 && ox < 0; rad += 1f)
@@ -1298,7 +1340,7 @@ Simulation beltSim;
     }
     // Corners: a belt fed only from one side (nothing behind) turns into a curve, like Factorio's.
     {
-        var cs = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+        var cs = Colony(new MapSettings { Seed = "suits", StartingCrew = 16 });
         cs.GrantTech(Techs.Conveyors);
         int ox = -1, oy = -1;
         for (float rad = 8; rad < 50 && ox < 0; rad += 1f)
@@ -1340,7 +1382,7 @@ Simulation beltSim;
 
 // ---- Fine-tune round: workers fetch their own inputs, drills, roads, rates.
 {
-    var w = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    var w = Colony(new MapSettings { Seed = "suits", StartingCrew = 16 });
     void RunW(float seconds, Func<bool> until = null)
     {
         for (int t = 0; t < seconds * Simulation.TickRate; t++) { w.Tick(); w.PendingShots.Clear(); if (until != null && until()) return; }
@@ -1442,7 +1484,7 @@ Simulation beltSim;
 
 // ---- Dev sandbox: free build, unlock all research, fill storage, skip to night, raids.
 {
-    var sb = new Simulation(new MapSettings { Seed = "suits" });
+    var sb = Colony(new MapSettings { Seed = "suits" });
     // Keep the launch crew from loading quota cargo out of storage while stock is compared.
     sb.SetDesiredWorkers(sb.Lander, 0);
     sb.Tick();
@@ -1545,7 +1587,7 @@ Simulation beltSim;
     RoundTrip(stress, "night raid (200 colonists)", 20 * Simulation.TickRate);
 
     // Research and Earth state survive a save.
-    var rs = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    var rs = Colony(new MapSettings { Seed = "suits", StartingCrew = 16 });
     rs.GrantTech(Techs.Husbandry);
     rs.SetResearch(Techs.Smelting2);
     rs.DebugSetReputation(33);
@@ -1562,7 +1604,7 @@ Simulation beltSim;
     RoundTrip(mechSim, "mechs", 30 * Simulation.TickRate);
     RoundTrip(beltSim, "conveyors", 30 * Simulation.TickRate);
     // Needs state mid-night: sleep counters, drinks, a drafted soldier, morale reasons from the first morning.
-    var needSim = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 5, HiveDensity = 0f });
+    var needSim = Colony(new MapSettings { Seed = "suits", StartingCrew = 5, HiveDensity = 0f });
     while (needSim.Day.Phase != DayPhase.Dusk) needSim.Tick();
     needSim.SetDrafted(new[] { needSim.Colonists[0] }, true);
     int needDay = needSim.Day.Day;
@@ -1612,7 +1654,7 @@ Simulation beltSim;
     MapSettings Calm(int crew) => new MapSettings { Seed = "suits", StartingCrew = crew, HiveDensity = 0f };
 
     // Fed and watered colony: everyone eats once and drinks twice a day, morale comes with reasons.
-    var nd = new Simulation(Calm(6));
+    var nd = Colony(Calm(6));
     nd.Lander.Store.Add(Res.Water, 200);
     nd.Tick();
     int crew = nd.Population;
@@ -1644,7 +1686,7 @@ Simulation beltSim;
     Check(nd.Colonists.All(c => c.DaysHungry == 0 && c.MissedDrinks == 0 && !c.Exhausted), "fed, watered, slept colonists have no penalties");
 
     // Nothing to eat: Hungry after a day, Starving after two, dead around day 4.
-    var h = new Simulation(Calm(4));
+    var h = Colony(Calm(4));
     h.Lander.Store.Add(Res.Water, 400);
     foreach (var r in ResInfo.Edible) h.SetForbidden(r, true);
     int d0 = h.Day.Day, hungryOn = -1, starvingOn = -1, diedOn = -1;
@@ -1661,7 +1703,7 @@ Simulation beltSim;
     Check(diedOn - (d0 + 1) >= 3 && diedOn - (d0 + 1) <= 5 && h.Events.Any(e => e.Text.EndsWith("starved.")), "no food: death around day 4 without a meal");
 
     // Nothing to drink: dead around day 2.
-    var th = new Simulation(Calm(4));
+    var th = Colony(Calm(4));
     th.SetForbidden(Res.Water, true);
     d0 = th.Day.Day; diedOn = -1;
     float firstMiss = -1, death = -1;
@@ -1677,7 +1719,7 @@ Simulation beltSim;
     Check(th.Events.Any(e => e.Text.Contains("died of thirst")), "they die of thirst");
 
     // Sleep: drafted all night means Exhausted next day (75% speed and a morale hit).
-    var sl = new Simulation(Calm(4));
+    var sl = Colony(Calm(4));
     sl.Lander.Store.Add(Res.Water, 100);
     var guard = sl.Colonists[0];
     while (sl.Day.Phase != DayPhase.Dusk) sl.Tick();
