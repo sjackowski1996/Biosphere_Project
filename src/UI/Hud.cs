@@ -611,14 +611,14 @@ public partial class Hud : CanvasLayer
         contents.CustomMinimumSize = new Vector2(320, 0);
         _info.AddChild(contents);
 
-        if (def.IsWarehouse && !b.UnderConstruction)
+        if (def.IsWarehouse && !def.TakeOnly && !b.UnderConstruction)
         {
             var lim = new HBoxContainer();
             lim.AddThemeConstantOverride("separation", 6);
             var limText = Ui.Label(LimitSummary(b), Ui.SmallFont, Palette.TextDim);
             limText.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
             lim.AddChild(limText);
-            lim.AddChild(SmallButton("Storage limits", () => OpenLimits(b), "Choose which items this warehouse takes, and the most of each it holds."));
+            lim.AddChild(SmallButton("Storage", () => OpenLimits(b), "Pick the items this warehouse holds and share its space between them. A new warehouse takes nothing."));
             _info.AddChild(lim);
             _infoUpdate += () => Ui.Set(limText, LimitSummary(b));
         }

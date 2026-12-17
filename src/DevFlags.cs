@@ -98,6 +98,10 @@ public static class DevFlags
             if (args.ContainsKey("radar")) PlaceAround(game.Sim, BType.RadarTower, 3);
             if (args.ContainsKey("belts")) DemoBelts(game);
             if (args.ContainsKey("tier2")) DemoTier2(game.Sim);
+            // Demo warehouses take the common items (a new warehouse takes nothing).
+            var storable = new List<Res> { Res.Stone, Res.Iron, Res.Copper, Res.Resin, Res.RefIron, Res.RefCopper, Res.Blueprints, Res.Grain };
+            foreach (var b in game.Sim.Buildings)
+                if (b != null && b.Def.IsWarehouse && !b.Def.TakeOnly && game.Sim.AllocatedSpace(b) == 0) game.Sim.AllocateEvenly(b, storable);
             if (args.TryGetValue("run", out var run))
             {
                 int ticks = (int)(float.Parse(run, System.Globalization.CultureInfo.InvariantCulture) * Simulation.TickRate);

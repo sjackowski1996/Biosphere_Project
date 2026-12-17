@@ -25,12 +25,15 @@ public sealed class LayoutPart
     public Crop Crop;
     /// <summary>Painted farms only: which tiles of the W x H box are farmland.</summary>
     public bool[] Mask;
+    /// <summary>Warehouses: space allocated to each item (by Res index).</summary>
+    public int[] Storage;
 
     public LayoutPart Clone() => new()
     {
         Type = Type, Dx = Dx, Dy = Dy, W = W, H = H, Dir = Dir, Filter = Filter, Crop = Crop,
         Rules = Rules == null ? null : (int[])Rules.Clone(),
         Mask = Mask == null ? null : (bool[])Mask.Clone(),
+        Storage = Storage == null ? null : (int[])Storage.Clone(),
     };
 }
 
@@ -158,6 +161,7 @@ public sealed partial class Simulation
             };
             if (b.Type == BType.SmartSplitter) p.Rules = (int[])b.Rules.Clone();
             if (b.Mask != null) p.Mask = (bool[])b.Mask.Clone();
+            if (b.Def.IsWarehouse && !b.Def.TakeOnly) p.Storage = (int[])b.Limit.Clone();
             l.Parts.Add(p);
         }
         return l;
@@ -212,6 +216,9 @@ public sealed partial class Simulation
             else b = Place(p.Type, ox + p.Dx, oy + p.Dy, plan, p.Dir);
             if (b == null) { skipped++; continue; }
             if (b.Type == BType.Loader) SetFilter(b, p.Filter);
+            if (b.Def.IsWarehouse && p.Storage != null)
+                for (int k = 0; k < p.Storage.Length && k < (int)Res.Count; k++)
+                    if (p.Storage[k] > 0) SetLimit(b, (Res)k, p.Storage[k]);
             if (b.Type == BType.SmartSplitter && p.Rules != null)
                 for (int k = 0; k < 3 && k < p.Rules.Length; k++) SetRule(b, k, p.Rules[k]);
             placed++;
@@ -316,6 +323,8 @@ public sealed class LayoutBook
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string Crop { get; set; }
         /// <summary>Farm shape, one string per row: '#' farmland, '.' not.</summary>
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<string> Mask { get; set; }
+        /// <summary>Warehouses: item name to space allocated.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, int> Storage { get; set; }
     }
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
@@ -355,6 +364,9 @@ public sealed class LayoutBook
             var def = BuildingDefs.Get(p.Type);
             var pd = new PartDto { Type = p.Type.ToString(), X = p.Dx, Y = p.Dy, Dir = def.Rotates ? p.Dir : 0 };
             if (p.Type == BType.Loader && p.Filter != Res.Count) pd.Filter = p.Filter.ToString();
+            if (p.Storage != null)
+                for (int k = 0; k < p.Storage.Length && k < (int)Res.Count; k++)
+                    if (p.Storage[k] > 0) (pd.Storage ??= new Dictionary<string, int>())[((Res)k).ToString()] = p.Storage[k];
             if (p.Type == BType.SmartSplitter && p.Rules != null)
             {
                 pd.Rules = new List<string>();
@@ -387,6 +399,12 @@ public sealed class LayoutBook
             if (def == null || !def.Buildable) continue;
             var p = new LayoutPart { Type = type, Dx = pd.X, Dy = pd.Y, W = def.W, H = def.H, Dir = pd.Dir & 3 };
             if (pd.Filter != null && Enum.TryParse(pd.Filter, out Res f) && f != Res.Water) p.Filter = f;
+            if (pd.Storage != null && def.IsWarehouse)
+            {
+                p.Storage = new int[(int)Res.Count];
+                foreach (var kv in pd.Storage)
+                    if (Enum.TryParse(kv.Key, out Res sr) && Enum.IsDefined(sr) && sr != Res.Water) p.Storage[(int)sr] = Math.Max(0, kv.Value);
+            }
             if (type == BType.SmartSplitter)
             {
                 p.Rules = new[] { SplitRules.Any, SplitRules.Any, SplitRules.Any };

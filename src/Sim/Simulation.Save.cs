@@ -499,7 +499,7 @@ public sealed partial class Simulation
         else UpgradeVersion7Needs();
         if (version >= 9) ReadQueueAndPayouts(r);
         else UpgradeVersion8Earth();
-        if (version < 10) UpgradeVersion9Lander();
+        if (version < 10) { UpgradeVersion9Lander(); MigrateWarehouseAllocations(); }
         UpdateStock();
         ResetHoldings();
         BuildingsVersion++;

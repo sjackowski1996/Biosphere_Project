@@ -86,9 +86,12 @@ public sealed class Building
     /// <summary>Launch pads: Earth's drop pod cargo, waiting for the pad's workers to unload it into storage.</summary>
     public readonly Inventory Unload = new();
     public float UnloadCarry;
-    /// <summary>Warehouse filter: which items it accepts.</summary>
+    /// <summary>Warehouse filter: which items it accepts (kept in step with <see cref="Limit"/>: true when space is allocated).</summary>
     public readonly bool[] Accepts = NewAccepts();
-    /// <summary>Warehouse limit per item: -1 = no limit (only total space), otherwise the most it will hold.</summary>
+    /// <summary>
+    /// Warehouse space allocated to each item (Song of Syx style). A new warehouse takes nothing:
+    /// the player adds items and shares out its space; the shares never add up to more than its capacity.
+    /// </summary>
     public readonly int[] Limit = NewLimits();
     /// <summary>Power drawn and made last tick (kW), for the power window.</summary>
     public float PowerDraw, PowerMade;
@@ -135,16 +138,12 @@ public sealed class Building
 
     private static int[] NewLimits()
     {
-        var a = new int[(int)Res.Count];
-        System.Array.Fill(a, -1);
-        return a;
+        return new int[(int)Res.Count];
     }
 
     private static bool[] NewAccepts()
     {
-        var a = new bool[(int)Res.Count];
-        for (int i = 0; i < a.Length; i++) a[i] = i != (int)Res.Water;
-        return a;
+        return new bool[(int)Res.Count];
     }
 
     public float CenterX => X + W * 0.5f;

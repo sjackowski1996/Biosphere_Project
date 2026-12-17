@@ -324,7 +324,7 @@ public static class BuildingDefs
         Add(new BuildingDef
         {
             Type = BType.Warehouse, Name = "Warehouse", Short = "STORE", Category = "Logistics",
-            Description = "Holds 600 items. Only stored items count in the stockpile column. Set which items it takes, and how many, with Storage limits in its panel. Its 2 warehouse workers gather from nearby buildings on their own.",
+            Description = "Holds 600 items. A new warehouse takes nothing: open Storage in its panel, add the items it should hold and share its space between them. Only stored items count in the stockpile column. Its 2 warehouse workers gather what it takes from nearby buildings on their own.",
             W = 3, H = 3, Cost = new[] { C(Res.Stone, 40), C(Res.Iron, 10) }, BuildWork = 18, MaxHp = 400,
             IsWarehouse = true, StorageCapacity = 600, Workers = 2, BlocksColonists = true,
         });

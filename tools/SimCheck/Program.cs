@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using Biosphere.Sim;
@@ -88,9 +89,27 @@ static Simulation Colony(MapSettings settings)
     }
     s.SandboxFinishSites();
     s.FreeBuild = false;
-    // No warehouse workers, so tests decide what gets gathered.
-    foreach (var b in s.Buildings) if (b != null && b.Type == BType.Warehouse) s.SetDesiredWorkers(b, 0);
+    // No warehouse workers, so tests decide what gets gathered. A roomy test warehouse that takes
+    // a fair share of everything (a new warehouse takes nothing).
+    foreach (var b in s.Buildings) if (b != null && b.Type == BType.Warehouse) { s.SetDesiredWorkers(b, 0); b.Capacity = 6000; s.AllocateEvenly(b, Storable()); }
     return s;
+}
+// Test warehouses: roomy, with a share of every item.
+static Building Stocked(Simulation s, Building b)
+{
+    if (b != null && b.Type == BType.Warehouse) { b.Capacity = 6000; s.AllocateEvenly(b, Storable()); }
+    return b;
+}
+// Space the test-helper warehouses (not the one under test) give an item.
+static double Stocked0(Simulation s, Res r)
+{
+    double n = 0;
+    foreach (var b in s.Buildings) if (b != null && b.Type == BType.Warehouse && b.Capacity == 6000) n += b.Limit[(int)r];
+    return n;
+}
+static IEnumerable<Res> Storable()
+{
+    for (int r = 0; r < (int)Res.Count; r++) if (r != (int)Res.Water) yield return (Res)r;
 }
 
 // ---- Run the simulation with a small scripted base, built the hauling way.
@@ -104,7 +123,7 @@ Building PlaceNear(BType t, float r0 = 4, Func<int, int, bool> extra = null)
     {
         int x = (int)(sim.Map.CenterX + MathF.Cos(a) * r), y = (int)(sim.Map.CenterY + MathF.Sin(a) * r);
         if (extra != null && !extra(x, y)) continue;
-        if (sim.CanPlace(t, x, y, out _)) return sim.Place(t, x, y);
+        if (sim.CanPlace(t, x, y, out _)) return Stocked(sim, sim.Place(t, x, y));
     }
     return null;
 }
@@ -422,19 +441,32 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     c0.CarryAmount = 0; h.Lander.Store[Res.Stone] += 7;
     h.Tick();
 
-    var hw = h.Buildings.First(b => b != null && b.Type == BType.Warehouse);
-    hw.Store.Add(Res.Stone, 40);
-    int stone = hw.Store.Whole(Res.Stone);
-    h.SetLimit(hw, Res.Stone, stone + 5);
-    Check(h.SpaceFor(hw, Res.Stone) == 5, $"a warehouse item limit caps how much more it takes ({h.SpaceFor(hw, Res.Stone)})");
-    h.SetLimit(hw, Res.Stone, 0);
-    Check(h.SpaceFor(hw, Res.Stone) == 0 && !hw.Accepts[(int)Res.Stone], "limit 0 refuses the item");
-    h.SetLimit(hw, Res.Stone, -1);
+    // Warehouses: a new one takes nothing; the player shares its space out (Song of Syx style).
+    h.FreeBuild = true;
+    Building hw = null;
+    for (float rr = 6; rr < 25 && hw == null; rr += 0.5f)
+    for (float a = 0; a < MathF.Tau && hw == null; a += 0.2f)
+    {
+        int x = (int)(h.Lander.CenterX + MathF.Cos(a) * rr), y = (int)(h.Lander.CenterY + MathF.Sin(a) * rr);
+        if (h.CanPlace(BType.Warehouse, x, y, out _)) hw = h.Place(BType.Warehouse, x, y);
+    }
+    h.SandboxFinishSites();
+    h.FreeBuild = false;
+    h.SetDesiredWorkers(hw, 0);
+    Check(hw.Capacity == 600 && h.AllocatedSpace(hw) == 0 && h.SpaceFor(hw, Res.Stone) == 0 && !hw.Accepts.Any(x => x), "a new warehouse takes nothing");
+    h.SetLimit(hw, Res.Stone, 200);
+    Check(h.SpaceFor(hw, Res.Stone) == 200 && h.SpaceFor(hw, Res.Iron) == 0, "an item with 200 space allocated takes 200; others nothing");
+    h.SetLimit(hw, Res.Iron, 500);
+    Check(hw.Limit[(int)Res.Iron] == 400 && h.UnallocatedSpace(hw) == 0, $"shares can't add up to more than the warehouse holds (iron got {hw.Limit[(int)Res.Iron]})");
+    h.SetLimit(hw, Res.Iron, 0);
+    h.SetLimit(hw, Res.Copper, -1);
+    Check(hw.Limit[(int)Res.Copper] == 400 && !hw.Accepts[(int)Res.Iron], "removing an item frees its space; -1 gives an item all that's left");
+    hw.Store.Add(Res.Stone, 150);
+    Check(h.SpaceFor(hw, Res.Stone) == 50, "stored items use up their share");
     h.Tick();
-    Check(h.SpaceFor(hw, Res.Stone) > 0 && h.StockCap[Res.Stone] >= hw.Capacity, $"no limit means the whole warehouse (room {h.StockCap[Res.Stone]:0})");
-    h.SetLimit(hw, Res.Iron, 300);
-    h.Tick();
-    Check(Math.Abs(h.StockCap[Res.Iron] - 300 - h.Lander.Store[Res.Iron]) < 1e-6, $"storage room per item adds up warehouse limits, plus what's left in the lander ({h.StockCap[Res.Iron]:0})");
+    double landerIron = h.Lander.Store[Res.Iron];
+    Check(Math.Abs(h.StockCap[Res.Stone] - 200 - h.Lander.Store[Res.Stone] - Stocked0(h, Res.Stone)) < 1e-6 && Math.Abs(h.StockCap[Res.Iron] - landerIron - Stocked0(h, Res.Iron)) < 1e-6,
+        $"storage room per item is the shares, plus what's left in the lander ({h.StockCap[Res.Stone]:0})");
     Check(!h.HasRadar, "no radar at landfall: the raid forecast is hidden");
 
     for (int t = 0; t < 2 * Simulation.TickRate; t++) h.Tick();
@@ -454,7 +486,7 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     }
     Simulation hl;
     using (var br = new System.IO.BinaryReader(new System.IO.MemoryStream(hbytes))) hl = Simulation.ReadState(br);
-    Check(hl.Made[1, (int)Res.Pie] == h.Made[1, (int)Res.Pie] && hl.GetBuilding(hw.Id).Limit[(int)Res.Iron] == 300, "save/load keeps history and warehouse limits");
+    Check(hl.Made[1, (int)Res.Pie] == h.Made[1, (int)Res.Pie] && hl.GetBuilding(hw.Id).Limit[(int)Res.Copper] == 400 && hl.GetBuilding(hw.Id).Limit[(int)Res.Stone] == 200, "save/load keeps history and warehouse limits");
 }
 
 // ---- Wild food: picked by hand once, never regrows.
@@ -482,7 +514,7 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
         for (float a = 0; a < MathF.Tau; a += 0.15f)
         {
             int x = (int)(r.Lander.CenterX + MathF.Cos(a) * rad), y = (int)(r.Lander.CenterY + MathF.Sin(a) * rad);
-            if (r.CanPlace(t, x, y, out _)) return r.Place(t, x, y);
+            if (r.CanPlace(t, x, y, out _)) return Stocked(r, r.Place(t, x, y));
         }
         return null;
     }
@@ -897,7 +929,7 @@ Simulation mechSim;
         for (float a = 0; a < MathF.Tau; a += 0.15f)
         {
             int x = (int)(mk.Lander.CenterX + MathF.Cos(a) * rad), y = (int)(mk.Lander.CenterY + MathF.Sin(a) * rad);
-            if (mk.CanPlace(t, x, y, out _)) return mk.Place(t, x, y);
+            if (mk.CanPlace(t, x, y, out _)) return Stocked(mk, mk.Place(t, x, y));
         }
         return null;
     }
@@ -1084,7 +1116,7 @@ Simulation beltSim;
             if (b == null) { Console.WriteLine($"  could not place {t} at +{x},+{y}"); return null; }
             b.UnderConstruction = false; b.Hp = b.Def.MaxHp; b.Status = BuildingStatus.Ok;
             cv.BuildingsVersion++;
-            return b;
+            return Stocked(cv, b);
         }
         const int E = 0, S = 1, N = 3;
         var src = Put(BType.Warehouse, 0, 0);
@@ -1239,6 +1271,9 @@ Simulation beltSim;
         var dsm = pasted.First(b => b.Type == BType.Smelter);
         int poleWires = dst.Power.Wires.Count(w => pasted.Contains(w.a) && pasted.Contains(w.b));
         Check(poleWires >= 1 && dsm.Network >= 0, $"pasted power poles wire themselves up ({poleWires} wires, smelter on grid {dsm.Network})");
+        var whCopy = pasted.First(b => b.Type == BType.Warehouse);
+        Check(whCopy.Limit.Sum() > 0 && whCopy.Limit.Sum() <= whCopy.Capacity, $"a pasted warehouse keeps its storage shares, within its space ({whCopy.Limit.Sum()}/{whCopy.Capacity})");
+        foreach (var pw in pasted) if (pw.Type == BType.Warehouse) Stocked(dst, pw);
         var dsrc = pasted.First(b => b.Type == BType.Warehouse && b.X == dx && b.Y == dy);
         dsrc.Store.Add(Res.Iron, 300); dsrc.Store.Add(Res.Copper, 300);
         dst.FreeBuild = false;
@@ -1302,7 +1337,7 @@ Simulation beltSim;
             var b = ug.Place(t, ox + x, oy + y, false, dir);
             b.UnderConstruction = false; b.Hp = b.Def.MaxHp; b.Status = BuildingStatus.Ok;
             ug.BuildingsVersion++;
-            return b;
+            return Stocked(ug, b);
         }
         // Iron runs east along row 3 and dives under a copper line running south down column 5.
         var wi = P(BType.Warehouse, 0, 2); wi.Store.Add(Res.Iron, 200);
@@ -1358,7 +1393,7 @@ Simulation beltSim;
             var b = cs.Place(t, ox + x, oy + y, false, dir);
             b.UnderConstruction = false; b.Hp = b.Def.MaxHp; b.Status = BuildingStatus.Ok;
             cs.BuildingsVersion++;
-            return b;
+            return Stocked(cs, b);
         }
         var src = P(BType.Warehouse, 0, 0); src.Store.Add(Res.Iron, 200);
         cs.SetFilter(P(BType.Loader, 3, 1, 0), Res.Iron);
