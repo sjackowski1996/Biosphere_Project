@@ -435,6 +435,7 @@ public sealed partial class Simulation
             refund.AddAll(b.Materials);
         }
         refund.AddAll(b.Input);
+        SpillBeltItems(b, refund);
         if (!b.Def.IsWarehouse) refund.AddAll(b.Store);
         refund[Res.Water] = 0;
         float cx = b.CenterX, cy = b.CenterY;

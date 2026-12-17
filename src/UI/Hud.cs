@@ -42,6 +42,7 @@ public partial class Hud : CanvasLayer
     private Label _raidText;
     private PanelContainer _help, _pauseMenu, _gameOver;
     private Label _gameOverText;
+    private Button _beltButton;
     private Button _powerButton, _pipeButton, _draftButton, _planButton, _startAllButton;
     private readonly List<(Tool tool, Button button)> _toolButtons = new();
     private Label _brushLabel;
@@ -182,6 +183,8 @@ public partial class Hud : CanvasLayer
             "and takes them to the nearest warehouse that accepts them. Slower than a drill. Click the zone to add or remove workers.");
         ToolButton(Tool.Cancel, "Cancel (Z)",
             "Drag over tiles to cancel every order there: harvest zones, gather marks, plans and construction (full refund), upgrades and repairs.");
+        ToolButton(Tool.ClearBelt, "Clear belt (L)",
+            "Drag over jammed belts: everything on them is dumped beside them and haulers take it to the nearest warehouse that accepts it. What doesn't fit rots on the ground.");
         ToolButton(Tool.Repair, "Repair (E)",
             "Drag over or click damaged buildings. The crew hauls repair materials and restores 25% health per step. Nothing repairs itself.");
         _planButton = Add(SmallButton("Plan (V)", _game.TogglePlanMode,
@@ -211,6 +214,8 @@ public partial class Hud : CanvasLayer
         _powerButton.ToggleMode = true;
         _pipeButton = Add(SmallButton("Pipes (O)", _game.TogglePipeOverlay, "Show the underground pipe network"));
         _pipeButton.ToggleMode = true;
+        _beltButton = Add(SmallButton("Belts (I)", _game.ToggleBeltOverlay, "Belt overlay: dims the map so conveyor belts, their direction and the items on them stand out."));
+        _beltButton.ToggleMode = true;
     }
 
     // ================================================================== farm painting
@@ -334,6 +339,7 @@ public partial class Hud : CanvasLayer
         }
         _powerButton.SetPressedNoSignal(_game.PowerOverlayOn);
         _pipeButton.SetPressedNoSignal(_game.PipeOverlayOn);
+        _beltButton.SetPressedNoSignal(_game.BeltOverlayOn);
         foreach (var (tool, button) in _toolButtons) button.SetPressedNoSignal(_game.CurrentTool == tool);
         _planButton.SetPressedNoSignal(_game.PlanMode);
         Ui.Set(_brushLabel, _game.PriorityBrush.ToString());
@@ -455,6 +461,9 @@ public partial class Hud : CanvasLayer
             _info.AddChild(Ui.Button("Open research (T)", ToggleResearch));
         if (def.IsMechBay && !b.UnderConstruction && !b.Planned)
             BuildBayInfo(b);
+
+        if ((def.Rotates || def.Carries) && !b.Planned)
+            BuildConveyorInfo(b);
 
         if (b.Type == BType.Farm)
         {
@@ -1004,7 +1013,7 @@ public partial class Hud : CanvasLayer
 
     private void BuildHints()
     {
-        var l = Ui.Label("G gather · Q priority · F farm · M harvest · Z cancel · V plan · J start · E repair · Tab staff · U rules · T research · K Earth · O pipes · P power · Ctrl+C/V copy · hold RMB inspect · R draft · F1 help",
+        var l = Ui.Label("G gather · Q priority · F farm · M harvest · Z cancel · L clear belt · V plan · J start · E repair · Tab staff · U rules · T research · K Earth · O pipes · I belts · P power · Ctrl+C/V copy · hold RMB inspect · R draft (rotates belt parts) · F1 help",
             Ui.SmallFont, Palette.TextDim);
         l.AddThemeColorOverride("font_outline_color", Colors.Black);
         l.AddThemeConstantOverride("outline_size", 4);
@@ -1068,6 +1077,12 @@ public partial class Hud : CanvasLayer
             "Mechs (research Worker Mechs / Battle Mechs): each bay holds one mech and powers it day and night; haulers keep it stocked with refined iron for upkeep and repairs " +
             "(no power or no parts powers it down). Level 1 mechs need a colonist pilot. Worker mechs work by day: click one, then right-click a building to run it (10 colonists' worth) " +
             "or a harvest zone to drill it; otherwise they haul 100 at a time, build and repair. Battle mechs fight at night: right-click to set a guard post, even outside the shield.\n\n" +
+            "Conveyors (research Conveyors): belts carry one lane of items, 2 a second. Drag to lay a line; it follows the mouse round one corner. " +
+            "R rotates a single piece while placing it, or the selected belt part (with nothing like that in hand, R still drafts). " +
+            "Belts connect to buildings through Loaders, anywhere along a building's edge: arrow into the building loads it from the belt behind, arrow away unloads its output (or a warehouse's stock) onto the belt in front. " +
+            "Haulers only gather from a building with an unloading loader once its bin is three-quarters full. A Splitter turns one belt into up to three (left, front, right); a Merger turns up to three into one, taking turns; " +
+            "a Smart Splitter has a rule on each output (any item, one item, everything else, overflow, nothing). Underground Belts (two facing the same way, up to 5 tiles apart) let lines cross. " +
+            "Jammed? Pause a splitter or merger from its panel to stop the line, and use Clear belt (L) to dump what is on belts for haulers to put away. Belt overlay: I.\n\n" +
             "Hold right-click on any tile to see what's there: soil, deposits, pipes, items on the ground. Ctrl+C on a building copies it, Ctrl+V places another.\n\n" +
             "Camera: WASD/arrows to pan (Shift for fast), mouse wheel to zoom, middle mouse to drag, H to jump home.",
             Ui.FontSize);

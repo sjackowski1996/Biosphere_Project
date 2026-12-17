@@ -89,6 +89,7 @@ public sealed partial class Simulation
             AddInto(_scratch, b.Store);
             AddInto(_scratch, b.Materials);
             AddInto(_scratch, b.Input);
+            foreach (var it in b.BeltItems) _scratch[(int)it.Res] += 1;
         }
         foreach (var c in Colonists) if (c.CarryAmount > 0) _scratch[(int)c.CarryRes] += c.CarryAmount;
         foreach (var m in Mechs) if (m.CarryAmount > 0) _scratch[(int)m.CarryRes] += m.CarryAmount;

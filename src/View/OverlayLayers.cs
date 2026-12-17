@@ -184,7 +184,7 @@ public partial class FxLayer : Node2D
             }
         }
 
-        if (_game.CurrentTool is Tool.Gather or Tool.Ungather or Tool.Priority or Tool.StartJob or Tool.Repair or Tool.Harvest or Tool.Cancel)
+        if (_game.CurrentTool is Tool.Gather or Tool.Ungather or Tool.Priority or Tool.StartJob or Tool.Repair or Tool.Harvest or Tool.Cancel or Tool.ClearBelt)
         {
             var color = _game.CurrentTool switch
             {
@@ -194,6 +194,7 @@ public partial class FxLayer : Node2D
                 Tool.Repair => new Color(0.5f, 1f, 0.7f),
                 Tool.Harvest => Palette.Harvest,
                 Tool.Cancel => Palette.Bad,
+                Tool.ClearBelt => new Color(1f, 0.75f, 0.3f),
                 _ => MarksLayer.PriorityColor(_game.PriorityBrush),
             };
             Rect2 r;
@@ -224,6 +225,7 @@ public partial class FxLayer : Node2D
                 Tool.Repair => "Repair",
                 Tool.Harvest => "Harvest by hand",
                 Tool.Cancel => "Cancel orders",
+                Tool.ClearBelt => "Clear belts",
                 _ => $"Priority {_game.PriorityBrush}",
             };
             DrawString(font, new Vector2(r.Position.X, r.End.Y + 13), label, HorizontalAlignment.Left, -1, 12, color);

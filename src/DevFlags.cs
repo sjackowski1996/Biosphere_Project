@@ -40,6 +40,9 @@ namespace Biosphere;
 ///   --mech-work            after --run, put the worker mech on the first harvest zone (use with --harvest)
 ///   --mech-guard           after --run, give the battle mech a guard post a few tiles out from its bay
 ///   --select-mech=worker|battle  after --run, select that mech
+///   --belts                research Conveyors and lay a demo line: loaders, a merger, a smart splitter, a smelter fed and emptied by belts (before --run)
+///   --belt-overlay         turn on the belt overlay (I)
+///   --build=TYPE           start placing a building (e.g. Belt); --dir=0-3 sets a conveyor part's facing
 /// </summary>
 public static class DevFlags
 {
@@ -78,6 +81,7 @@ public static class DevFlags
             if (args.ContainsKey("earth")) DemoEarth(game.Sim);
             if (args.ContainsKey("mechs")) DemoMechs(game.Sim);
             if (args.ContainsKey("radar")) PlaceAround(game.Sim, BType.RadarTower, 3);
+            if (args.ContainsKey("belts")) DemoBelts(game);
             if (args.TryGetValue("run", out var run))
             {
                 int ticks = (int)(float.Parse(run, System.Globalization.CultureInfo.InvariantCulture) * Simulation.TickRate);
@@ -113,6 +117,12 @@ public static class DevFlags
                     if (b != null && b.Type == focusType) { game.JumpTo(b.CenterX, b.CenterY); break; }
             if (args.ContainsKey("staffing")) game.ToggleStaffOverlay();
             if (args.ContainsKey("pipes")) game.TogglePipeOverlay();
+            if (args.ContainsKey("belt-overlay")) game.ToggleBeltOverlay();
+            if (args.TryGetValue("build", out var buildType) && Enum.TryParse<BType>(buildType, true, out var bt))
+            {
+                game.BeginBuild(bt);
+                if (args.TryGetValue("dir", out var dir)) for (int k = 0; k < int.Parse(dir); k++) game.RotateOrDraft(false);
+            }
             if (args.ContainsKey("inspect"))
                 foreach (var b in game.Sim.Buildings)
                     if (b != null && b.Alive && b.Type == BType.HarvestZone) { var (ix, iy) = b.Anchor; game.DevInspect(ix, iy); break; }
@@ -346,6 +356,62 @@ public static class DevFlags
         sim.Lander.Store.Add(Res.Resin, 80);
         sim.GrantTech(Techs.Smelting2);
         sim.SetResearch(Techs.Husbandry);
+    }
+
+    /// <summary>The SimCheck conveyor layout, built instantly beside the lander, with the camera on it.</summary>
+    private static void DemoBelts(View.GameScreen game)
+    {
+        var sim = game.Sim;
+        sim.GrantTech(Techs.Conveyors);
+        int ox = -1, oy = -1;
+        for (float rad = 8; rad < 50 && ox < 0; rad += 1f)
+        for (float a = 0; a < MathF.Tau && ox < 0; a += 0.2f)
+        {
+            int x0 = (int)(sim.Map.CenterX + MathF.Cos(a) * rad), y0 = (int)(sim.Map.CenterY + MathF.Sin(a) * rad);
+            bool clear = true;
+            for (int y = y0 - 1; y < y0 + 11 && clear; y++)
+            for (int x = x0 - 1; x < x0 + 15 && clear; x++)
+                clear = sim.CanPlace(BType.Belt, x, y, out _);
+            if (clear) { ox = x0; oy = y0; }
+        }
+        if (ox < 0) return;
+        Building Put(BType t, int x, int y, int dir = 0)
+        {
+            var b = sim.Place(t, ox + x, oy + y, false, dir);
+            if (b == null) return null;
+            b.UnderConstruction = false; b.Hp = b.Def.MaxHp; b.Status = BuildingStatus.Ok;
+            sim.BuildingsVersion++;
+            return b;
+        }
+        const int E = 0, S = 1, N = 3;
+        var src = Put(BType.Warehouse, 0, 0);
+        src.Store.Add(Res.Iron, 300);
+        src.Store.Add(Res.Copper, 300);
+        sim.SetFilter(Put(BType.Loader, 3, 0, E), Res.Iron);       // unload iron
+        sim.SetFilter(Put(BType.Loader, 3, 2, E), Res.Copper);     // unload copper
+        Put(BType.Belt, 4, 0, E); Put(BType.Belt, 5, 0, E);
+        Put(BType.Belt, 4, 2, E); Put(BType.Belt, 5, 2, E); Put(BType.Belt, 6, 2, N); Put(BType.Belt, 6, 1, N);
+        Put(BType.Merger, 6, 0, E);                                  // iron from the back, copper from the right
+        var smart = Put(BType.SmartSplitter, 7, 0, E);
+        sim.SetRule(smart, 0, SplitRules.None); sim.SetRule(smart, 1, (int)Res.Copper); sim.SetRule(smart, 2, SplitRules.Rest);
+        Put(BType.Belt, 8, 0, E); Put(BType.Loader, 9, 0, E);       // copper loads warehouse A
+        Put(BType.Warehouse, 10, 0);
+        Put(BType.Belt, 7, 1, S); Put(BType.Belt, 7, 2, S); Put(BType.Loader, 7, 3, S); // iron loads warehouse B
+        Put(BType.Warehouse, 6, 4);
+        Put(BType.PowerPole, 3, 3); Put(BType.SolarPanel, 3, 4); Put(BType.PowerPole, 3, 6);
+        sim.SetFilter(Put(BType.Loader, 1, 3, S), Res.Iron);
+        Put(BType.Belt, 1, 4, S); Put(BType.Belt, 1, 5, S); Put(BType.Loader, 1, 6, S);
+        Put(BType.Smelter, 1, 7);
+        Put(BType.Loader, 3, 8, E);                                  // smelter output
+        Put(BType.Belt, 4, 8, E); Put(BType.Belt, 5, 8, E); Put(BType.Belt, 6, 8, N); Put(BType.Loader, 6, 7, N);
+        // Resin dives under the copper and iron lines on an underground belt and loads warehouse A.
+        src.Store.Add(Res.Resin, 200);
+        sim.SetFilter(Put(BType.Loader, 3, 1, E), Res.Resin);
+        Put(BType.Belt, 4, 1, E);
+        Put(BType.Tunnel, 5, 1, E); Put(BType.Tunnel, 8, 1, E);
+        Put(BType.Loader, 9, 1, E);
+        sim.Day.TimeOfDay = sim.Day.DayStart + 0.05f;
+        game.JumpTo(ox + 6.5f, oy + 4.5f);
     }
 
     private static void DemoMechs(Simulation sim)

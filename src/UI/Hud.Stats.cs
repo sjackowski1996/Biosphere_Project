@@ -309,6 +309,7 @@ public partial class Hud
             string where = r == Res.Water ? "room in water tanks" : cap > 0 ? "room in warehouses that take it" : "no warehouse takes it";
             string tip = $"{ResInfo.Name(r)}\n{FormatAmount(amount)} / {FormatAmount(cap)} stored ({where})"
                 + (binned > 0 ? $"\n{binned} more in building bins and grocery shelves" : "")
+                + (Sim.OnBelts.Whole(r) > 0 ? $"\n{Sim.OnBelts.Whole(r)} more riding conveyor belts" : "")
                 + (ResInfo.IsPrepared(r) ? "\nPrepared: 3x as filling as raw food, lifts morale" : ResInfo.IsEdible(r) && r != Res.Food ? "\nRaw food: fills hunger only" : "")
                 + "\nClick: made and spent per day";
             if (cell.Button.TooltipText != tip) cell.Button.TooltipText = tip;

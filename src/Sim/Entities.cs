@@ -106,6 +106,20 @@ public sealed class Building
     public int MechsPresent;
     public float MechBoost = 1f;
 
+    // ---- Conveyors (belts, splitters, filter splitters, unloaders)
+    /// <summary>Facing: 0 = east, 1 = south, 2 = west, 3 = north. Only conveyor parts rotate.</summary>
+    public int Dir;
+    /// <summary>Loader: the only item it passes (Res.Count = any).</summary>
+    public Res Filter = Res.Count;
+    /// <summary>Smart splitter: a rule per output, left / front / right (see <see cref="SplitRules"/>).</summary>
+    public readonly int[] Rules = { SplitRules.Any, SplitRules.Any, SplitRules.Any };
+    /// <summary>Items riding this belt tile (or waiting inside a splitter), front first.</summary>
+    public readonly List<BeltItem> BeltItems = new();
+    /// <summary>Splitters and output ports take turns between outputs (or items) with this.</summary>
+    public int RoundRobin;
+    /// <summary>Belts only, worked out from the neighbours (not saved): the side items come in from when this belt is a corner, else -1.</summary>
+    public int CurveFrom = -1;
+
     private static int[] NewLimits()
     {
         var a = new int[(int)Res.Count];
@@ -143,9 +157,32 @@ public sealed class Building
     public bool Operational => Alive && !UnderConstruction;
 
     /// <summary>Things aliens walk over instead of chewing: roads, fields, plans, orders, ground piles.</summary>
-    public bool IsFloor => Planned || Type is BType.Road or BType.Farm or BType.HarvestZone or BType.Pile;
+    public bool IsFloor => Planned || Type is BType.Road or BType.Farm or BType.HarvestZone or BType.Pile or BType.Belt;
     /// <summary>Order markers that are not real structures (harvest zones, piles on the ground).</summary>
     public bool IsFloorOrder => Type is BType.HarvestZone or BType.Pile;
+}
+
+/// <summary>One item on a belt. Pos runs from 0 (where it came on) to 1 (the front edge of the tile).</summary>
+public struct BeltItem
+{
+    public Res Res;
+    public float Pos;
+    public BeltItem(Res res, float pos) { Res = res; Pos = pos; }
+}
+
+/// <summary>Smart splitter output rules. Values 0 and up are a specific item (a Res).</summary>
+public static class SplitRules
+{
+    public const int Any = -1, Rest = -2, Overflow = -3, None = -4;
+
+    public static string Name(int rule) => rule switch
+    {
+        Any => "Any item",
+        Rest => "Everything else",
+        Overflow => "Overflow",
+        None => "Nothing",
+        _ => ResInfo.Name((Res)rule),
+    };
 }
 
 public enum BayTask
