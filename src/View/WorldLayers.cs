@@ -115,7 +115,7 @@ public partial class BuildingLayer : Node2D
             var def = b.Def;
             if (def.Type is BType.Road or BType.Pipe && !b.Planned) continue;
             // Conveyor parts are drawn every frame by the BeltLayer (items move).
-            if ((def.Carries || def.Type == BType.Unloader) && !b.Planned) continue;
+            if ((def.Carries || def.Type == BType.Loader) && !b.Planned) continue;
             var rect = new Rect2(b.X * T + 1, b.Y * T + 1, b.W * T - 2, b.H * T - 2);
             var baseColor = Palette.BuildingColor(def);
 
@@ -621,8 +621,9 @@ public partial class BeltLayer : Node2D
     private static readonly Color BeltEdge = new(0.12f, 0.12f, 0.13f);
     private static readonly Color Chevron = new(0.92f, 0.78f, 0.25f);
     private static readonly Color SplitterColor = new(0.45f, 0.48f, 0.55f);
-    private static readonly Color FilterColor = new(0.50f, 0.34f, 0.72f);
-    private static readonly Color UnloaderColor = new(0.22f, 0.56f, 0.62f);
+    private static readonly Color MergerColor = new(0.40f, 0.52f, 0.42f);
+    private static readonly Color SmartColor = new(0.50f, 0.34f, 0.72f);
+    private static readonly Color LoaderColor = new(0.22f, 0.56f, 0.62f);
 
     public override void _Draw()
     {
@@ -641,37 +642,77 @@ public partial class BeltLayer : Node2D
         {
             if (b == null || !b.Alive || b.Planned) continue;
             var def = b.Def;
-            if (!def.Carries && def.Type != BType.Unloader) continue;
+            if (!def.Carries && def.Type != BType.Loader) continue;
             var rect = new Rect2(b.X * T, b.Y * T, T, T);
             if (!visible.Intersects(rect)) continue;
             float a = b.UnderConstruction ? 0.4f : 1f;
             switch (def.Type)
             {
                 case BType.Belt:
-                    DrawBelt(b, rect, a);
+                    DrawBelt(b, rect, a, 1f);
                     break;
                 case BType.Splitter:
-                    DrawRect(rect.Grow(-1), new Color(SplitterColor, a));
+                case BType.SmartSplitter:
+                    DrawRect(rect.Grow(-1), new Color(def.Type == BType.Splitter ? SplitterColor : SmartColor, a));
                     DrawRect(rect.Grow(-1), new Color(BeltEdge, a), false, 1f);
-                    for (int d = 0; d < 4; d++) DrawArrow(rect, d, 3.5f, new Color(Chevron, 0.75f * a), 0.36f);
+                    for (int o = 0; o < 3; o++)
+                    {
+                        int d = Simulation.RotateDir(b.Dir, Simulation.SideTurns[o]);
+                        bool closed = def.Type == BType.SmartSplitter && b.Rules[o] == SplitRules.None;
+                        if (!closed) DrawArrow(rect, d, 3f, new Color(Chevron, 0.85f * a), 0.36f);
+                        if (def.Type == BType.SmartSplitter && b.Rules[o] >= 0)
+                        {
+                            var p = rect.GetCenter() + new Vector2(Simulation.DirX[d], Simulation.DirY[d]) * 3.5f;
+                            DrawCircle(p, 2f, new Color(Palette.ResColor((Res)b.Rules[o]), a));
+                        }
+                    }
                     break;
-                case BType.FilterSplitter:
-                    DrawRect(rect.Grow(-1), new Color(FilterColor, a));
+                case BType.Tunnel:
+                {
+                    bool exit = sim.IsTunnelExit(b);
+                    DrawBelt(b, rect, a, exit ? 1f : 0.5f);
+                    // The mouth: a dark half on the underground side.
+                    var f = new Vector2(Simulation.DirX[b.Dir], Simulation.DirY[b.Dir]);
+                    var size = new Vector2(T, T) - f.Abs() * (T / 2f);
+                    var half = new Rect2(rect.GetCenter() + (exit ? -f : f) * (T / 4f) - size / 2f, size);
+                    DrawRect(half, new Color(0.05f, 0.05f, 0.06f, a));
+                    DrawRect(rect.Grow(-1), new Color(0.6f, 0.6f, 0.65f, a), false, 1f);
+                    break;
+                }
+                case BType.Merger:
+                    DrawRect(rect.Grow(-1), new Color(MergerColor, a));
                     DrawRect(rect.Grow(-1), new Color(BeltEdge, a), false, 1f);
                     DrawArrow(rect, b.Dir, 4f, new Color(Chevron, a), 0.3f);
-                    DrawFilterDot(rect, b.Filter, a);
+                    for (int o = 0; o < 3; o++)
+                    {
+                        // Little inward ticks on the three input sides.
+                        int d = Simulation.RotateDir(b.Dir, o + 1);
+                        var f = new Vector2(Simulation.DirX[d], Simulation.DirY[d]);
+                        DrawLine(rect.GetCenter() + f * 7f, rect.GetCenter() + f * 4f, new Color(Chevron, 0.7f * a), 1.5f);
+                    }
                     break;
-                case BType.Unloader:
-                    DrawRect(rect.Grow(-1), new Color(UnloaderColor, a));
+                case BType.Loader:
+                {
+                    // A clamp: dark jaws on the building side, the arrow showing which way items go.
+                    DrawRect(rect.Grow(-1), new Color(LoaderColor, a));
+                    var f = new Vector2(Simulation.DirX[b.Dir], Simulation.DirY[b.Dir]);
+                    var side = new Vector2(-f.Y, f.X);
+                    for (int k = -1; k <= 1; k += 2)
+                        DrawLine(rect.GetCenter() + side * (k * 5f) - f * 6f, rect.GetCenter() + side * (k * 5f) + f * 6f, new Color(BeltEdge, a), 2f);
                     DrawRect(rect.Grow(-1), new Color(BeltEdge, a), false, 1f);
-                    DrawArrow(rect, b.Dir, 4f, new Color(Chevron, a), 0.3f);
-                    DrawFilterDot(rect, b.Filter, a);
-                    if (!b.UnderConstruction && b.Status is BuildingStatus.NoPower or BuildingStatus.LowPower)
-                        DrawCircle(new Vector2(rect.End.X - 3, rect.Position.Y + 3), 2.2f, Palette.Bad);
+                    DrawArrow(rect, b.Dir, 3.5f, new Color(Chevron, a), 0.15f);
+                    if (b.Filter != Res.Count) DrawFilterDot(rect, b.Filter, a);
                     break;
+                }
             }
-            // Items waiting inside a splitter.
-            if (def.Type != BType.Belt)
+            if (b.Paused)
+            {
+                DrawRect(rect.Grow(-2), new Color(Palette.Bad, 0.35f));
+                DrawRect(new Rect2(rect.GetCenter() + new Vector2(-3, -3), new Vector2(2, 6)), Colors.White);
+                DrawRect(new Rect2(rect.GetCenter() + new Vector2(1, -3), new Vector2(2, 6)), Colors.White);
+            }
+            // Items waiting inside a splitter, merger or loader.
+            if (def.Type is not (BType.Belt or BType.Tunnel))
                 foreach (var it in b.BeltItems)
                     DrawItem(rect.GetCenter(), it.Res);
             if (b.Hp < def.MaxHp - 0.5f && !b.UnderConstruction)
@@ -694,9 +735,12 @@ public partial class BeltLayer : Node2D
         }
     }
 
-    private void DrawBelt(Building b, Rect2 rect, float a)
+    /// <summary>A belt tile; items past `showTo` along it are underground (tunnel entrances) and not drawn.</summary>
+    private void DrawBelt(Building b, Rect2 rect, float a, float showTo)
     {
         const float T = Palette.TileSize;
+        int curve = b.Type == BType.Belt ? _game.Sim.CurveOf(b) : -1;
+        if (curve >= 0) { DrawCurvedBelt(b, rect, a, curve); return; }
         bool horizontal = b.Dir is 0 or 2;
         // A slightly narrower strip along the direction of travel.
         var strip = horizontal ? new Rect2(rect.Position.X, rect.Position.Y + 2, T, T - 4) : new Rect2(rect.Position.X + 2, rect.Position.Y, T - 4, T);
@@ -721,10 +765,53 @@ public partial class BeltLayer : Node2D
         var dx = Simulation.DirX[b.Dir]; var dy = Simulation.DirY[b.Dir];
         foreach (var it in b.BeltItems)
         {
+            if (it.Pos > showTo) continue;
             float t = it.Pos - 0.5f;
             var c = rect.GetCenter() + new Vector2(dx, dy) * (t * T);
             DrawItem(c, it.Res);
         }
+    }
+
+    /// <summary>
+    /// A corner belt: a quarter ring round the tile corner between the side it's fed from and the side it leaves by.
+    /// Items and chevrons follow the arc (Pos 0 at the entry edge, 1 at the exit edge).
+    /// </summary>
+    private void DrawCurvedBelt(Building b, Rect2 rect, float a, int from)
+    {
+        const float T = Palette.TileSize;
+        var vs = new Vector2(Simulation.DirX[from], Simulation.DirY[from]);
+        var vd = new Vector2(Simulation.DirX[b.Dir], Simulation.DirY[b.Dir]);
+        var corner = rect.GetCenter() + (vs + vd) * (T / 2f);
+        float a0 = (-vd).Angle(), a1 = (-vs).Angle();
+        float sweep = Mathf.Wrap(a1 - a0, -Mathf.Pi, Mathf.Pi);
+        var col = b.Level switch { 2 => new Color(0.30f, 0.26f, 0.20f), 3 => new Color(0.20f, 0.24f, 0.34f), _ => BeltColor };
+        const int Seg = 10;
+        DrawArc(corner, T / 2f, a0, a0 + sweep, Seg, new Color(col, a), T - 4f);
+        DrawArc(corner, 2f, a0, a0 + sweep, Seg, new Color(BeltEdge, a), 1f);
+        DrawArc(corner, T - 2f, a0, a0 + sweep, Seg, new Color(BeltEdge, a), 1f);
+        // Point and travel direction at t (0..1) along the arc.
+        Vector2 At(float t) => corner + Vector2.FromAngle(a0 + sweep * t) * (T / 2f);
+        Vector2 Along(float t) => (At(Mathf.Min(1f, t + 0.02f)) - At(Mathf.Max(0f, t - 0.02f))).Normalized();
+        if (b.UnderConstruction)
+        {
+            DrawArrow(rect, b.Dir, 4f, new Color(Chevron, 0.5f), 0f);
+            return;
+        }
+        float speed = Simulation.BeltRate(b.Level) * Simulation.BeltSpacing;
+        float phase = (_time * speed) % 0.5f;
+        bool moving = b.BeltItems.Count == 0 || b.BeltItems[0].Pos < 0.99f || b.BeltItems.Count < Simulation.BeltSlots;
+        if (!moving) phase = 0.25f;
+        for (int k = 0; k < 2; k++)
+        {
+            float t = phase + k * 0.5f;
+            if (t > 1f) continue;
+            var f = Along(t);
+            var side = new Vector2(-f.Y, f.X);
+            var tip = At(t) + f * 2f;
+            DrawPolyline(new[] { tip - f * 3f + side * 3f, tip, tip - f * 3f - side * 3f }, new Color(Chevron, 0.55f), 1.5f);
+        }
+        foreach (var it in b.BeltItems)
+            DrawItem(At(Mathf.Clamp(it.Pos, 0f, 1f)), it.Res);
     }
 
     private void DrawItem(Vector2 c, Res r)

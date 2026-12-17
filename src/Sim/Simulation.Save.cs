@@ -19,7 +19,7 @@ namespace Biosphere.Sim;
 public sealed partial class Simulation
 {
     /// <summary>Format version of the simulation body. Bump when the layout changes.</summary>
-    public const int SaveVersion = 4;
+    public const int SaveVersion = 5;
 
     public void WriteState(BinaryWriter w)
     {
@@ -175,6 +175,9 @@ public sealed partial class Simulation
 
         // ---- version 4: conveyors (facing, filters, items on belts)
         WriteBeltState(w);
+
+        // ---- version 5: smart splitter rules
+        WriteSplitRules(w);
     }
 
     private void WriteMechState(BinaryWriter w)
@@ -480,6 +483,8 @@ public sealed partial class Simulation
         else HistoryDay = Day.Day;
         if (version >= 4) ReadBeltState(r);
         else CollectWarehouses();
+        if (version >= 5) ReadSplitRules(r);
+        else if (version == 4) UpgradeVersion4Conveyors();
         UpdateStock();
         ResetHoldings();
         BuildingsVersion++;
