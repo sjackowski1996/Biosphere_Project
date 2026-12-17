@@ -9,8 +9,10 @@ namespace Biosphere.Sim;
 /// </summary>
 public sealed partial class Simulation
 {
-    private readonly HashSet<string> _researched = new();
-    private readonly Dictionary<string, int> _techProgress = new();
+    /// <summary>Research belongs to the run, not to this Biosphere: it carries over to the next one.</summary>
+    public RunProgress Run { get; private set; } = new();
+    private HashSet<string> _researched => Run.Researched;
+    private Dictionary<string, int> _techProgress => Run.TechProgress;
     private float _arcTimer;
 
     /// <summary>The tech the A.R.C. is working on, or null.</summary>
@@ -65,6 +67,19 @@ public sealed partial class Simulation
         _boardTimer = 0;
     }
 
+    /// <summary>
+    /// Starts the run's next Biosphere: a fresh map and colony that keeps every tech
+    /// researched so far (and any research part-done). Nothing built carries over.
+    /// </summary>
+    public static Simulation NextBiosphere(MapSettings settings, RunProgress run)
+    {
+        var sim = new Simulation(settings);
+        sim.Run = run.Clone();
+        sim.Run.Biosphere++;
+        sim.BuildingsVisualVersion++;
+        return sim;
+    }
+
     /// <summary>Marks a tech done without research (tests and dev flags).</summary>
     public void GrantTech(string id)
     {
@@ -96,8 +111,20 @@ public sealed partial class Simulation
         _boardTimer = 0;
     }
 
-    /// <summary>Whether a building type can be placed: its unlocking tech, if any, is done.</summary>
-    public bool IsUnlocked(BType type) => IsResearched(BuildingDefs.Get(type).RequiresTech);
+    /// <summary>Whether a building type can be placed: its tier is open and its unlocking tech, if any, is done.</summary>
+    public bool IsUnlocked(BType type)
+    {
+        var def = BuildingDefs.Get(type);
+        return TierUnlocked(def.RequiresTier) && IsResearched(def.RequiresTech);
+    }
+
+    /// <summary>Why a building is locked ("Needs research: ..."), or null when it can be built.</summary>
+    public string LockReason(BuildingDef def)
+    {
+        if (!TierUnlocked(def.RequiresTier)) return $"Opens with {Techs.TierName(def.RequiresTier)}";
+        if (!IsResearched(def.RequiresTech)) return $"Needs research: {Techs.Get(def.RequiresTech)?.Name}";
+        return null;
+    }
 
     /// <summary>The tech a building needs for its next upgrade level, or null.</summary>
     public string UpgradeTechFor(Building b)

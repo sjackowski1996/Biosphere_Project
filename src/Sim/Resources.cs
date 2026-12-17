@@ -30,6 +30,7 @@ public enum Res
     DnaSamples,
     FissionCells,
     AlienTech,
+    Rifles,
     Count,
 }
 
@@ -42,6 +43,7 @@ public static class ResInfo
         "Grain", "Fruit", "Vegetables", "Meat",
         "Bread", "Pie", "Jarred vegetables", "Jerky",
         "Blueprints", "Schematics", "DNA samples", "Fission cells", "Alien technology",
+        "Rifles",
     };
 
     /// <summary>Short labels for the top bar.</summary>
@@ -52,6 +54,7 @@ public static class ResInfo
         "Grain", "Fruit", "Veg", "Meat",
         "Bread", "Pie", "Jars", "Jerky",
         "Blueprint", "Schem", "DNA", "Fission", "A.Tech",
+        "Rifles",
     };
 
     public static string Name(Res r) => Names[(int)r];

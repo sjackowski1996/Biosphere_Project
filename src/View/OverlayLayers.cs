@@ -134,7 +134,7 @@ public partial class FxLayer : Node2D
             var p = new Vector2(c.X * T, c.Y * T);
             DrawArc(p, 9, 0, Mathf.Tau, 16, c.Drafted ? Palette.Soldier : Colors.White, 1.5f, true);
             // Weapon range, so choke points can be laid out without counting tiles.
-            DrawArc(p, Simulation.SoldierRange * T, 0, Mathf.Tau, 48, new Color(c.Drafted ? Palette.Soldier : Colors.White, c.Drafted ? 0.45f : 0.2f), 1f, true);
+            DrawArc(p, Simulation.SoldierRangeOf(c) * T, 0, Mathf.Tau, 48, new Color(c.Drafted ? Palette.Soldier : Colors.White, c.Drafted ? 0.45f : 0.2f), 1f, true);
             if (c.Drafted && c.HasOrder)
                 DrawDashedLine(p, new Vector2(c.OrderX * T, c.OrderY * T), new Color(Palette.Soldier, 0.5f), 1f, 4f);
         }

@@ -285,7 +285,7 @@ public sealed partial class Simulation
 
     private void MaybeMakeOffer()
     {
-        if (AidSuspended || Offers.Count >= 2 || Day.Day < 2) return;
+        if (AidSuspended || Offers.Count >= MaxOpenOffers || Day.Day < 2) return;
         // Better standing, more offers.
         float chance = 0.25f + Reputation / 200f;
         if (_rng.NextFloat() > chance) return;
@@ -295,7 +295,7 @@ public sealed partial class Simulation
     /// <summary>Builds one of the offer templates (placeholders).</summary>
     public SpecialOffer MakeOffer(int kind)
     {
-        var o = new SpecialOffer { Id = _nextOfferId++, ExpiresTime = Time + EarthRules.OfferDays * DayLen };
+        var o = new SpecialOffer { Id = _nextOfferId++, ExpiresTime = Time + OfferDays * DayLen };
         switch (kind)
         {
             case 0:
@@ -325,7 +325,7 @@ public sealed partial class Simulation
                 o.RewardItems.Add(new Cost(Res.Blueprints, 12));
                 break;
         }
-        AddEvent(EventLevel.Info, $"Earth special offer: {o.Title}. Ship {LinesText(o.Lines)} within {EarthRules.OfferDays:0} day for {o.RewardText()}. Accept it in the Earth panel (K).");
+        AddEvent(EventLevel.Info, $"Earth special offer: {o.Title}. Ship {LinesText(o.Lines)} within {OfferDays:0.#} day{(OfferDays > 1 ? "s" : "")} for {o.RewardText()}. Accept it in the Earth panel (K).");
         return o;
     }
 

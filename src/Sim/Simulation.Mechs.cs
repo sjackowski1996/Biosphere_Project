@@ -92,9 +92,7 @@ public sealed partial class Simulation
     /// <summary>Worker mechs from level 2 work and move 1.5x as fast.</summary>
     private static float MechWorkSpeed(Mech m) => m.Kind == MechKind.Worker && m.Level >= 2 ? 1.5f : 1f;
 
-    public static int HarvestCarry(Unit u) => u is Mech ? MechCarry : HandCarry;
 
-    public static int CarryCapacityOf(Unit u) => u is Mech ? MechCarry : CarryCapacity;
 
     /// <summary>Kilowatts a bay draws while it has a mech (Work Horse worker mechs at level 3 need half).</summary>
     public static float BayPower(Building b) =>

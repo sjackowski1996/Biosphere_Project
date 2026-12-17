@@ -898,7 +898,7 @@ public partial class GameScreen : Node2D
             BeltPath(_dragStartTile, end);
             return;
         }
-        bool draggable = bt is BType.Wall or BType.PowerPole or BType.Transformer or BType.Road or BType.Pipe;
+        bool draggable = bt is BType.Wall or BType.PowerPole or BType.Transformer or BType.Road or BType.Pipe or BType.Landmine;
         if (!_leftDown || !draggable)
         {
             _ghost.Add(end);

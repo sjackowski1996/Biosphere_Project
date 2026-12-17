@@ -23,6 +23,27 @@ public sealed class TechDef
     public Res Item => Techs.TierItem(Tier);
 }
 
+/// <summary>
+/// What a whole run carries from one Biosphere to the next: research done and
+/// part-done. Buildings never carry over (each Biosphere builds its own Radar
+/// Tower, A.R.C. and so on). <see cref="Simulation.NextBiosphere"/> hands it on.
+/// </summary>
+public sealed class RunProgress
+{
+    /// <summary>1 for the first Biosphere of the run, 2 for the next one the train reaches, and so on.</summary>
+    public int Biosphere = 1;
+    public readonly HashSet<string> Researched = new();
+    public readonly Dictionary<string, int> TechProgress = new();
+
+    public RunProgress Clone()
+    {
+        var c = new RunProgress { Biosphere = Biosphere };
+        c.Researched.UnionWith(Researched);
+        foreach (var kv in TechProgress) c.TechProgress[kv.Key] = kv.Value;
+        return c;
+    }
+}
+
 /// <summary>Where a research item comes from (placeholder data for the tiers that aren't built yet). Each research building is one-of-a-kind.</summary>
 public sealed record ResearchItemInfo(Res Item, int Tier, string Building, string Inputs, string Power, bool Built);
 
@@ -41,11 +62,23 @@ public static class Techs
     public const string TurretCalibration = "t1_turrets";
     public const string WorkerMechs = "t1_workermechs";
     public const string BattleMechs = "t1_battlemechs";
-    public const string MechAutonomy = "t1_mechautonomy";
-    public const string MechMk3 = "t1_mechmk3";
     public const string Conveyors = "t1_conveyors";
+    // Tier 2 (Schematics).
+    public const string Prototyping2 = "t2_proto2";
+    public const string Prototyping3 = "t2_proto3";
+    public const string Radar = "t2_radar";
+    public const string Geothermal = "t2_geothermal";
+    public const string Armory = "t2_armory";
+    public const string Landmines = "t2_landmines";
+    public const string Infirmary = "t2_infirmary";
+    public const string Irrigation = "t2_irrigation";
+    public const string CargoHarnesses = "t2_harnesses";
+    public const string EarthUplink = "t2_uplink";
+    // Mech upgrades. The ids keep their old "t1_" names so older saves still find them.
+    public const string MechAutonomy = "t1_mechautonomy"; // tier 3
+    public const string MechMk3 = "t1_mechmk3";           // tier 4
     // Later-tier conveyor techs (stubs until those tiers exist).
-    public const string FastBelts = "t2_fastbelts";
+    public const string FastBelts = "t3_fastbelts";
     public const string MagBelts = "t4_magbelts";
 
     /// <summary>How long the A.R.C. takes to study one research item, in seconds at 1x.</summary>
@@ -59,7 +92,7 @@ public static class Techs
     public static readonly ResearchItemInfo[] Items =
     {
         new(Res.Blueprints, 1, "Research Facility", "manpower + bio-resin", "low power", true),
-        new(Res.Schematics, 2, "Prototype Facility", "manpower + blueprints", "moderate power", false),
+        new(Res.Schematics, 2, "Prototype Facility", "manpower + blueprints", "moderate power", true),
         new(Res.DnaSamples, 3, "Laboratory", "alien remains + water + manpower", "moderate power", false),
         new(Res.FissionCells, 4, "Particle Accelerator", "refined xeno-crystal + blueprints + schematics + manpower", "large power", false),
         new(Res.AlienTech, 5, "Cyber Lab", "DNA samples + fission cells + manpower, water cooling", "extreme power", false),
@@ -85,7 +118,7 @@ public static class Techs
 
     static Techs()
     {
-        // ------------------------------------------------ tier 1 (Blueprints): playable
+        // ------------------------------------------------ tier 1 (Blueprints)
         Add(Husbandry, "Animal Husbandry", "Food", 1, 15, "Unlocks the Stable: grain in, a daily batch of meat out.");
         Add(Transformers, "Power Transformers", "Power", 1, 20, "Unlocks the Transformer: a pole with twice the coverage and wire reach.");
         Add(Smelting2, "Smelting II", "Industry", 1, 15, "Smelters can be upgraded to level 2 (1.5x speed).");
@@ -94,25 +127,40 @@ public static class Techs
         Add(Labs3, "Advanced Research Methods", "Science", 1, 30, "Research Facilities can be upgraded to level 3 (2x speed).", Labs2);
         Add(Conveyors, "Conveyors", "Logistics", 1, 15, "Unlocks conveyor belts (2 items/s), Loaders that connect belts to any building edge, the Splitter, the Merger, the Smart Splitter and Underground Belts for crossing lines.");
         Add(TurretCalibration, "Turret Calibration", "Defense", 1, 20, "Gun turrets deal 25% more damage.");
-        // Mechs sit in tier 1 for now so they can be played before tiers 2-4 exist.
         Add(WorkerMechs, "Worker Mechs", "Mechs", 1, 15, "Unlocks the Worker Mech Bay: a piloted mech that runs a building like 10 colonists, or hauls 100 at a time.");
         Add(BattleMechs, "Battle Mechs", "Mechs", 1, 15, "Unlocks the Battle Mech Bay: a piloted mech with a machine gun that fights at night.");
-        Add(MechAutonomy, "Mech Autonomy", "Mechs", 1, 25, "Mech bays can be upgraded to level 2: mechs no longer need pilots. Worker mechs move and work faster; battle mechs can mount rocket pods.");
-        Add(MechMk3, "Mech Mk III", "Mechs", 1, 30, "Mech bays can be upgraded to level 3: worker mechs become Work Horses (half the power); battle mechs can mount a laser.", MechAutonomy);
 
-        // ------------------------------------------------ later tiers: listed, not built yet
-        Stub("t2_capacitor", "Capacitors", "Power", 2, 20, "Capacitor: 10 batteries' worth of storage in one building.");
-        Stub("t2_scrubbers", "Air Scrubbers", "Environment", 2, 20, "Filters that burn raw stone to cut pollution.");
-        Stub("t2_radar", "Radar Tower", "Defense", 2, 20, "Early raid warnings.");
-        Stub(FastBelts, "Fast Belts", "Logistics", 2, 20, "Belts and loaders can be upgraded to level 2: 4 items a second.");
+        // ------------------------------------------------ tier 2 (Schematics)
+        // The Prototype Facility itself needs no tech: it can be built as soon as tier 2 opens.
+        Add(Prototyping2, "Prototyping Methods", "Science", 2, 15, "The Prototype Facility can be upgraded to level 2 (1.5x speed).");
+        Add(Prototyping3, "Advanced Prototyping", "Science", 2, 30, "The Prototype Facility can be upgraded to level 3 (2x speed).", Prototyping2);
+        Add(Radar, "Radar Tower", "Defense", 2, 15, "Unlocks the Radar Tower: tells you at dusk how many aliens tonight's raid will bring. Each Biosphere needs its own tower.");
+        Add(Landmines, "Landmines", "Defense", 2, 20, "Unlocks the Landmine: buried in the path of a raid, it blows up under the first alien that steps on it. Builders re-arm it afterwards with refined iron and bio-resin.");
+        Add(Armory, "Armory", "Defense", 2, 25, "Unlocks the Armory: workers make rifles from refined iron and copper. Colonists pick one up from storage; armed soldiers hit harder and from farther away.");
+        Add(Geothermal, "Geothermal Power", "Power", 2, 25, "Unlocks the Geothermal Plant: built over a geothermal vent, it gives steady power day and night with no fuel.");
+        Add(Infirmary, "Infirmary", "Colony", 2, 20, "Unlocks the Infirmary: hurt colonists rest there and heal several times faster. Needs power and piped water.");
+        Add(Irrigation, "Irrigation", "Food", 2, 20, "Farms with a pipe under them draw water and yield up to 50% more.");
+        Add(CargoHarnesses, "Cargo Harnesses", "Logistics", 2, 15, "Colonists carry twice as much when hauling and harvesting by hand.");
+        Add(EarthUplink, "Earth Uplink", "Earth", 2, 15, "Earth can hold one more special offer open at a time, and offers last half again as long.");
 
+        // ------------------------------------------------ tier 3 (DNA samples)
+        Add(MechAutonomy, "Mech Autonomy", "Mechs", 3, 25, "Mech bays can be upgraded to level 2: mechs no longer need pilots. Worker mechs move and work faster; battle mechs can mount rocket pods.");
+        Stub("t3_walls", "Reinforced Walls", "Defense", 3, 20, "Stone walls can be upgraded to level 2 with refined stone: twice the health.");
+        Stub("t3_shield", "Shield Hardening", "Defense", 3, 30, "The Shield Generator can be upgraded to level 2: fewer, smaller weak spots at night.");
+        Stub("t3_scrubbers", "Air Scrubbers", "Environment", 3, 20, "Filters that burn raw stone to cut pollution.");
+        Stub("t3_capacitor", "Capacitors", "Power", 3, 20, "Capacitor: 10 batteries' worth of storage in one building.");
+        Stub(FastBelts, "Fast Belts", "Logistics", 3, 20, "Belts and loaders can be upgraded to level 2: 4 items a second.");
+        Stub("t3_deepdrills", "Deep Drills", "Industry", 3, 20, "Mines can be upgraded to level 2 (1.5x speed).");
         Stub("t3_empoles", "Electromagnetic Poles", "Power", 3, 25, "Poles with twice a transformer's reach. Needs alien remains.");
         Stub("t3_weather", "Weather Radar", "Defense", 3, 20, "Warns of weather anomalies and solar flares.");
 
-        Stub("t4_datacenter", "Data Center", "Power", 4, 30, "Huge storage: 4 capacitors and a fission cell.");
+        // ------------------------------------------------ tier 4 (Fission cells)
+        Add(MechMk3, "Mech Mk III", "Mechs", 4, 30, "Mech bays can be upgraded to level 3: worker mechs become Work Horses (half the power); battle mechs can mount a laser.", MechAutonomy);
         Stub("t4_fission", "Fission Reactor", "Power", 4, 35, "Big, clean, steady power.");
+        Stub("t4_datacenter", "Data Center", "Power", 4, 30, "Huge storage: 4 capacitors and a fission cell.");
         Stub(MagBelts, "Mag Belts", "Logistics", 4, 30, "Belts and loaders can be upgraded to level 3: 8 items a second.");
 
+        // ------------------------------------------------ tier 5 (Alien technology)
         Stub("t5_emp", "EMP Hardening", "Mechs", 5, 40, "Mechs shrug off the EMP scream.");
         Stub("t5_xenocore", "Xeno-crystal Cores", "Power", 5, 40, "Power from refined xeno-crystal.");
         Stub("t5_lineman", "Line-Man Depot", "Expedition", 5, 50, "Lay track toward the neighbouring Biosphere.");

@@ -39,6 +39,7 @@ public partial class Hud
         ("FOOD & WATER", new[] { Res.Water, Res.Food, Res.Grain, Res.Fruit, Res.Vegetables, Res.Meat, Res.Bread, Res.Pie, Res.JarredVeg, Res.Jerky }),
         ("RAW", new[] { Res.Stone, Res.Iron, Res.Copper, Res.Xeno, Res.Resin, Res.AlienRemains }),
         ("REFINED", new[] { Res.RefStone, Res.RefIron, Res.RefCopper, Res.RefXeno }),
+        ("EQUIPMENT", new[] { Res.Rifles }),
         ("RESEARCH", new[] { Res.Blueprints, Res.Schematics, Res.DnaSamples, Res.FissionCells, Res.AlienTech }),
     };
 
@@ -49,7 +50,7 @@ public partial class Hud
         Res.Resin => "Re", Res.RefStone => "St", Res.RefIron => "Fe", Res.RefCopper => "Cu", Res.RefXeno => "Xe",
         Res.AlienRemains => "AR", Res.Grain => "Gr", Res.Fruit => "Fr", Res.Vegetables => "Vg", Res.Meat => "Mt",
         Res.Bread => "Br", Res.Pie => "Pi", Res.JarredVeg => "Ja", Res.Jerky => "Je", Res.Blueprints => "Bp",
-        Res.Schematics => "Sc", Res.DnaSamples => "DN", Res.FissionCells => "Fi", Res.AlienTech => "AT",
+        Res.Schematics => "Sc", Res.DnaSamples => "DN", Res.FissionCells => "Fi", Res.AlienTech => "AT", Res.Rifles => "Ri",
         _ => "?",
     };
 

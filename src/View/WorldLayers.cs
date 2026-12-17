@@ -148,6 +148,22 @@ public partial class BuildingLayer : Node2D
                 if (b.UnderConstruction) DrawSiteBars(sim, b, rect);
                 continue;
             }
+            if (def.Type == BType.Landmine)
+            {
+                // A small buried disc; hollow while it waits to be re-armed.
+                var center = new Vector2(b.CenterX * T, b.CenterY * T);
+                if (b.UnderConstruction)
+                {
+                    DrawArc(center, 4.5f, 0, Mathf.Tau, 16, new Color(0.85f, 0.35f, 0.25f, 0.7f), 1.5f);
+                    DrawSiteBars(sim, b, rect);
+                }
+                else
+                {
+                    DrawCircle(center, 5, new Color(0.22f, 0.2f, 0.17f));
+                    DrawCircle(center, 2, new Color(0.95f, 0.3f, 0.2f));
+                }
+                continue;
+            }
             if (def.Type == BType.Transformer)
             {
                 var c = b.UnderConstruction ? new Color(0.5f, 0.5f, 0.6f, 0.5f) : new Color(0.45f, 0.55f, 0.75f);

@@ -374,6 +374,7 @@ public sealed partial class Simulation
                 break;
             case JobKind.Eat:
             case JobKind.Drink:
+            case JobKind.Equip:
                 if (j.Stage == 0 && source != null) source.Reserved.Add(j.Res, -j.Amount);
                 break;
         }
@@ -436,6 +437,9 @@ public sealed partial class Simulation
             case JobKind.Repair:
                 return RunWorkJob(c, target);
 
+            case JobKind.Equip:
+                if (u is not Colonist armed) { AbortJob(u); return false; }
+                return RunEquipJob(armed, target);
             case JobKind.Eat:
             case JobKind.Drink:
             {

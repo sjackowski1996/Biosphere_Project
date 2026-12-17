@@ -215,6 +215,7 @@ public sealed partial class Simulation
         UpdateEarth();
         UpdateRaidWaves();
         UpdateAliens();
+        UpdateMines();
         Cleanup();
         if (_pendingPiles.Count > 0) FlushPiles();
         UpdateStock();

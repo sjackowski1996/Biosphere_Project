@@ -64,6 +64,7 @@ public static class Palette
         Deposit.WildGrain => ResColor(Res.Grain),
         Deposit.WildFruit => new Color(0.95f, 0.35f, 0.60f), // berry pink: fruit orange reads as copper on the map
         Deposit.WildVeg => ResColor(Res.Vegetables),
+        Deposit.Vent => new Color(0.62f, 0.16f, 0.12f), // dark red: geothermal vent
         _ => Ground,
     };
 
@@ -115,6 +116,7 @@ public static class Palette
         Res.DnaSamples => new Color(0.40f, 0.95f, 0.70f),
         Res.FissionCells => new Color(0.95f, 0.90f, 0.35f),
         Res.AlienTech => new Color(0.95f, 0.40f, 0.85f),
+        Res.Rifles => new Color(0.62f, 0.58f, 0.48f),
         _ => Colors.White,
     };
 
