@@ -331,7 +331,7 @@ public partial class GameScreen : Node2D
     private const ulong InspectHoldMs = 250;
     public void TogglePipeOverlay() => PipeOverlayOn = !PipeOverlayOn;
 
-    /// <summary>Belt overlay (I): dims the map so belts, their arrows and the items on them stand out.</summary>
+    /// <summary>Belt overlay (F3): dims the map so belts, their arrows and the items on them stand out.</summary>
     public bool BeltOverlayOn { get; private set; }
     public void ToggleBeltOverlay() => BeltOverlayOn = !BeltOverlayOn;
     public bool BeltOverlayVisible => BeltOverlayOn
@@ -344,13 +344,13 @@ public partial class GameScreen : Node2D
     /// R: rotates the conveyor part being placed, or the selected one; otherwise drafts as before.
     /// Shift+R turns the other way.
     /// </summary>
-    public void RotateOrDraft(bool reverse)
+    /// <summary>R: turns the paste, the conveyor part in hand, or the selected conveyor part. (Drafting is F.)</summary>
+    public void Rotate(bool reverse)
     {
         int by = reverse ? -1 : 1;
         if (Pasting != null) { Pasting = reverse ? Pasting.RotatedClockwise().RotatedClockwise().RotatedClockwise() : Pasting.RotatedClockwise(); return; }
         if (BuildType is BType bt && BuildingDefs.Get(bt).Rotates) { PlaceDir = Simulation.RotateDir(PlaceDir, by); return; }
-        if (SelectedBuilding is { Alive: true } b && b.Def.Rotates) { Sim.Rotate(b, by); PlaceDir = b.Dir; return; }
-        ToggleDraft();
+        if (SelectedBuilding is { Alive: true } b && b.Def.Rotates) { Sim.Rotate(b, by); PlaceDir = b.Dir; }
     }
     public bool PipesVisible => PipeOverlayOn
         || (Pasting != null && Pasting.Parts.Exists(p => BuildingDefs.Get(p.Type).Layer == BuildLayer.Pipe))
@@ -613,10 +613,11 @@ public partial class GameScreen : Node2D
             case Key.J: SetTool(Tool.StartJob); return true;
             case Key.M: SetTool(Tool.Harvest); return true;
             case Key.Z: SetTool(Tool.Cancel); return true;
-            case Key.L: SetTool(Tool.ClearBelt); return true;
-            case Key.Y: _hud.ToggleLayoutBook(); return true;
+            case Key.B: SetTool(Tool.ClearBelt); return true;
+            case Key.L: _hud.ToggleLayoutBook(); return true;
             case Key.Tab: ToggleStaffOverlay(); return true;
-            case Key.F:
+            case Key.F: ToggleDraft(); return true;
+            case Key.Y:
                 if (CurrentTool == Tool.FarmPaint) { FarmTiles.Clear(); CurrentTool = Tool.Select; } else BeginFarmPaint();
                 return true;
             case Key.Enter:
@@ -639,20 +640,24 @@ public partial class GameScreen : Node2D
             case Key.Key1: SetSpeed(1); return true;
             case Key.Key2: SetSpeed(2); return true;
             case Key.Key3: SetSpeed(3); return true;
-            case Key.P: TogglePowerOverlay(); return true;
-            case Key.O: TogglePipeOverlay(); return true;
+            // Overlays live on the function keys: F1 power, F2 pipes, F3 belts, F4 staffing.
+            case Key.F1: TogglePowerOverlay(); return true;
+            case Key.F2: TogglePipeOverlay(); return true;
+            case Key.F3: ToggleBeltOverlay(); return true;
+            case Key.F4: ToggleStaffOverlay(); return true;
+            case Key.F10: _hud.ToggleHelp(); return true;
             case Key.U: _hud.ToggleRules(); return true;
             case Key.T: _hud.ToggleResearch(); return true;
             case Key.K: _hud.ToggleEarth(); return true;
-            case Key.R: RotateOrDraft(key.ShiftPressed); return true;
-            case Key.I: ToggleBeltOverlay(); return true;
-            case Key.B: _hud.ToggleBuildMenu(); return true;
-            case Key.F1: _hud.ToggleHelp(); return true;
+            case Key.R: Rotate(key.ShiftPressed); return true;
+            case Key.P: _hud.ToggleBuildMenu(); return true;
             case Key.Delete:
             case Key.X:
                 DeconstructSelected();
                 return true;
             case Key.Escape:
+                // Open windows close one at a time, newest first; only then does Esc cancel tools,
+                // clear the selection, and finally open the pause menu.
                 if (_hud.CloseTopPanel()) return true;
                 if (Pasting != null) CancelPaste();
                 else if (CurrentTool == Tool.FarmPaint) { FarmTiles.Clear(); CurrentTool = Tool.Select; }

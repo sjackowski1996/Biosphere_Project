@@ -4,7 +4,7 @@ using Godot;
 
 namespace Biosphere.View;
 
-/// <summary>Power overlay (P): pole coverage, wires and anything that isn't powered.</summary>
+/// <summary>Power overlay (F1): pole coverage, wires and anything that isn't powered.</summary>
 public partial class PowerOverlay : Node2D
 {
     private GameScreen _game;

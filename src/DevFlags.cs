@@ -22,7 +22,7 @@ namespace Biosphere;
 ///   --tool=gather|priority select a map tool (priority also paints a demo patch)
 ///   --focus=TYPE           centre the camera on the first building of a type
 ///   --harvest              order a hand-harvest zone on the nearest deposit (before --run)
-///   --staffing             turn on the Tab staffing overlay
+///   --staffing             turn on the staffing overlay (F4)
 ///   --pipes                turn on the pipe overlay
 ///   --inspect              show the hold-right-click tile info on the first harvest zone
 ///   --rules                open the colony rules panel
@@ -31,7 +31,7 @@ namespace Biosphere;
 ///   --research             add the A.R.C. and a Research Facility, pick a tech (before --run); --research-panel opens the panel
 ///   --radar                add a Radar Tower by the lander (before --run)
 ///   --hud=colonists|mechs|power|pollution|limits|res:Bread  open a HUD detail window
-///   --earth                add a launch pad and two special offers (before --run); --earth-panel opens the panel
+///   --earth                add two special offers (the lander is the launch pad) (before --run); --earth-panel opens the panel
 ///   --save=NAME            after setup and --run, write a save with this name
 ///   --load=NAME            open the title screen's newest save of this name instead of --autostart
 ///   --title=load|settings|delete  open a title screen panel (delete: the first save's delete confirm)
@@ -41,11 +41,11 @@ namespace Biosphere;
 ///   --mech-guard           after --run, give the battle mech a guard post a few tiles out from its bay
 ///   --select-mech=worker|battle  after --run, select that mech
 ///   --belts                research Conveyors and lay a demo line: loaders, a merger, a smart splitter, a smelter fed and emptied by belts (before --run)
-///   --belt-overlay         turn on the belt overlay (I)
+///   --belt-overlay         turn on the belt overlay (F3)
 ///   --build=TYPE           start placing a building (e.g. Belt); --dir=0-3 sets a conveyor part's facing
 ///   --copy                 copy the --belts demo line (Ctrl+C) and hold it beside the original, ready to paste
 ///   --paste                with --copy: paste it there too; --turn=N turns it N quarter turns first
-///   --layout-book[=save]   open the Layout Book (Y); save first keeps the --copy layout in it as "Sorting line"
+///   --layout-book[=save]   open the Layout Book (L); save first keeps the --copy layout in it as "Sorting line"
 ///   --tier2                max out tier 1, research most of tier 2, and build its buildings by the lander (before --run):
 ///                          Prototype Facility, Armory, Infirmary on pipes, Radar Tower, a geothermal plant on the nearest vent, a row of landmines
 ///   --sandbox              editor runs only: free build on and the F12 sandbox panel open in every game this session
@@ -138,7 +138,7 @@ public static class DevFlags
             {
                 var (bx, by) = _demoBeltOrigin;
                 game.DevCopy(bx, by, bx + 13, by + 9);
-                if (args.TryGetValue("turn", out var turns)) for (int k = 0; k < int.Parse(turns); k++) game.RotateOrDraft(false);
+                if (args.TryGetValue("turn", out var turns)) for (int k = 0; k < int.Parse(turns); k++) game.Rotate(false);
                 game.DevPasteAt(bx, by + 12);
                 game.JumpTo(bx + 8, by + 11);
                 if (args.ContainsKey("paste")) game.DevPlacePaste();
@@ -151,7 +151,7 @@ public static class DevFlags
             if (args.TryGetValue("build", out var buildType) && Enum.TryParse<BType>(buildType, true, out var bt))
             {
                 game.BeginBuild(bt);
-                if (args.TryGetValue("dir", out var dir)) for (int k = 0; k < int.Parse(dir); k++) game.RotateOrDraft(false);
+                if (args.TryGetValue("dir", out var dir)) for (int k = 0; k < int.Parse(dir); k++) game.Rotate(false);
             }
             if (args.ContainsKey("inspect"))
                 foreach (var b in game.Sim.Buildings)
@@ -236,9 +236,10 @@ public static class DevFlags
         Near(BType.Habitat, 6);
         NearB(BType.GroceryStore, 5);
         var farm = NearB(BType.Farm, 8);
+        sim.GrantTech(Techs.Drills);
         var mine = NearB(BType.Mine, 5);
         var smelter = NearB(BType.Smelter, 4);
-        var resin = NearB(BType.ResinHarvester, 5);
+        var resin = NearB(BType.Mine, 5);
         // A painted grain field in an irregular shape.
         var grain = sim.PlaceFarm(FertileBlob(sim, 22, 6), Crop.Grain);
         foreach (var b in new[] { farm, mine, smelter, resin, grain })
@@ -526,7 +527,7 @@ public static class DevFlags
 
     private static void DemoEarth(Simulation sim)
     {
-        PlaceAround(sim, BType.LaunchPad, 6);
+        // The lander is the launch pad now: no pad to place.
         var o = sim.MakeOffer(0);
         o.Accepted = true;
         sim.Offers.Add(o);

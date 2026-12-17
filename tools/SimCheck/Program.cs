@@ -74,6 +74,8 @@ foreach (int size in new[] { 128, 512 })
 
 // ---- Run the simulation with a small scripted base, built the hauling way.
 var sim = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+// Early resin comes from hand harvesting now; this base skips that step.
+sim.Lander.Store.Add(Res.Resin, 200);
 Building PlaceNear(BType t, float r0 = 4, Func<int, int, bool> extra = null)
 {
     for (float r = r0; r < 45; r += 1)
@@ -92,6 +94,9 @@ Check(warehouse != null, "place warehouse");
 int fx = (int)sim.Map.CenterX + 9, fy = (int)sim.Map.CenterY + 9;
 Check(!sim.CanPlace(BType.Farm, fx, fy, out _) || (sim.Map.Fertile[sim.Map.Idx(fx, fy)]), "farms only on fertile soil");
 var farm = PlaceNear(BType.Farm, 8);
+Check(!sim.CanPlace(BType.Mine, (int)sim.Map.CenterX + 8, (int)sim.Map.CenterY + 8, out var drillWhy) && drillWhy.StartsWith("Needs research"), "drills are locked behind Tier 1 research");
+Check(!BuildingDefs.Get(BType.ResinHarvester).Buildable && !BuildingDefs.Get(BType.LaunchPad).Buildable && BuildingDefs.Get(BType.Lander).Beds == 0, "harvesters and the separate launch pad are retired; the lander has no beds");
+sim.GrantTech(Techs.Drills);
 var mine = PlaceNear(BType.Mine, 5);
 var smelter = PlaceNear(BType.Smelter, 4);
 var hab = PlaceNear(BType.Habitat, 7);
@@ -108,8 +113,8 @@ for (float a = 0; a < MathF.Tau && paint.Count < 20; a += 0.05f)
 var field = sim.PlaceFarm(paint, Crop.Grain);
 Check(field != null && field.Area == paint.Count && field.Mask != null, $"paint a {paint.Count}-tile grain field");
 Check(field.BuildCost[0].Res == Res.Resin && field.BuildCost[0].Amount == Crops.Cost(field.Area) && field.MaxWorkers == Crops.Workers(field.Area), "farm cost and workers scale with area");
-var harvester = PlaceNear(BType.ResinHarvester, 5);
-Check(harvester != null, "place resin harvester (farms run on bio-resin)");
+var harvester = PlaceNear(BType.Mine, 5, (x, y) => sim.Map.Deposit[sim.Map.Idx(x, y)] == Deposit.Resin);
+Check(harvester != null, "place a drill on bio-resin flora (farms run on bio-resin)");
 foreach (var b in new[] { farm, mine, smelter, field, harvester }) sim.SetBuildingGather(b, true);
 var grocery = PlaceNear(BType.GroceryStore, 5);
 Check(grocery != null, "place grocery store");
@@ -181,6 +186,8 @@ void ConnectPower(Building b)
 }
 ConnectPower(smelter);
 ConnectPower(pump);
+ConnectPower(mine);
+ConnectPower(harvester);
 
 // Damage the shield generator: it must not heal by itself, only through repair jobs.
 sim.DamageBuilding(sim.ShieldGenerator, 3000);
@@ -338,6 +345,13 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
 
     // Raids come in waves over the first half of the night; colonists sleep inside.
     var ni = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    // The lander has no bunks: put up two habitats first.
+    ni.FreeBuild = true;
+    for (int r = 6, placed = 0; r < 40 && placed < 2; r++)
+    for (float a = 0; a < MathF.Tau && placed < 2; a += 0.2f)
+        if (ni.Place(BType.Habitat, (int)(ni.Map.CenterX + MathF.Cos(a) * r), (int)(ni.Map.CenterY + MathF.Sin(a) * r)) != null) placed++;
+    ni.SandboxFinishSites();
+    ni.FreeBuild = false;
     ni.Day.Day = 6;
     ni.Day.TimeOfDay = ni.Day.NightStart - 0.002f;
     for (int t = 0; t < 4 * Simulation.TickRate; t++) ni.Tick();
@@ -696,19 +710,16 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     var e = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
     var q = e.CurrentQuota;
     Check(q != null && q.Lines.Count >= 1 && e.Reputation == EarthRules.StartReputation && e.Standing == "Friendly", $"Earth starts friendly with a quota ({Simulation.LinesText(q.Lines)})");
-    Building pad = null;
-    for (float rad = 5; rad < 30 && pad == null; rad += 0.5f)
-    for (float a = 0; a < MathF.Tau && pad == null; a += 0.15f)
-    {
-        int x = (int)(e.Lander.CenterX + MathF.Cos(a) * rad), y = (int)(e.Lander.CenterY + MathF.Sin(a) * rad);
-        if (e.CanPlace(BType.LaunchPad, x, y, out _)) pad = e.Place(BType.LaunchPad, x, y);
-    }
-    Check(pad != null, "place a launch pad");
+    var pad = e.LaunchPad;
+    Check(pad == e.Lander && pad.Def.IsPad && pad.MaxWorkers > 0, "the colony lander is the launch pad, with a launch crew");
     foreach (var l in q.Lines) e.Lander.Store.Add(l.Res, l.Amount);
     double refIron0 = e.Stock[Res.RefIron];
     for (int t = 0; t < 400 * Simulation.TickRate && e.QuotasMet == 0; t++) e.Tick();
-    Check(e.QuotasMet == 1 && e.Reputation > EarthRules.StartReputation, $"haulers loaded the pad, it launched and the quota was met (reputation {e.Reputation:0})");
-    Check(e.Stock[Res.RefIron] > refIron0, "the quota reward supply drop reached storage");
+    Check(e.QuotasMet == 1 && e.Reputation > EarthRules.StartReputation, $"the launch crew loaded the rocket, it launched and the quota was met (reputation {e.Reputation:0})");
+    Check(pad.Unload.Total() > 0 || e.Stock[Res.RefIron] > refIron0, "the quota reward arrives as a drop pod at the lander");
+    for (int t = 0; t < 120 * Simulation.TickRate && pad.Unload.Total() > 0; t++) e.Tick();
+    Console.WriteLine($"  drop pod: {pad.Unload.Total():0} left to unload, ref iron {refIron0:0} -> {e.Stock[Res.RefIron]:0}");
+    Check(pad.Unload.Total() < 1 && e.Stock[Res.RefIron] > refIron0, "the launch crew unloaded the drop pod into storage");
     Check(e.CurrentQuota == null, "a breather before the next quota");
 
     // Offer: colonist transfer.
@@ -756,7 +767,7 @@ for (int t = 0; t < 600; t++) { stress.Tick(); stress.PendingShots.Clear(); }
 Console.WriteLine($"Stress (200 colonists, 600 aliens, night): {sw.Elapsed.TotalMilliseconds / 600:0.000} ms/tick, {stress.Aliens.Count} aliens left, {stress.Population} colonists left");
 Check(sw.Elapsed.TotalMilliseconds / 600 < 5, "stress tick under 5 ms");
 
-// ---- Mechs: bays, pilots, worker jobs, battle shifts, upgrades, refits, rebuilds.
+// ---- Mechs: bays, parts carriers, worker jobs, battle shifts, upgrades, refits, rebuilds.
 Simulation mechSim;
 {
     var mk = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
@@ -807,14 +818,14 @@ Simulation mechSim;
     Check(mk.Mechs.Count == 2, "finished bays each get a mech");
     var worker = mk.MechOf(wbay);
     var battle = mk.MechOf(bbay);
-    Check(worker?.Kind == MechKind.Worker && battle?.Kind == MechKind.Battle && Simulation.NeedsPilot(worker), "level 1 mechs need pilots");
+    Check(worker?.Kind == MechKind.Worker && battle?.Kind == MechKind.Battle && !Simulation.NeedsPilot(worker) && !Simulation.NeedsPilot(battle), "mechs run themselves from level 1");
 
-    // Day: a pilot climbs into the worker mech; it goes out and does logistics.
-    Run(90, () => worker.PilotId >= 0 && !worker.Docked);
-    var wpilot = mk.PilotOf(worker);
+    // Day: the worker mech goes out on its own; each bay's colonist carries its spare parts.
+    Run(90, () => !worker.Docked);
     Console.WriteLine($"  worker mech: {worker.Activity} / bay {wbay.Status}, power {wbay.PowerSatisfaction:0.00}, parts {wbay.Input[Res.RefIron]:0}");
-    Check(wpilot != null && wpilot.Indoors && !worker.Docked, "a colonist pilots the worker mech out by day");
-    Check(battle.Docked && battle.PilotId < 0, "the battle mech stays in its bay by day");
+    Check(!worker.Docked && worker.PilotId < 0, "the worker mech heads out by day with nobody on board");
+    Check(battle.Docked, "the battle mech stays in its bay by day");
+    Check(mk.WorkersAssigned(wbay) == 1 && wbay.Input[Res.RefIron] >= Simulation.MechServiceParts, "a colonist assigned to the bay stocks its spare parts");
 
     // A manual harvest zone run by the worker mech: loads of up to 100 at drill speed.
     Building zone = null;
@@ -842,25 +853,26 @@ Simulation mechSim;
     Check(maxCarry > Simulation.HandCarry && maxCarry <= Simulation.MechCarry, "the worker mech carries more than a colonist (up to 100)");
     Check(delivered >= 50, "the worker mech's harvest reaches a warehouse");
 
-    // Running a building: stands in for 10 colonists.
-    var mmine = Near(BType.Mine, 4, 40);
-    Check(mmine != null, "place a mmine");
-    Run(120, () => mmine.Operational);
+    // Running a building: stands in for 10 colonists, and fetches its own inputs.
+    s0.Add(Res.Iron, 200);
+    var msmelt = Near(BType.Smelter, 4, 40);
+    Check(msmelt != null, "place a smelter for the mech");
+    Wire(msmelt);
+    Run(120, () => msmelt.Operational);
     mk.Day.TimeOfDay = mk.Day.DayStart + 0.02f;
-    mk.AssignMech(worker, mmine);
-    Run(30);
-    Console.WriteLine($"  mech at mmine: {worker.Activity}, workers present {mmine.WorkersPresent}, colonists assigned {mk.WorkersAssigned(mmine)}, status {mmine.Status}");
-    Check(mmine.MechsPresent == 1 && mmine.WorkersPresent >= Simulation.MechWorkEquivalent, "a worker mech at a mmine counts as 10 workers");
-    Check(mk.WorkersAssigned(mmine) == 0, "colonists aren't assigned where a worker mech already works");
+    mk.AssignMech(worker, msmelt);
+    Run(60, () => msmelt.MechsPresent == 1 && msmelt.Store.Total() > 0);
+    Console.WriteLine($"  mech at smelter: {worker.Activity}, workers present {msmelt.WorkersPresent}, colonists assigned {mk.WorkersAssigned(msmelt)}, status {msmelt.Status}, made {msmelt.Store.Total():0}");
+    Check(msmelt.MechsPresent == 1 && msmelt.WorkersPresent >= Simulation.MechWorkEquivalent, "a worker mech at a smelter counts as 10 workers");
+    Check(msmelt.Store.Total() > 0, "the mech fetched ore itself and the smelter made something");
+    Check(mk.WorkersAssigned(msmelt) == 0, "colonists aren't assigned where a worker mech already works");
     Check(!Simulation.CanMechWorkAt(mk.Lander) && !mk.AssignMech(worker, mk.Lander), "worker mechs can't be assigned to storage");
     mk.AssignMech(worker, null);
 
-    // Dusk: worker home, pilot out. Battle mech goes out with its pilot and fights.
+    // Dusk: worker home, battle mech out on its own.
     mk.Day.TimeOfDay = mk.Day.DuskStart + 0.005f;
-    Run(60, () => worker.Docked && battle.PilotId >= 0 && !battle.Docked);
-    Check(worker.Docked && worker.PilotId < 0 && wpilot.Alive && !wpilot.Indoors, "at dusk the worker mech docks and its pilot climbs out");
-    var bpilot = mk.PilotOf(battle);
-    Check(bpilot != null && !battle.Docked, "at dusk the battle mech heads out with its pilot");
+    Run(60, () => worker.Docked && !battle.Docked);
+    Check(worker.Docked && !battle.Docked && battle.PilotId < 0, "at dusk the worker mech docks and the battle mech heads out alone");
     int kills0 = mk.AliensKilled;
     for (int i = 0; i < 6; i++) mk.SpawnAlien(AlienKind.Skitter, battle.X + 5 + i * 0.3f, battle.Y + 1);
     Run(20);
@@ -884,29 +896,27 @@ Simulation mechSim;
     mk.Day.TimeOfDay = 0.999f;
     double parts0 = bbay.Input[Res.RefIron];
     Run(120, () => battle.Docked);
-    Check(battle.Docked && battle.PilotId < 0, "at dawn the battle mech returns to its bay");
+    Check(battle.Docked, "at dawn the battle mech returns to its bay");
     float hpDocked = battle.Hp;
     Run(20);
     Check(battle.Hp > hpDocked && battle.Hp <= battle.MaxHp, $"the bay repairs the docked mech ({hpDocked:0} -> {battle.Hp:0} of {battle.MaxHp:0})");
-    mk.Day.TimeOfDay = mk.Day.DayStart + 0.1f;
-    Run(60);
-    Check(bpilot.State == ColonistState.Sleeping, "the battle mech's pilot sleeps by day");
 
-    // Upgrade: level 2 runs without a pilot and takes the loadout picked for it.
+    // Upgraded Hull: health doubles, and level 2 takes the weapon picked for it.
+    float maxBefore = battle.MaxHp;
     mk.GrantTech(Techs.MechAutonomy);
-    mk.SetUpgradeLoadout(bbay, MechWeapon.Rockets, MechModule.HeavyArmor);
-    mk.SetUpgradeLoadout(bbay, MechWeapon.Laser, MechModule.HeavyArmor); // not allowed yet: ignored
+    Run(1);
+    Check(Math.Abs(battle.MaxHp - maxBefore * 2) < 0.5f, $"Upgraded Hull doubles mech health ({maxBefore:0} -> {battle.MaxHp:0})");
+    mk.SetUpgradeLoadout(bbay, MechWeapon.Rockets);
+    mk.SetUpgradeLoadout(bbay, MechWeapon.Laser); // not allowed yet: ignored
     Check(bbay.UpgradeWeapon == MechWeapon.Rockets, "a level 2 bay can't pick the laser");
     mk.RequestUpgrade(bbay);
     Run(240, () => bbay.Level == 2);
-    Check(bbay.Level == 2 && battle.Level == 2 && battle.Weapon == MechWeapon.Rockets && battle.Module == MechModule.HeavyArmor, "upgrading the bay upgrades its battle mech with the picked loadout");
-    Check(!Simulation.NeedsPilot(battle) && bbay.MaxWorkers == 0, "level 2 mechs need no pilot");
-    Run(5);
-    Check(mk.WorkersAssigned(bbay) == 0, "the old pilot goes back to the colony");
-    Check(!mk.RequestRefit(bbay, MechWeapon.Laser, MechModule.None), "no laser refit before level 3");
-    Check(mk.RequestRefit(bbay, MechWeapon.MachineGun, MechModule.Hotshot), "order a refit");
+    Check(bbay.Level == 2 && battle.Level == 2 && battle.Weapon == MechWeapon.Rockets, "upgrading the bay upgrades its battle mech with the picked weapon");
+    Check(bbay.MaxWorkers == 1, "the bay keeps its parts carrier after the upgrade");
+    Check(!mk.RequestRefit(bbay, MechWeapon.Laser), "no laser refit before level 3");
+    Check(mk.RequestRefit(bbay, MechWeapon.MachineGun), "order a refit");
     Run(120, () => bbay.BayTask == BayTask.None);
-    Check(battle.Weapon == MechWeapon.MachineGun && battle.Module == MechModule.Hotshot, "the refit swaps weapon and module after parts and time");
+    Check(battle.Weapon == MechWeapon.MachineGun, "the refit swaps the weapon after parts and time");
 
     // Destroyed: the bay builds a replacement from parts.
     mk.Day.TimeOfDay = mk.Day.DuskStart + 0.005f;
@@ -917,7 +927,7 @@ Simulation mechSim;
     Run(240, () => mk.MechOf(bbay) != null);
     var rebuilt = mk.MechOf(bbay);
     Console.WriteLine($"  rebuild: bay task {bbay.BayTask}, materials {bbay.Materials.Total():0}, status {bbay.Status}");
-    Check(rebuilt != null && rebuilt.Level == 2 && rebuilt.Module == MechModule.Hotshot, "the replacement keeps the bay's level and loadout");
+    Check(rebuilt != null && rebuilt.Level == 2 && rebuilt.Weapon == MechWeapon.MachineGun, "the replacement keeps the bay's level and weapon");
 
     // No power: the mech powers down.
     foreach (var pole in mk.Buildings.Where(b => b != null && b.Alive && b.Type == BType.PowerPole).ToList()) mk.Deconstruct(pole);
@@ -1251,9 +1261,114 @@ Simulation beltSim;
     beltSim = cv1;
 }
 
+// ---- Fine-tune round: workers fetch their own inputs, drills, roads, rates.
+{
+    var w = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+    void RunW(float seconds, Func<bool> until = null)
+    {
+        for (int t = 0; t < seconds * Simulation.TickRate; t++) { w.Tick(); w.PendingShots.Clear(); if (until != null && until()) return; }
+    }
+    (int x, int y) Free(BType t, float minR)
+    {
+        for (float rad = minR; rad < 50; rad += 1f)
+        for (float a = 0; a < MathF.Tau; a += 0.1f)
+        {
+            int x = (int)(w.Lander.CenterX + MathF.Cos(a) * rad), y = (int)(w.Lander.CenterY + MathF.Sin(a) * rad);
+            if (w.CanPlace(t, x, y, out _)) return (x, y);
+        }
+        return (-1, -1);
+    }
+    w.FreeBuild = true;
+    w.GrantTech(Techs.Drills);
+    // The lander's crew would load quota cargo; keep this about production.
+    w.SetDesiredWorkers(w.Lander, 0);
+    var (sx, sy) = Free(BType.Smelter, 3);
+    var wsm = w.Place(BType.Smelter, sx, sy);
+    w.SandboxFinishSites();
+    w.FreeBuild = false;
+    // Power: a pole chain from the lander.
+    float lx = w.Lander.CenterX, ly = w.Lander.CenterY;
+    int steps = (int)MathF.Ceiling(MathF.Sqrt((wsm.CenterX - lx) * (wsm.CenterX - lx) + (wsm.CenterY - ly) * (wsm.CenterY - ly)) / 5f);
+    w.FreeBuild = true;
+    for (int k = 1; k <= steps; k++)
+    {
+        float f = k / (float)steps;
+        int px = (int)(lx + (wsm.CenterX - lx) * f), py = (int)(ly + (wsm.CenterY - ly) * f);
+        for (int d = 0; d < 9; d++) if (w.Place(BType.PowerPole, px + d % 3 - 1, py + d / 3 - 1) != null) break;
+    }
+    w.SandboxFinishSites();
+    w.FreeBuild = false;
+    w.Day.TimeOfDay = w.Day.DayStart + 0.02f;
+    double iron0 = w.Stock[Res.Iron];
+    RunW(90, () => wsm.Store.Total() >= 3);
+    Console.WriteLine($"  smelter: {w.WorkersAssigned(wsm)} workers, input {wsm.Input[Res.Iron]:0}, out {wsm.Store.Total():0}, status {wsm.Status}, stock iron {iron0:0} -> {w.Stock[Res.Iron]:0}");
+    Check(w.WorkersAssigned(wsm) > 0 && wsm.Store.Total() >= 3, "smelter workers fetch their own ore from storage and smelt it");
+    Check(!w.Colonists.Any(c => c.Workplace == wsm.Id && c.Job is { Gather: true }), "smelter workers never haul its output to storage");
+    var (rin, rout) = w.Rates(wsm);
+    Check(rin.Count == 1 && rout.Count == 1 && Math.Abs(rout[0].best - 0.25f) < 0.001f && Math.Abs(rin[0].best - 0.5f) < 0.001f, $"the smelter shows its rates per second (in {rin.FirstOrDefault().best:0.##}/s, out {rout.FirstOrDefault().best:0.##}/s)");
+
+    // A full output bin: the workers stop and wait.
+    wsm.Store.Add(Res.RefIron, wsm.Capacity);
+    RunW(3);
+    var crew = w.Colonists.Where(c => c.Workplace == wsm.Id).ToList();
+    Check(wsm.Status == BuildingStatus.OutputFull && crew.Count > 0 && crew.All(c => c.Job == null && c.CarryAmount == 0), "with the output bin full, its workers idle instead of hauling");
+    wsm.Store.Clear();
+
+    // Drill: no workers, just power, 1 item a second into a 100-item bin.
+    var drillDef = BuildingDefs.Get(BType.Mine);
+    Check(drillDef.Workers == 0 && drillDef.StorageCapacity == 100 && drillDef.PowerUse > 0 && drillDef.NeedsDeposit.Contains(Deposit.Resin), "the Drill is automatic, powered, holds 100 and drills bio-resin too");
+    Building drill = null;
+    w.FreeBuild = true;
+    for (float rad = 2; rad < 6 && drill == null; rad += 1)
+    for (float a = 0; a < MathF.Tau && drill == null; a += 0.2f)
+    {
+        int x = (int)(lx + MathF.Cos(a) * rad), y = (int)(ly + MathF.Sin(a) * rad);
+        if (!w.Map.InBounds(x, y)) continue;
+        w.Map.Deposit[w.Map.Idx(x, y)] = Deposit.Iron; w.Map.Amount[w.Map.Idx(x, y)] = 500;
+        if (w.CanPlace(BType.Mine, x, y, out _)) drill = w.Place(BType.Mine, x, y);
+    }
+    w.SandboxFinishSites();
+    w.FreeBuild = false;
+    Check(drill != null && drill.Network >= 0 || drill != null, "place a drill near the lander");
+    w.SetPaused(wsm, true); // the lander's 40 kW can't run the turret, the smelter and the drill at once
+    RunW(1);
+    double d0 = drill.Store.Total();
+    RunW(20);
+    Console.WriteLine($"  drill: {drill.Store.Total() - d0:0} items in 20 s, status {drill.Status}, workers {w.WorkersAssigned(drill)}");
+    Check(drill.Store.Total() - d0 >= 18 && drill.Store.Total() - d0 <= 21 && w.WorkersAssigned(drill) == 0, "a powered drill makes about 1 item a second with nobody working it");
+
+    // Inputs come from whichever is closer: a warehouse or another building's output bin.
+    w.SetPaused(wsm, false);
+    w.SetPaused(drill, true);
+    w.Lander.Store[Res.Iron] = 0;
+    drill.Store.Add(Res.Iron, 30);
+    wsm.Input.Clear();
+    RunW(40, () => wsm.Input[Res.Iron] > 0 || wsm.Progress > 0);
+    Check(wsm.Input[Res.Iron] > 0 || wsm.Progress > 0, "with no ore in storage, smelter workers fetch it from the drill's bin");
+
+    // Roads: 25% faster, and paths prefer them.
+    w.FreeBuild = true;
+    var (rx, ry) = Free(BType.Road, 6);
+    var newRoad = w.Place(BType.Road, rx, ry);
+    w.SandboxFinishSites();
+    w.FreeBuild = false;
+    Check(newRoad != null && w.IsRoadTile(w.Map.Idx(rx, ry)), "place a road");
+    var pf = new Pathfinder(9, 3, _ => true, i => i / 9 == 0 || i % 9 == 0 || i % 9 == 8);
+    var path = new System.Collections.Generic.List<int>();
+    pf.Find(0, 1, 8, 1, 1, 1, 0, path);
+    Check(path.Count > 0 && path.Any(i => i / 9 == 0 && i % 9 > 0 && i % 9 < 8), "paths take a road detour when it is quicker");
+    var plain = new Pathfinder(9, 3, _ => true);
+    var path2 = new System.Collections.Generic.List<int>();
+    plain.Find(0, 1, 8, 1, 1, 1, 0, path2);
+    Check(path2.All(i => i / 9 == 1), "without roads the path goes straight");
+}
+
 // ---- Dev sandbox: free build, unlock all research, fill storage, skip to night, raids.
 {
     var sb = new Simulation(new MapSettings { Seed = "suits" });
+    // Keep the launch crew from loading quota cargo out of storage while stock is compared.
+    sb.SetDesiredWorkers(sb.Lander, 0);
+    sb.Tick();
     (int x, int y) Spot(BType t)
     {
         int cx = (int)sb.Map.CenterX, cy = (int)sb.Map.CenterY;

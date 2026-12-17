@@ -9,11 +9,11 @@ namespace Biosphere.Sim;
 /// </summary>
 public sealed partial class Simulation
 {
-    // Manual harvesting (placeholders). A drill with a full crew makes 1 item every 3 s.
+    // Manual harvesting (placeholders). A drill makes 1 item a second.
     public const int HandCarry = 10;                  // colonists carry this much before a warehouse trip
-    public const float HandHarvestSeconds = 12f;      // per item, per colonist: slower than a drill
+    public const float HandHarvestSeconds = 6f;       // per item, per colonist: six colonists keep up with one drill
     public const int MechCarry = 100;                 // worker mechs: per harvest load and per hauling trip
-    public const float MechHarvestSeconds = 3f;       // drill speed
+    public const float MechHarvestSeconds = 1f;       // drill speed (1 item a second)
 
     // Ground piles decay: a share per second plus a small fixed amount.
     private const float PileDecayShare = 0.004f, PileDecayFlat = 0.03f;

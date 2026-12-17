@@ -43,7 +43,7 @@ public partial class Hud : CanvasLayer
     private PanelContainer _help, _pauseMenu, _gameOver;
     private Label _gameOverText;
     private Button _beltButton;
-    private Button _powerButton, _pipeButton, _draftButton, _planButton, _startAllButton;
+    private Button _powerButton, _pipeButton, _staffButton, _draftButton, _planButton, _startAllButton;
     private readonly List<(Tool tool, Button button)> _toolButtons = new();
     private Label _brushLabel;
 
@@ -75,7 +75,61 @@ public partial class Hud : CanvasLayer
         BuildGameOver();
         BuildSandbox();
         BuildLayoutBook();
+        RegisterWindows();
         Refresh(RefreshInterval);
+    }
+
+    // ================================================================== windows: Esc and right-click close them
+
+    private readonly List<(Control panel, Action close)> _windows = new();
+    private readonly Dictionary<Control, long> _openedAt = new();
+    private long _openSeq;
+
+    /// <summary>Every pop-up window, with how to close it. Esc and right-click close the newest one first.</summary>
+    private void RegisterWindows()
+    {
+        void Reg(Control p, Action close)
+        {
+            if (p == null) return;
+            _windows.Add((p, close));
+            p.VisibilityChanged += () => { if (p.Visible) _openedAt[p] = ++_openSeq; };
+            if (p.Visible) _openedAt[p] = ++_openSeq;
+        }
+        Reg(_pauseMenu, TogglePauseMenu);
+        Reg(_help, ToggleHelp);
+        Reg(_rules, ToggleRules);
+        Reg(_research, ToggleResearch);
+        Reg(_earth, ToggleEarth);
+        Reg(_resWindow, () => { _resWindow.Visible = false; _resShown = Res.Count; });
+        Reg(_detail, CloseDetail);
+        Reg(_limits, CloseLimits);
+        Reg(_layoutBook, ToggleLayoutBook);
+        Reg(_sandbox, ToggleSandbox);
+        Reg(_settingsPanel, _settingsPanel.Close);
+        Reg(_saveLoad, _saveLoad.Close);
+    }
+
+    /// <summary>Whether any pop-up window is open.</summary>
+    public bool AnyWindowOpen()
+    {
+        foreach (var (p, _) in _windows) if (p.Visible) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// Right-click anywhere closes the newest open window, the same as Esc. With no window
+    /// open, a right-click on the selection panel closes that panel.
+    /// </summary>
+    public override void _Input(InputEvent e)
+    {
+        if (e is not InputEventMouseButton { ButtonIndex: MouseButton.Right, Pressed: true }) return;
+        if (Sim.IsGameOver && _gameOver != null && _gameOver.Visible) return;
+        if (CloseTopPanel()) { GetViewport().SetInputAsHandled(); return; }
+        if (_infoPanel.Visible && _infoPanel.GetGlobalRect().HasPoint(_infoPanel.GetGlobalMousePosition()))
+        {
+            _game.ClearSelection();
+            GetViewport().SetInputAsHandled();
+        }
     }
 
     // ================================================================== build menu
@@ -146,7 +200,8 @@ public partial class Hud : CanvasLayer
 
     /// <summary>
     /// Every player order in one compact grid: gather, priority, planning and
-    /// Start Job, repair, harvest, cancel, plus the map overlays and drafting.
+    /// Start Job, repair, harvest, cancel, plus drafting. Overlays sit in their own
+    /// column on F1-F4; copy (Ctrl+C), layouts (L) and clear belt (B) are hotkeys.
     /// </summary>
     private void BuildOrders(HBoxContainer dock)
     {
@@ -157,11 +212,11 @@ public partial class Hud : CanvasLayer
         var title = Ui.Label("ORDERS", Ui.SmallFont, Palette.Accent);
         title.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         head.AddChild(title);
-        _draftButton = SmallButton("Draft (R)", _game.ToggleDraft, "Draft the selected colonists, or everyone if none are selected. Drafted colonists stop working and fight.");
+        _draftButton = SmallButton("Draft (F)", _game.ToggleDraft, "Draft the selected colonists, or everyone if none are selected. Drafted colonists stop working and fight.");
         head.AddChild(_draftButton);
         v.AddChild(head);
 
-        var grid = new GridContainer { Columns = 4 };
+        var grid = new GridContainer { Columns = 3 };
         grid.AddThemeConstantOverride("h_separation", 4);
         grid.AddThemeConstantOverride("v_separation", 4);
         v.AddChild(grid);
@@ -178,15 +233,13 @@ public partial class Hud : CanvasLayer
             _toolButtons.Add((tool, b));
         }
         ToolButton(Tool.Gather, "Gather (G)",
-            "Drag over tiles or click a building: items in its output bin get hauled to the nearest warehouse with space. Standing order.");
+            "Drag over tiles or click a building: items in its output bin get hauled to the nearest warehouse with space. Standing order. (A building's own workers never haul its output.)");
         ToolButton(Tool.Ungather, "Clear (C)", "Clear gather marks: drag or click to remove them.");
         ToolButton(Tool.Harvest, "Harvest (M)",
             "Harvest by hand: drag over bio-resin, stone, iron or copper deposits (or water to fish). Each tile gets one colonist who picks it by hand, carries up to 10 " +
-            "and takes them to the nearest warehouse that accepts them. Slower than a drill. Click the zone to add or remove workers.");
+            "and takes them to the nearest warehouse that accepts them. Six colonists keep up with one drill. Click the zone to add or remove workers.");
         ToolButton(Tool.Cancel, "Cancel (Z)",
             "Drag over tiles to cancel every order there: harvest zones, gather marks, plans and construction (full refund), upgrades and repairs.");
-        ToolButton(Tool.ClearBelt, "Clear belt (L)",
-            "Drag over jammed belts: everything on them is dumped beside them and haulers take it to the nearest warehouse that accepts it. What doesn't fit rots on the ground.");
         ToolButton(Tool.Repair, "Repair (E)",
             "Drag over or click damaged buildings. The crew hauls repair materials and restores 25% health per step. Nothing repairs itself.");
         _planButton = Add(SmallButton("Plan (V)", _game.TogglePlanMode,
@@ -211,17 +264,25 @@ public partial class Hud : CanvasLayer
         prio.AddChild(SmallButton("+", () => _game.SetPriorityBrush(_game.PriorityBrush + 1), "Higher brush priority (+)"));
         prio.CustomMinimumSize = new Vector2(98, 0);
         grid.AddChild(prio);
-        Add(SmallButton("Staff (Tab)", _game.ToggleStaffOverlay, "Staffing overlay: workers assigned / maximum on every building."));
-        _powerButton = Add(SmallButton("Power (P)", _game.TogglePowerOverlay, "Power overlay: pole coverage and unpowered buildings"));
-        _powerButton.ToggleMode = true;
-        _pipeButton = Add(SmallButton("Pipes (O)", _game.TogglePipeOverlay, "Show the underground pipe network"));
-        _pipeButton.ToggleMode = true;
-        _beltButton = Add(SmallButton("Belts (I)", _game.ToggleBeltOverlay, "Belt overlay: dims the map so conveyor belts, their direction and the items on them stand out."));
-        _beltButton.ToggleMode = true;
-        ToolButton(Tool.Copy, "Copy (Ctrl+C)",
-            "Copy an area: drag over buildings, belts, power poles and pipes (or click one building). The copy follows the mouse: click to paste it as construction sites " +
-            "(or plans in Plan mode), R to turn it. Ctrl+V picks the last copy up again.");
-        Add(SmallButton("Layouts (Y)", ToggleLayoutBook, "Layout Book: keep copied layouts and paste them in any game, on any biosphere."));
+
+        // Overlays: their own column, on the function keys.
+        dock.AddChild(new VSeparator());
+        var view = new VBoxContainer();
+        view.AddThemeConstantOverride("separation", 4);
+        dock.AddChild(view);
+        view.AddChild(Ui.Label("VIEW", Ui.SmallFont, Palette.Accent));
+        Button Toggle(string text, Action on, string tip)
+        {
+            var b = SmallButton(text, on, tip);
+            b.ToggleMode = true;
+            b.CustomMinimumSize = new Vector2(84, 0);
+            view.AddChild(b);
+            return b;
+        }
+        _powerButton = Toggle("Power F1", _game.TogglePowerOverlay, "Power overlay: pole coverage and unpowered buildings.");
+        _pipeButton = Toggle("Pipes F2", _game.TogglePipeOverlay, "Show the underground pipe network.");
+        _beltButton = Toggle("Belts F3", _game.ToggleBeltOverlay, "Belt overlay: dims the map so conveyor belts, their direction and the items on them stand out.");
+        _staffButton = Toggle("Staff F4", _game.ToggleStaffOverlay, "Staffing overlay: workers assigned / maximum on every building (Tab works too).");
     }
 
     // ================================================================== farm painting
@@ -338,16 +399,27 @@ public partial class Hud : CanvasLayer
         {
             bool afford = Sim.Stock.Has(def.Cost);
             bool unlocked = Sim.FreeBuild || Sim.IsUnlocked(def.Type);
-            button.Modulate = !unlocked ? new Color(1, 1, 1, 0.3f) : afford ? Colors.White : new Color(1, 1, 1, 0.45f);
-            button.Disabled = !unlocked;
-            string text = !unlocked ? $"{def.Name}\n" + (Sim.TierUnlocked(def.RequiresTier) ? $"research: {Techs.Get(def.RequiresTech)?.Name}" : $"opens with tier {def.RequiresTier}") : Sim.FreeBuild ? $"{def.Name}\nfree (sandbox)" : def.PaintedZone ? $"{def.Name}\npaint fields" : $"{def.Name}\n{CostText(def.Cost)}";
+            // Unresearched buildings don't show at all until their research is done.
+            if (button.Visible != unlocked) button.Visible = unlocked;
+            if (!unlocked) continue;
+            button.Modulate = afford ? Colors.White : new Color(1, 1, 1, 0.45f);
+            button.Disabled = false;
+            string text = Sim.FreeBuild ? $"{def.Name}\nfree (sandbox)" : def.PaintedZone ? $"{def.Name}\npaint fields" : $"{def.Name}\n{CostText(def.Cost)}";
             if (button.Text != text) button.Text = text;
             bool active = def.PaintedZone ? _game.CurrentTool == Tool.FarmPaint : _game.BuildType == def.Type;
             if (button.ButtonPressed != active) { button.ToggleMode = true; button.SetPressedNoSignal(active); }
         }
+        // A tab with nothing researched in it yet stays hidden too.
+        foreach (var (cat, tabButton) in _tabButtons)
+        {
+            bool any = false;
+            foreach (var (def, button) in _buildButtons) if (def.Category == cat && button.Visible) { any = true; break; }
+            if (tabButton.Visible != any) tabButton.Visible = any;
+        }
         _powerButton.SetPressedNoSignal(_game.PowerOverlayOn);
         _pipeButton.SetPressedNoSignal(_game.PipeOverlayOn);
         _beltButton.SetPressedNoSignal(_game.BeltOverlayOn);
+        _staffButton.SetPressedNoSignal(_game.StaffOverlay);
         foreach (var (tool, button) in _toolButtons) button.SetPressedNoSignal(_game.CurrentTool == tool);
         _planButton.SetPressedNoSignal(_game.PlanMode);
         Ui.Set(_brushLabel, _game.PriorityBrush.ToString());
@@ -358,8 +430,8 @@ public partial class Hud : CanvasLayer
         _startAllButton.Disabled = plans == 0;
         bool anyDrafted = Sim.Colonists.Exists(c => c.Drafted);
         string draftText = _game.SelectedColonists.Count > 0
-            ? (_game.SelectedColonists.Exists(c => !c.Drafted) ? "Draft selected (R)" : "Release selected (R)")
-            : anyDrafted ? "Release all (R)" : "Draft all (R)";
+            ? (_game.SelectedColonists.Exists(c => !c.Drafted) ? "Draft selected (F)" : "Release selected (F)")
+            : anyDrafted ? "Release all (F)" : "Draft all (F)";
         if (_draftButton.Text != draftText) _draftButton.Text = draftText;
     }
 
@@ -447,7 +519,7 @@ public partial class Hud : CanvasLayer
             _info.AddChild(row);
         }
 
-        if (b.Type == BType.LaunchPad && !b.UnderConstruction)
+        if (b.Def.IsPad && !b.UnderConstruction)
         {
             var row = new HBoxContainer();
             row.AddThemeConstantOverride("separation", 6);
@@ -560,7 +632,7 @@ public partial class Hud : CanvasLayer
                 var list = new List<Colonist>();
                 foreach (var c in Sim.Colonists) if (c.Alive && c.Bed == b.Id && !c.Drafted) list.Add(c);
                 Sim.SetDrafted(list, true);
-            }, "Wake everyone who sleeps here and draft them. Press R to release them."));
+            }, "Wake everyone who sleeps here and draft them. Press F to release them."));
         if (b.Type == BType.HarvestZone)
             actions.AddChild(Ui.Button("Cancel zone (Del)", _game.DeconstructSelected, "Stop harvesting here. Workers drop what they carry at a warehouse."));
         if (def.Buildable)
@@ -601,8 +673,8 @@ public partial class Hud : CanvasLayer
                     : !Sim.IsResearched(tech) ? $"Upgrade needs research: {Techs.Get(tech)?.Name}" : $"Upgrade: {CostText(next)}";
                 if (upgrade.Text != text) upgrade.Text = text;
                 upgrade.TooltipText = "Orders an upgrade: materials are hauled here, then the crew works on it. It keeps running meanwhile.\n" +
-                    (def.MechBay == MechKind.Worker ? "Upgrades the mech too. Level 2: no pilot, 1.5x work and move speed. Level 3: Work Horse, half the power."
-                    : def.MechBay == MechKind.Battle ? "Upgrades the mech too, with the loadout picked above. Level 2: no pilot, rocket pods. Level 3: laser."
+                    (def.MechBay == MechKind.Worker ? "Upgrades the mech too. Level 2: 1.5x work and move speed, carries 150. Level 3: Work Horse, half the power."
+                    : def.MechBay == MechKind.Battle ? "Upgrades the mech too, with the weapon picked above. Level 2: 25% faster, rocket pods. Level 3: laser."
                     : "Level 2: 1.5x speed. Level 3: 2x speed (smelter: unlocks xeno-crystal refining).");
             }
         };
@@ -722,6 +794,26 @@ public partial class Hud : CanvasLayer
         return sb.Length == 0 ? "empty" : sb.ToString();
     }
 
+    /// <summary>"In 0.5 iron/s · Out 0.25 refined iron/s", now and at full staff and power.</summary>
+    private string RatesText(Building b)
+    {
+        var (ins, outs) = Sim.Rates(b);
+        if (ins.Count == 0 && outs.Count == 0) return null;
+        static string Part(List<(Res res, float now, float best)> list, bool best)
+        {
+            var parts = new List<string>();
+            foreach (var (res, now, top) in list) parts.Add($"{(best ? top : now):0.##} {ResInfo.Name(res).ToLowerInvariant()}/s");
+            return string.Join(", ", parts);
+        }
+        var sb = new StringBuilder("Now: ");
+        if (ins.Count > 0) sb.Append($"in {Part(ins, false)} · ");
+        sb.Append($"out {Part(outs, false)}");
+        sb.Append("\nFull speed: ");
+        if (ins.Count > 0) sb.Append($"in {Part(ins, true)} · ");
+        sb.Append($"out {Part(outs, true)}");
+        return sb.ToString();
+    }
+
     private string ContentsText(Building b)
     {
         var def = b.Def;
@@ -732,10 +824,15 @@ public partial class Hud : CanvasLayer
             string what = def.IsWarehouse ? "Stored" : def.HasOutputBin ? "Output bin" : def.IsShop ? "On the shelves" : "Water";
             sb.Append($"{what} ({b.Store.Total():0}/{b.Capacity}): {InvText(b.Store)}");
         }
-        if ((!b.Input.IsEmpty || b.CurrentRecipe is { In.Length: > 0 } || def.BurnsFuel) && b.Type is not (BType.LaunchPad or BType.Arc))
+        if ((!b.Input.IsEmpty || b.CurrentRecipe is { In.Length: > 0 } || def.BurnsFuel) && !def.IsPad && b.Type != BType.Arc)
             sb.Append(sb.Length > 0 ? "\n" : "").Append($"Inputs on hand: {InvText(b.Input)}");
-        if (b.Type == BType.LaunchPad)
-            sb.Append(sb.Length > 0 ? "\n" : "").Append($"Cargo ({b.Input.Total():0}/{EarthRules.PadCapacity}): {InvText(b.Input)}" + (b.Cooldown > 0 ? $"\nRocket back in {b.Cooldown:0} s" : ""));
+        if (def.IsPad)
+        {
+            sb.Append(sb.Length > 0 ? "\n" : "").Append($"Rocket cargo ({b.Input.Total():0}/{EarthRules.PadCapacity}): {InvText(b.Input)}" + (b.Cooldown > 0 ? $"\nRocket back in {b.Cooldown:0} s" : ""));
+            if (b.Unload.Total() >= 1) sb.Append($"\nDrop pod to unload: {InvText(b.Unload)}");
+        }
+        string rates = RatesText(b);
+        if (rates != null) sb.Append(sb.Length > 0 ? "\n" : "").Append(rates);
         if (b.Type == BType.Arc)
             sb.Append(sb.Length > 0 ? "\n" : "").Append($"Research items on hand: {InvText(b.Input)}");
         var need = Sim.MaterialsTarget(b);
@@ -817,7 +914,7 @@ public partial class Hud : CanvasLayer
             string gear = c.Armed ? $"\nArmed with a rifle ({Simulation.RifleDamage:0} damage, range {Simulation.RifleRange:0})" : "\nNo rifle (an Armory makes them)";
             string cot = c.Patient >= 0 && Sim.GetBuilding(c.Patient) is { } inf ? $"\nPatient at the {inf.Def.Name.ToLowerInvariant()}" : "";
             Ui.Set(job, $"Workplace: {work} · Bed: {bed}{task}{carry}{gear}{cot}");
-            string text = c.Drafted ? "Release to work (R)" : "Draft (R)";
+            string text = c.Drafted ? "Release to work (F)" : "Draft (F)";
             if (draft.Text != text) draft.Text = text;
         };
     }
@@ -1038,7 +1135,7 @@ public partial class Hud : CanvasLayer
 
     private void BuildHints()
     {
-        var l = Ui.Label("G gather · Q priority · F farm · M harvest · Z cancel · L clear belt · V plan · J start · E repair · Tab staff · U rules · T research · K Earth · O pipes · I belts · P power · Ctrl+C/V copy area · Y layouts · hold RMB inspect · R draft (rotates belt parts) · F1 help",
+        var l = Ui.Label("G gather · Q priority · M harvest · Z cancel · V plan · J start · E repair · F draft · Y farm · P build menu · U rules · T research · K Earth · F1 power · F2 pipes · F3 belts · F4 staff · Ctrl+C/V copy · L layouts · B clear belt · R rotate · Esc/RMB close windows · F10 help",
             Ui.SmallFont, Palette.TextDim);
         l.AddThemeColorOverride("font_outline_color", Colors.Black);
         l.AddThemeConstantOverride("outline_size", 4);
@@ -1067,17 +1164,20 @@ public partial class Hud : CanvasLayer
         v.AddChild(Ui.Label("How to play this prototype", Ui.TitleFont, Palette.Accent));
         var text = Ui.Label(
             "Goal: keep the shield generator and at least one colonist alive.\n\n" +
-            "Day: colonists farm, mine, smelt and haul. Place buildings from the build menu (bottom left). " +
-            "Mines go on ore, resin harvesters on purple flora. Smelters, pumps and turrets need power: " +
-            "place power poles (yellow squares show coverage) linked back to the lander or a generator.\n\n" +
+            "Day: colonists do the work early on: they harvest by hand (M), haul, smelt, farm and build. Place buildings from the build menu (bottom left, P). " +
+            "Research Drills (tier 1) to mine ore and bio-resin automatically. Drills, smelters, pumps and turrets need power: " +
+            "place power poles (yellow squares show coverage, F1) linked back to the lander or a generator. Buildings you haven't researched don't show in the build menu yet.\n\n" +
+            "Workers: colonists assigned to a building fetch the inputs it needs themselves, from storage or another building's bin, whichever is closer. " +
+            "They never haul its output away: mark it for Gather (G), staff a warehouse nearby, or unload it onto a belt. When the output bin is full they wait. " +
+            "Each building's panel shows its input and output per second. Roads make everyone walk 25% faster, and people take them when they can.\n\n" +
             "Logistics: the stockpile column on the right counts only what is in warehouses (and water tanks): each bar is stored vs. room. Click an item to see how much was made and spent each day. Production buildings fill a small " +
             "output bin. Mark them with Gather (G) so the crew hauls the items to the nearest warehouse with space, " +
             "or staff a warehouse: its workers gather from bins nearby. Construction sites, upgrades and repairs get their " +
             "materials hauled in first, then the crew works on a timer. Paint priority 1-10 with Q to decide what gets done first. " +
             "All orders sit in the Orders grid (bottom dock, right of the build menu). Planning mode (V) lays out outlines only; Start Job (J) has them built. " +
             "Damaged buildings, the shield generator included, only get fixed when you give the Repair order (E).\n\n" +
-            "Before you have powered harvesters and drills, use Harvest by hand (M) on deposits: one colonist per tile, carrying 10 at a time. " +
-            "Cancel orders (Z) removes harvest zones, gather marks, plans, sites, upgrades and repairs under the box. Tab shows staffing on every building. " +
+            "Before you have drills, use Harvest by hand (M) on deposits: one colonist per tile, carrying 10 at a time; six of them keep up with a drill. " +
+            "Cancel orders (Z) removes harvest zones, gather marks, plans, sites, upgrades and repairs under the box. F4 (or Tab) shows staffing on every building. " +
             "When warehouses are full, items are dropped on the ground and rot away over time.\n\n" +
             "Food: farms need fertile soil (dark loam, thickest by water). A field is tilled, planted, grows for a day, then gives one big harvest; " +
             "short staff while it grows shrinks the batch. Fish from the shore with Harvest by hand (M) on water: slow, but it never runs out. " +
@@ -1086,35 +1186,35 @@ public partial class Hud : CanvasLayer
             "and eating there lifts morale, which speeds up work and walking. Colony rules (U) forbid any food or drink.\n\n" +
             "Water: colonists can't walk on water. Early on, build a well near water and staff it; colonists drink from it. " +
             "Later, put a pump on the shore (or at the end of a road built out over the water), pipe it to a water tank and to " +
-            "drink stations. Colonists walk to drink stations to drink; tank water alone can't be drunk. Pipes run underground: show them with O.\n\n" +
-            "Dusk: tremors warn that a raid is coming. Build a Radar Tower to know how many aliens to expect. Colonists head to bed and sleep inside (draft them with R, or from a habitat's panel).\n\n" +
+            "drink stations. Colonists walk to drink stations to drink; tank water alone can't be drunk. Pipes run underground: show them with F2.\n\n" +
+            "Dusk: tremors warn that a raid is coming. Build a Radar Tower to know how many aliens to expect. Colonists head to bed and sleep inside a Habitat (the lander has no bunks). Draft them with F, or from a habitat's panel.\n\n" +
             "Night: the shield's weak spots (orange) open and aliens come in waves through the first half of the night toward the shield generator. " +
-            "Turrets fire on their own. Press R to draft colonists, select them (drag a box) and right-click to place them. " +
+            "Turrets fire on their own. Press F to draft colonists, select them (drag a box) and right-click to place them. " +
             "They shoot anything within 7 tiles. Walls make aliens stop and chew.\n\n" +
-            "Dawn: the weak spots seal and aliens outside retreat. Release your soldiers (R) so they get back to work. " +
+            "Dawn: the weak spots seal and aliens outside retreat. Release your soldiers (F) so they get back to work. " +
             "Colonists can never cross the shield.\n\n" +
             "Pollution from mines, smelters and burners makes raids bigger. Click Colonists, Mechs, Power or Pollution in the top bar for a closer look. A warehouse's Storage limits set which items it takes and how many.\n\n" +
-            "Earth (K): the director sets quotas. Build a Launch Pad; haulers load what the quota needs and it launches on its own. " +
+            "Earth (K): the director sets quotas. The colony lander is your launch pad: its crew (set its workers) loads what the quota needs and it launches on its own; they also unload Earth's drop pods. " +
             "Meeting quotas raises reputation and brings supply drops and, now and then, limited-time special offers. Low reputation suspends aid, " +
             "and a missed quota at very low reputation gets the shield's power cut for a night.\n\n" +
             "Research (T): build The A.R.C. and a Research Facility. Colonists turn bio-resin into Blueprints; gather them to a warehouse and haulers " +
             "carry them to the A.R.C. for the tech you picked. Max out a tier to open the next. The Stable, the Transformer and building upgrades need research.\n\n" +
-            "Mechs (research Worker Mechs / Battle Mechs): each bay holds one mech and powers it day and night; haulers keep it stocked with refined iron for upkeep and repairs " +
-            "(no power or no parts powers it down). Level 1 mechs need a colonist pilot. Worker mechs work by day: click one, then right-click a building to run it (10 colonists' worth) " +
+            "Mechs (research Worker Mechs / Battle Mechs): each bay holds one mech and powers it day and night; its parts carrier keeps it stocked with refined iron for upkeep and repairs " +
+            "(no power or no parts powers it down). Mechs run themselves; one colonist per bay carries its spare parts until a belt feeds the bay through a Loader. Worker mechs work by day: click one, then right-click a building to run it (10 colonists' worth) " +
             "or a harvest zone to drill it; otherwise they haul 100 at a time, build and repair. Battle mechs fight at night: right-click to set a guard post, even outside the shield.\n\n" +
             "Conveyors (research Conveyors): belts carry one lane of items, 2 a second. Drag to lay a line; it follows the mouse round one corner. " +
-            "R rotates a single piece while placing it, or the selected belt part (with nothing like that in hand, R still drafts). " +
+            "R rotates a single piece while placing it, or the selected belt part. " +
             "Belts connect to buildings through Loaders, anywhere along a building's edge: arrow into the building loads it from the belt behind, arrow away unloads its output (or a warehouse's stock) onto the belt in front. " +
             "Haulers only gather from a building with an unloading loader once its bin is three-quarters full. A Splitter turns one belt into up to three (left, front, right); a Merger turns up to three into one, taking turns; " +
             "a Smart Splitter has a rule on each output (any item, one item, everything else, overflow, nothing). Underground Belts (two facing the same way, up to 5 tiles apart) let lines cross. " +
-            "Jammed? Pause a splitter or merger from its panel to stop the line, and use Clear belt (L) to dump what is on belts for haulers to put away. Belt overlay: I.\n\n" +
-            "Hold right-click on any tile to see what's there: soil, deposits, pipes, items on the ground. Ctrl+C copies: drag a box over buildings, belts, power poles and pipes (or press it with a building selected), then click to paste, R to turn. Ctrl+V picks the copy up again. Y opens the Layout Book, which keeps layouts for every game.\n\n" +
+            "Jammed? Pause a splitter or merger from its panel to stop the line, and use Clear belt (B) to dump what is on belts for haulers to put away. Belt overlay: F3.\n\n" +
+            "Hold right-click on any tile to see what's there: soil, deposits, pipes, items on the ground. Ctrl+C copies: drag a box over buildings, belts, power poles and pipes (or press it with a building selected), then click to paste, R to turn. Ctrl+V picks the copy up again. L opens the Layout Book, which keeps layouts for every game. Esc or right-click closes windows, newest first; with none open, Esc opens the pause menu.\n\n" +
             "Camera: WASD/arrows to pan (Shift for fast), mouse wheel to zoom, middle mouse to drag, H to jump home.",
             Ui.FontSize);
         text.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         text.CustomMinimumSize = new Vector2(600, 0);
         v.AddChild(text);
-        v.AddChild(Ui.Button("Close (F1)", ToggleHelp));
+        v.AddChild(Ui.Button("Close (F10)", ToggleHelp));
         _help = CenterPanel(v);
     }
 
@@ -1133,7 +1233,7 @@ public partial class Hud : CanvasLayer
         v.AddChild(Ui.Button("Save game", () => OpenSub(_saveLoad, () => _saveLoad.Open(SaveLoadPanel.PanelMode.Save)), "Save to a named slot (F5 quick saves)"));
         v.AddChild(Ui.Button("Load game", () => OpenSub(_saveLoad, () => _saveLoad.Open(SaveLoadPanel.PanelMode.Load)), "Load or delete saves (F9 quick loads)"));
         v.AddChild(Ui.Button("Settings", () => OpenSub(_settingsPanel, _settingsPanel.Open)));
-        v.AddChild(Ui.Button("Help (F1)", () => { TogglePauseMenu(); ToggleHelp(); }));
+        v.AddChild(Ui.Button("Help (F10)", () => { TogglePauseMenu(); ToggleHelp(); }));
         v.AddChild(new HSeparator());
         v.AddChild(Ui.Button("Restart this Biosphere", () => ConfirmLeave("Restart this Biosphere from landfall?", "Restart", _game.RequestRestart)));
         v.AddChild(Ui.Button("Quit to title", () => ConfirmLeave("Quit to the title screen?", "Quit to title", _game.RequestExitToMenu)));
@@ -1174,17 +1274,20 @@ public partial class Hud : CanvasLayer
         _pauseMenu.Visible = true;
     }
 
-    /// <summary>Esc with a menu open: closes the topmost one. Returns false if nothing was open.</summary>
+    /// <summary>Esc or right-click with a window open: closes the newest one. Returns false if nothing was open.</summary>
     public bool CloseTopPanel()
     {
-        if (_saveLoad.Visible) { _saveLoad.Close(); return true; }
-        if (SandboxOpen) { ToggleSandbox(); return true; }
-        if (LayoutBookOpen) { ToggleLayoutBook(); return true; }
-        if (CloseStatWindows()) return true;
-        if (_settingsPanel.Visible) { _settingsPanel.Close(); return true; }
-        if (_help.Visible) { ToggleHelp(); return true; }
-        if (_pauseMenu.Visible) { TogglePauseMenu(); return true; }
-        return false;
+        Action close = null;
+        long newest = long.MinValue;
+        foreach (var (p, c) in _windows)
+        {
+            if (!p.Visible) continue;
+            long at = _openedAt.TryGetValue(p, out long t) ? t : 0;
+            if (at > newest) { newest = at; close = c; }
+        }
+        if (close == null) return false;
+        close();
+        return true;
     }
 
     /// <summary>Esc with nothing else to cancel: opens the pause menu.</summary>

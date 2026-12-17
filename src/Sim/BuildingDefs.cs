@@ -196,6 +196,8 @@ public sealed class BuildingDef
     public bool ColonistsOnly;
     /// <summary>Only one may exist.</summary>
     public bool Unique;
+    /// <summary>Ships cargo to Earth and takes Earth's drop pods (the Colony Lander, and the old Launch Pad).</summary>
+    public bool IsPad;
     /// <summary>Conveyor parts: placed facing a direction (R rotates while placing).</summary>
     public bool Rotates;
     /// <summary>Belts, splitters and filter splitters: they carry items tile to tile.</summary>
@@ -254,9 +256,10 @@ public static class BuildingDefs
         Add(new BuildingDef
         {
             Type = BType.Lander, Name = "Colony Lander", Short = "LANDER", Category = "Colony",
-            Description = "The ship you arrived in. Small reactor, power coverage, a few bunks, and your first warehouse. Its tanks hold the landing water supply (colonists drink here) until you build wells.",
-            W = 3, H = 3, Buildable = false, MaxHp = 1500, PowerGen = 40, SupplyRadius = 6.5f, WireReach = 10, Beds = 6,
-            BlocksColonists = true, IsWarehouse = true, StorageCapacity = 1200, Workers = 2, DrinkSource = true,
+            Description = "The ship you arrived in, and your launch pad for Earth. Small reactor and power coverage, your first warehouse, and the landing water supply (colonists drink here until you build wells). No bunks: build a Habitat. " +
+                          "Its workers only load quota cargo into the rocket and unload Earth's drop pods into storage.",
+            W = 3, H = 3, Buildable = false, MaxHp = 1500, PowerGen = 40, SupplyRadius = 6.5f, WireReach = 10,
+            BlocksColonists = true, IsWarehouse = true, StorageCapacity = 1200, Workers = 2, DrinkSource = true, IsPad = true,
             RepairCost = new[] { C(Res.Iron, 30), C(Res.Copper, 10) },
         });
         Add(new BuildingDef
@@ -285,9 +288,9 @@ public static class BuildingDefs
         Add(new BuildingDef
         {
             Type = BType.Kitchen, Name = "Kitchen", Short = "KTCH", Category = "Colony",
-            Description = "Cooks raw food into prepared food: 2 raw make 1 prepared, which fills three times as much and lifts morale. Raw food is hauled in from warehouses. Needs power and 2 cooks.",
+            Description = "Cooks raw food into prepared food: 2 raw make 1 prepared, which fills three times as much and lifts morale. The 2 cooks fetch raw food from storage themselves. Cooking stays a people job: mechs can't work here. Needs power.",
             W = 2, H = 2, Cost = new[] { C(Res.Stone, 25), C(Res.Iron, 10), C(Res.Copper, 5) }, BuildWork = 14, MaxHp = 250,
-            Workers = 2, PowerUse = 15, StorageCapacity = 20, BlocksColonists = true,
+            Workers = 2, PowerUse = 15, StorageCapacity = 20, BlocksColonists = true, ColonistsOnly = true,
             Recipes = new[]
             {
                 new Recipe { Name = "Bread", In = new[] { C(Res.Grain, 2) }, Out = new[] { C(Res.Bread, 1) }, Time = 6 },
@@ -299,7 +302,7 @@ public static class BuildingDefs
         Add(new BuildingDef
         {
             Type = BType.Stable, Name = "Stable", Short = "STBL", Category = "Colony",
-            Description = $"Livestock. Eats {Stables.GrainPerDay} grain a day (hauled in) and gives a batch of up to {Stables.MeatBatch} meat once a day. " +
+            Description = $"Livestock. Eats {Stables.GrainPerDay} grain a day (its workers fetch it) and gives a batch of up to {Stables.MeatBatch} meat once a day. " +
                           "Short staff or missing grain shrinks the batch. Needs the Animal Husbandry research.",
             W = 3, H = 3, Cost = new[] { C(Res.Stone, 30), C(Res.Resin, 20), C(Res.Iron, 10) }, BuildWork = 18, MaxHp = 300,
             Workers = 2, StorageCapacity = Stables.MeatBatch + 10, Pollution = 0.05f, BlocksColonists = true,
@@ -317,7 +320,7 @@ public static class BuildingDefs
         Add(new BuildingDef
         {
             Type = BType.Road, Name = "Road", Short = "", Category = "Logistics",
-            Description = "A walkway. Can be built out over water, starting from the shore, to reach pump spots. Drag to place a line.",
+            Description = "A walkway: colonists and mechs walk 25% faster on it and take roads when they can. Can be built out over water, starting from the shore, to reach pump spots. Drag to place a line.",
             W = 1, H = 1, Cost = new[] { C(Res.Stone, 2) }, BuildWork = 1.5f, MaxHp = 100, Placement = Placement.RoadRule,
         });
 
@@ -326,7 +329,7 @@ public static class BuildingDefs
         {
             Type = BType.Belt, Name = "Conveyor Belt", Short = "", Category = "Logistics",
             Description = "Carries items one way, one lane, 2 items a second. Connect it to buildings with Loaders, and split or merge lines with Splitters and Mergers. " +
-                          "Drag to place a line (it follows the drag); R rotates a single piece. Colonists walk over belts and aliens ignore them. Belt overlay: I.",
+                          "Drag to place a line (it follows the drag); R rotates a single piece. Colonists walk over belts and aliens ignore them. Belt overlay: F3.",
             W = 1, H = 1, Cost = new[] { C(Res.RefIron, 1), C(Res.Resin, 1) }, BuildWork = 0.6f, MaxHp = 60,
             Rotates = true, Carries = true, RequiresTech = Techs.Conveyors, UpgradeWork = 1f,
             UpgradeCost = new[]
@@ -384,9 +387,10 @@ public static class BuildingDefs
         Add(new BuildingDef
         {
             Type = BType.LaunchPad, Name = "Launch Pad", Short = "PAD", Category = "Logistics",
-            Description = "Ships cargo to Earth. Haulers load what the current quota (and any accepted special offers) still needs, up to 200 items. It launches on its own once everything is loaded, or press Launch. The rocket needs 90 s to come back. Supply drops land here.",
+            Description = "Ships cargo to Earth. Its workers load what the current quota (and any accepted special offers) still needs, up to 200 items, and unload drop pods. It launches on its own once everything is loaded, or press Launch. " +
+                          "(Older colonies only: the Colony Lander is the launch pad now.)",
             W = 3, H = 3, Cost = new[] { C(Res.Stone, 40), C(Res.Iron, 25), C(Res.Copper, 10) }, BuildWork = 20, MaxHp = 400,
-            BlocksColonists = true, Unique = true,
+            BlocksColonists = true, Unique = true, Buildable = false, Workers = 2, IsPad = true,
         });
 
         // ------------------------------------------------------------ production
@@ -399,17 +403,18 @@ public static class BuildingDefs
         });
         Add(new BuildingDef
         {
-            Type = BType.Mine, Name = "Mine", Short = "MINE", Category = "Production",
-            Description = "Digs stone, iron, copper or xeno-crystal from the deposit underneath into a small bin (20). Needs 3 workers.",
-            W = 2, H = 2, Cost = new[] { C(Res.Iron, 20), C(Res.Stone, 10) }, BuildWork = 12, MaxHp = 250,
-            Workers = 3, Pollution = 0.08f, StorageCapacity = 20,
-            NeedsDeposit = new[] { Deposit.Stone, Deposit.Iron, Deposit.Copper, Deposit.Xeno },
-            Recipes = new[] { new Recipe { Name = "Extract", Time = 3 } },
+            Type = BType.Mine, Name = "Drill", Short = "DRILL", Category = "Production",
+            Description = "Automatic: no workers, just power. Drills stone, iron, copper, xeno-crystal or bio-resin from the deposit or flora underneath at 1 item a second into a 100-item bin. " +
+                          "Mark it for Gather (G), staff a warehouse nearby, or unload it onto a belt with a Loader.",
+            W = 2, H = 2, Cost = new[] { C(Res.Iron, 20), C(Res.Stone, 10), C(Res.Copper, 5) }, BuildWork = 12, MaxHp = 250,
+            Workers = 0, PowerUse = 15, Pollution = 0.08f, StorageCapacity = 100, RequiresTech = Techs.Drills,
+            NeedsDeposit = new[] { Deposit.Stone, Deposit.Iron, Deposit.Copper, Deposit.Xeno, Deposit.Resin },
+            Recipes = new[] { new Recipe { Name = "Drill", Time = 1 } },
         });
         Add(new BuildingDef
         {
-            Type = BType.ResinHarvester, Name = "Resin Harvester", Short = "RESN", Category = "Production",
-            Description = "Taps native flora for bio-resin (fuel, power poles, farms). Place on purple flora. Needs 2 workers.",
+            Type = BType.ResinHarvester, Name = "Resin Harvester", Short = "RESN", Category = "Production", Buildable = false,
+            Description = "Retired: the Drill does this now. Older saves turn their harvesters into drills.",
             W = 2, H = 2, Cost = new[] { C(Res.Iron, 10), C(Res.Stone, 5) }, BuildWork = 8, MaxHp = 150,
             Workers = 2, Pollution = 0.03f, StorageCapacity = 20,
             NeedsDeposit = new[] { Deposit.Resin },
@@ -418,9 +423,9 @@ public static class BuildingDefs
         Add(new BuildingDef
         {
             Type = BType.Smelter, Name = "Smelter", Short = "SMLT", Category = "Production",
-            Description = "Refines stone, iron and copper. Ore is hauled in from warehouses; output waits in a small bin. Level 3 can refine xeno-crystal. Needs power and 2 workers.",
+            Description = "Refines stone, iron and copper. Heavy work: 4 workers (or one worker mech) fetch ore from storage or a nearby bin and keep the furnace going; output waits in a small bin. Level 3 can refine xeno-crystal. Needs power.",
             W = 2, H = 2, Cost = new[] { C(Res.Stone, 40), C(Res.Iron, 10) }, BuildWork = 15, MaxHp = 300,
-            Workers = 2, PowerUse = 25, Pollution = 0.12f, StorageCapacity = 20, UpgradeWork = 20,
+            Workers = 4, PowerUse = 25, Pollution = 0.12f, StorageCapacity = 20, UpgradeWork = 20,
             Recipes = new[]
             {
                 new Recipe { Name = "Refined iron", In = new[] { C(Res.Iron, 2) }, Out = new[] { C(Res.RefIron, 1) }, Time = 4 },
@@ -462,7 +467,7 @@ public static class BuildingDefs
         {
             Type = BType.PrototypeFacility, Name = "Prototype Facility", Short = "PROTO", Category = "Research",
             Description = "Colonists turn Blueprints into Schematics, the tier 2 research item. Opens once tier 1 is maxed out. Only colonists can work here, and you can only have one. " +
-                          "Haulers bring Blueprints from warehouses; mark it for Gather (G) so the Schematics reach storage and then the A.R.C. Moderate power.",
+                          "Its workers fetch Blueprints from storage; mark it for Gather (G) so the Schematics reach storage and then the A.R.C. Moderate power.",
             W = 3, H = 2, Cost = new[] { C(Res.RefStone, 20), C(Res.RefIron, 25), C(Res.RefCopper, 15) }, BuildWork = 22, MaxHp = 300,
             Workers = 4, PowerUse = 30, StorageCapacity = 20, BlocksColonists = true, ColonistsOnly = true, Unique = true, UpgradeWork = 25,
             RequiresTier = 2,
@@ -494,7 +499,7 @@ public static class BuildingDefs
         Add(new BuildingDef
         {
             Type = BType.Pipe, Name = "Pipe", Short = "", Category = "Water",
-            Description = "Carries water between pumps, tanks, drink stations and buildings that need water. Runs underground, under buildings and roads; nobody walks around it. Show it with the pipe overlay (O). Drag to place a line.",
+            Description = "Carries water between pumps, tanks, drink stations and buildings that need water. Runs underground, under buildings and roads; nobody walks around it. Show it with the pipe overlay (F2). Drag to place a line.",
             W = 1, H = 1, Cost = new[] { C(Res.Iron, 1) }, BuildWork = 1f, MaxHp = 60, Layer = BuildLayer.Pipe, Placement = Placement.PipeRule,
             IsFluid = true,
         });
@@ -517,7 +522,7 @@ public static class BuildingDefs
         Add(new BuildingDef
         {
             Type = BType.BiomassBurner, Name = "Biomass Burner", Short = "BURN", Category = "Power",
-            Description = "Burns bio-resin (hauled in from warehouses) for 120 kW. Runs day and night but pollutes heavily, which draws raids.",
+            Description = "Burns bio-resin (haulers bring it from warehouses) for 120 kW. Runs day and night but pollutes heavily, which draws raids.",
             W = 2, H = 2, Cost = new[] { C(Res.Iron, 15), C(Res.Stone, 10) }, BuildWork = 10, MaxHp = 200,
             PowerGen = 120, FuelRes = Res.Resin, Pollution = 0.35f,
         });
@@ -602,8 +607,8 @@ public static class BuildingDefs
         {
             Type = BType.WorkerBay, Name = "Worker Mech Bay", Short = "W-BAY", Category = "Mechs",
             Description = "Home of one worker mech: powers it all the time, keeps its spare parts (refined iron) and repairs it after each shift. " +
-                          "The mech works by day. Right-click a building with the mech selected to put it to work there (it does the work of about 10 colonists); " +
-                          "otherwise it hauls, builds and repairs. Level 1 needs a colonist pilot. Mechs can't do research.",
+                          "The mech runs itself and works by day. Right-click a building with the mech selected to put it to work there (it does the work of about 10 colonists); " +
+                          "otherwise it hauls, builds and repairs. One colonist keeps the bay stocked with parts until a belt feeds it through a Loader. Mechs can't do research.",
             W = 2, H = 2, Cost = new[] { C(Res.RefIron, 30), C(Res.RefCopper, 20) }, BuildWork = 20, MaxHp = 450,
             Workers = 1, PowerUse = 20, BlocksColonists = true, MechBay = MechKind.Worker, UpgradeWork = 20,
             RequiresTech = Techs.WorkerMechs,
@@ -618,8 +623,8 @@ public static class BuildingDefs
         {
             Type = BType.BattleBay, Name = "Battle Mech Bay", Short = "B-BAY", Category = "Mechs",
             Description = "Home of one battle mech: powers it all the time, keeps its spare parts (refined iron) and repairs it after each shift. " +
-                          "The mech fights at night and can cross the shield. Right-click the map with it selected to set its guard post. " +
-                          "Level 1 needs a colonist pilot (who sleeps by day). Upgrades change the weapon: machine gun, rockets, laser.",
+                          "The mech runs itself, fights at night and can cross the shield. Right-click the map with it selected to set its guard post. " +
+                          "One colonist keeps the bay stocked with parts until a belt feeds it. Each level opens a weapon to choose from: machine gun, rockets, laser.",
             W = 2, H = 2, Cost = new[] { C(Res.RefIron, 40), C(Res.RefCopper, 20) }, BuildWork = 24, MaxHp = 600,
             Workers = 1, PowerUse = 25, BlocksColonists = true, MechBay = MechKind.Battle, UpgradeWork = 20,
             RequiresTech = Techs.BattleMechs,

@@ -25,7 +25,7 @@ public sealed partial class Simulation
     public const int MechServiceParts = 2;
     /// <summary>Health restored per refined iron while docked, and how fast.</summary>
     public const float MechRepairPerPart = 40f, MechRepairRate = 20f;
-    /// <summary>Spare parts a bay keeps on hand (haulers top it up).</summary>
+    /// <summary>Spare parts a bay keeps on hand (its worker, or a belt, tops it up).</summary>
     public const int BayPartsStock = 12;
     /// <summary>A docked mech won't go out below this share of its health.</summary>
     public const float MechDeployHealth = 0.3f;
@@ -47,22 +47,6 @@ public sealed partial class Simulation
 
     public static string WeaponName(MechWeapon w) => Gun(w).Name;
 
-    public static string ModuleName(MechModule m) => m switch
-    {
-        MechModule.HeavyArmor => "Heavy armor",
-        MechModule.Hotshot => "Hotshot",
-        MechModule.GreasedAndTuned => "Greased & tuned",
-        _ => "No module",
-    };
-
-    public static string ModuleBlurb(MechModule m) => m switch
-    {
-        MechModule.HeavyArmor => "+50% health, 20% slower.",
-        MechModule.Hotshot => "+30% weapon damage.",
-        MechModule.GreasedAndTuned => "Fires 25% faster and moves 25% faster.",
-        _ => "",
-    };
-
     /// <summary>The newest weapon a bay of this level can mount.</summary>
     public static MechWeapon BestWeapon(int level) => (MechWeapon)Math.Clamp(level - 1, 0, 2);
 
@@ -71,23 +55,30 @@ public sealed partial class Simulation
 
     // ------------------------------------------------------------------ stats
 
-    public static bool NeedsPilot(Mech m) => m.Level <= 1;
+    /// <summary>Mechs run themselves from the start: nobody rides in them any more.</summary>
+    public static bool NeedsPilot(Mech m) => false;
 
-    public static float MechMaxHp(MechKind kind, int level, MechModule module)
+    /// <summary>Worker mechs carry this many per trip from bay level 2.</summary>
+    public const int MechCarryLv2 = 150;
+
+    public static float MechMaxHp(MechKind kind, int level, bool hull)
     {
         float hp = kind == MechKind.Worker ? 300f + 100f * (level - 1) : 700f + 150f * (level - 1);
-        if (module == MechModule.HeavyArmor) hp *= 1.5f;
-        return hp;
+        return hull ? hp * 2f : hp;
     }
 
+    /// <summary>Max health with this colony's research (Upgraded Hull doubles it).</summary>
+    public float MechMaxHp(Mech m) => MechMaxHp(m.Kind, m.Level, IsResearched(Techs.MechAutonomy));
+
+    /// <summary>Bay level 2 and up: worker mechs 1.5x, battle mechs 1.25x.</summary>
     private static float MechMoveSpeed(Mech m)
     {
         if (m.Kind == MechKind.Worker) return WorkerMechSpeed * (m.Level >= 2 ? 1.5f : 1f);
-        float s = BattleMechSpeed;
-        if (m.Module == MechModule.HeavyArmor) s *= 0.8f;
-        if (m.Module == MechModule.GreasedAndTuned) s *= 1.25f;
-        return s;
+        return BattleMechSpeed * (m.Level >= 2 ? 1.25f : 1f);
     }
+
+    /// <summary>Items a worker mech carries per trip.</summary>
+    public static int MechCarryOf(Mech m) => m.Level >= 2 ? MechCarryLv2 : MechCarry;
 
     /// <summary>Worker mechs from level 2 work and move 1.5x as fast.</summary>
     private static float MechWorkSpeed(Mech m) => m.Kind == MechKind.Worker && m.Level >= 2 ? 1.5f : 1f;
@@ -98,13 +89,7 @@ public sealed partial class Simulation
     public static float BayPower(Building b) =>
         b.Def.PowerUse * (b.Def.MechBay == MechKind.Worker && b.Level >= 3 ? 0.5f : 1f);
 
-    public MechGun GunOf(Mech m)
-    {
-        var g = Gun(m.Weapon);
-        float dmg = g.Damage * (m.Module == MechModule.Hotshot ? 1.3f : 1f);
-        float cd = g.Cooldown / (m.Module == MechModule.GreasedAndTuned ? 1.25f : 1f);
-        return g with { Damage = dmg, Cooldown = cd };
-    }
+    public MechGun GunOf(Mech m) => Gun(m.Weapon);
 
     public Mech MechOf(Building bay)
     {
@@ -190,30 +175,29 @@ public sealed partial class Simulation
         m.StandDown = standDown;
     }
 
-    /// <summary>Weapon and module the battle mech gets, free, when its bay is next upgraded.</summary>
-    public void SetUpgradeLoadout(Building bay, MechWeapon w, MechModule module)
+    /// <summary>Weapon the battle mech gets, free, when its bay is next upgraded.</summary>
+    public void SetUpgradeLoadout(Building bay, MechWeapon w)
     {
         if (bay?.Def.MechBay != MechKind.Battle) return;
         int next = Math.Min(bay.Level + 1, bay.Def.MaxLevel);
         if ((int)w > next - 1) return;
         bay.UpgradeWeapon = w;
-        bay.UpgradeModule = module;
     }
 
     public bool CanRefit(Building bay) =>
         bay?.Def.MechBay == MechKind.Battle && bay.Operational && bay.BayTask == BayTask.None && !bay.UpgradePending && !bay.Repairing && MechOf(bay) != null;
 
-    /// <summary>Swaps a battle mech's weapon or module: haulers bring the parts, then the bay works on the docked mech.</summary>
-    public bool RequestRefit(Building bay, MechWeapon w, MechModule module)
+    /// <summary>Swaps a battle mech's weapon for another its bay level allows: parts are hauled in, then the bay works on the docked mech.</summary>
+    public bool RequestRefit(Building bay, MechWeapon w)
     {
         if (!CanRefit(bay)) return false;
         var m = MechOf(bay);
         if ((int)w > bay.Level - 1) return false;
-        if (m.Weapon == w && m.Module == module) return false;
+        if (m.Weapon == w) return false;
         bay.BayTask = BayTask.Refit;
         bay.BayTaskProgress = 0;
         bay.RefitWeapon = w;
-        bay.RefitModule = module;
+        bay.RefitModule = MechModule.None;
         BuildingsVisualVersion++;
         _boardTimer = 0;
         return true;
@@ -252,10 +236,10 @@ public sealed partial class Simulation
             Docked = true,
             X = bay.CenterX, Y = bay.CenterY, PrevX = bay.CenterX, PrevY = bay.CenterY,
             Weapon = bay.BayTask == BayTask.Rebuild ? bay.RefitWeapon : BestWeapon(bay.Level),
-            Module = bay.BayTask == BayTask.Rebuild ? bay.RefitModule : MechModule.None,
+            Module = MechModule.None,
         };
         if ((int)m.Weapon > bay.Level - 1) m.Weapon = BestWeapon(bay.Level);
-        m.MaxHp = MechMaxHp(kind, m.Level, m.Module);
+        m.MaxHp = MechMaxHp(m);
         m.Hp = m.MaxHp;
         Mechs.Add(m);
         return m;
@@ -266,34 +250,22 @@ public sealed partial class Simulation
         b.UpgradeWeapon = BestWeapon(b.Level + 1);
         if (MechOf(b) != null) return;
         var m = SpawnMech(b);
-        AddEvent(EventLevel.Good, $"{m.Name} is ready in its bay." + (NeedsPilot(m) ? " A colonist will be assigned as its pilot." : ""), b.CenterX, b.CenterY);
+        AddEvent(EventLevel.Good, $"{m.Name} is ready in its bay. A colonist keeps the bay stocked with refined iron, until a belt feeds it.", b.CenterX, b.CenterY);
     }
 
-    /// <summary>A bay upgrade upgrades its mech: worker buffs apply on their own; battle mechs take the loadout picked for the upgrade.</summary>
+    /// <summary>A bay upgrade upgrades its mech: worker buffs apply on their own; battle mechs take the weapon picked for the upgrade.</summary>
     private void OnBayUpgraded(Building b)
     {
-        if (b.Level >= 2)
-        {
-            // Autonomous from level 2: the pilot goes back to the colony.
-            b.MaxWorkers = 0;
-            b.DesiredWorkers = 0;
-            _assignTimer = 0;
-        }
         var m = MechOf(b);
         if (m != null)
         {
             m.Level = b.Level;
-            if (m.Kind == MechKind.Battle)
-            {
-                if ((int)b.UpgradeWeapon <= b.Level - 1) m.Weapon = b.UpgradeWeapon;
-                m.Module = b.UpgradeModule;
-            }
+            if (m.Kind == MechKind.Battle && (int)b.UpgradeWeapon <= b.Level - 1) m.Weapon = b.UpgradeWeapon;
             float share = m.MaxHp > 0 ? m.Hp / m.MaxHp : 1f;
-            m.MaxHp = MechMaxHp(m.Kind, m.Level, m.Module);
+            m.MaxHp = MechMaxHp(m);
             m.Hp = m.MaxHp * share;
         }
         b.UpgradeWeapon = BestWeapon(b.Level + 1);
-        if (m != null) b.UpgradeModule = m.Module;
     }
 
     private void BayTick(Building b)
@@ -314,12 +286,8 @@ public sealed partial class Simulation
                 {
                     if (b.BayTask == BayTask.Refit && m != null)
                     {
-                        float share = m.Hp / m.MaxHp;
                         m.Weapon = b.RefitWeapon;
-                        m.Module = b.RefitModule;
-                        m.MaxHp = MechMaxHp(m.Kind, m.Level, m.Module);
-                        m.Hp = m.MaxHp * share;
-                        AddEvent(EventLevel.Good, $"{m.Name} refitted: {WeaponName(m.Weapon).ToLowerInvariant()}, {ModuleName(m.Module).ToLowerInvariant()}.", b.CenterX, b.CenterY);
+                        AddEvent(EventLevel.Good, $"{m.Name} refitted with {WeaponName(m.Weapon).ToLowerInvariant()}.", b.CenterX, b.CenterY);
                     }
                     else if (b.BayTask == BayTask.Rebuild && m == null)
                     {
@@ -358,6 +326,14 @@ public sealed partial class Simulation
             m.AttackCooldown -= Dt;
             var bay = GetBuilding(m.Bay);
             if (bay == null || !bay.Alive) { m.Alive = false; continue; }
+            // Upgraded Hull: health follows research.
+            float maxHp = MechMaxHp(m);
+            if (Math.Abs(maxHp - m.MaxHp) > 0.01f)
+            {
+                float share = m.MaxHp > 0 ? m.Hp / m.MaxHp : 1f;
+                m.MaxHp = maxHp;
+                m.Hp = maxHp * share;
+            }
 
             var pilot = PilotOf(m);
             if (pilot == null && m.PilotId >= 0) m.PilotId = -1;
@@ -471,17 +447,7 @@ public sealed partial class Simulation
         return (b.CenterX, b.Y + b.H + 0.5f);
     }
 
-    /// <summary>A colonist on shift at a bay climbs into its docked mech.</summary>
-    private bool TryBoard(Colonist c, Building bay)
-    {
-        var m = MechOf(bay);
-        if (m == null || !m.Docked || m.PilotId >= 0 || !NeedsPilot(m) || !OnShift(m) || m.StandDown || PilotNeedsBreak(c)) return false;
-        m.PilotId = c.Id;
-        c.Indoors = true;
-        c.Path.Clear(); c.PathIndex = 0; c.PathGoal = -1;
-        return true;
-    }
-
+    /// <summary>A pilot from an older save climbs out of the mech.</summary>
     private void Disembark(Mech m, Colonist c, Building bay)
     {
         m.PilotId = -1;
@@ -493,26 +459,6 @@ public sealed partial class Simulation
         c.Y = c.PrevY = y;
         c.Path.Clear(); c.PathIndex = 0; c.PathGoal = -1;
         c.State = ColonistState.Idle;
-    }
-
-    /// <summary>A colonist whose workplace is a mech bay: walk there and climb in when the mech is ready.</summary>
-    private void DoPilot(Colonist c, Building bay)
-    {
-        if (!MoveTowardBuilding(c, bay, 1, 3000 + bay.Id))
-        {
-            c.State = ColonistState.Idle;
-            c.Activity = $"Walking to the {bay.Def.Name}";
-            return;
-        }
-        bay.WorkersPresent++;
-        if (TryBoard(c, bay)) return;
-        var m = MechOf(bay);
-        c.State = ColonistState.Working;
-        c.Activity = m == null ? "Pilot: waiting for the bay to build a mech"
-            : !m.Docked ? "Pilot: waiting for the mech to come back"
-            : !OnShift(m) ? "Pilot: off shift"
-            : m.Activity?.StartsWith("Powered down") == true ? "Pilot: the mech is powered down"
-            : "Pilot: waiting by the mech";
     }
 
     private void WorkerMechTick(Mech m, Building bay)
@@ -531,14 +477,16 @@ public sealed partial class Simulation
             else if (w.Operational)
             {
                 if (m.CarryAmount > 0) { DeliverHarvest(m); return; }
+                // Like any worker: fetch missing inputs, never haul the output away.
+                if (TryFetchInput(m, w)) { RunJob(m); return; }
                 if (!MoveTowardBuilding(m, w, 1, 3000 + w.Id))
                 {
                     m.State = ColonistState.Idle;
                     m.Activity = $"Heading to the {BuildingName(w)}";
                     return;
                 }
-                m.State = ColonistState.Working;
-                m.Activity = $"Running the {BuildingName(w)}";
+                m.State = w.Status == BuildingStatus.OutputFull ? ColonistState.Idle : ColonistState.Working;
+                m.Activity = w.Status == BuildingStatus.OutputFull ? $"Idle at the {BuildingName(w)}: the output bin is full" : $"Running the {BuildingName(w)}";
                 w.WorkersPresent += MechWorkEquivalent;
                 w.MechsPresent++;
                 w.MechBoost = Math.Max(w.MechBoost, MechWorkSpeed(m));

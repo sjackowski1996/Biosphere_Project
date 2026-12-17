@@ -63,6 +63,7 @@ public static class Techs
     public const string WorkerMechs = "t1_workermechs";
     public const string BattleMechs = "t1_battlemechs";
     public const string Conveyors = "t1_conveyors";
+    public const string Drills = "t1_drills";
     // Tier 2 (Schematics).
     public const string Prototyping2 = "t2_proto2";
     public const string Prototyping3 = "t2_proto3";
@@ -75,7 +76,7 @@ public static class Techs
     public const string CargoHarnesses = "t2_harnesses";
     public const string EarthUplink = "t2_uplink";
     // Mech upgrades. The ids keep their old "t1_" names so older saves still find them.
-    public const string MechAutonomy = "t1_mechautonomy"; // tier 3
+    public const string MechAutonomy = "t1_mechautonomy"; // tier 3: now "Upgraded Hull"
     public const string MechMk3 = "t1_mechmk3";           // tier 4
     // Later-tier conveyor techs (stubs until those tiers exist).
     public const string FastBelts = "t3_fastbelts";
@@ -125,10 +126,11 @@ public static class Techs
         Add(Smelting3, "Smelting III", "Industry", 1, 30, "Smelters can be upgraded to level 3 (2x speed, refines xeno-crystal).", Smelting2);
         Add(Labs2, "Research Methods", "Science", 1, 15, "Research Facilities can be upgraded to level 2 (1.5x speed).");
         Add(Labs3, "Advanced Research Methods", "Science", 1, 30, "Research Facilities can be upgraded to level 3 (2x speed).", Labs2);
+        Add(Drills, "Drills", "Industry", 1, 10, "Unlocks the Drill: an automatic, powered miner for stone, iron, copper, xeno-crystal and bio-resin. 1 item a second, no workers. The end of mining by hand.");
         Add(Conveyors, "Conveyors", "Logistics", 1, 15, "Unlocks conveyor belts (2 items/s), Loaders that connect belts to any building edge, the Splitter, the Merger, the Smart Splitter and Underground Belts for crossing lines.");
         Add(TurretCalibration, "Turret Calibration", "Defense", 1, 20, "Gun turrets deal 25% more damage.");
-        Add(WorkerMechs, "Worker Mechs", "Mechs", 1, 15, "Unlocks the Worker Mech Bay: a piloted mech that runs a building like 10 colonists, or hauls 100 at a time.");
-        Add(BattleMechs, "Battle Mechs", "Mechs", 1, 15, "Unlocks the Battle Mech Bay: a piloted mech with a machine gun that fights at night.");
+        Add(WorkerMechs, "Worker Mechs", "Mechs", 1, 15, "Unlocks the Worker Mech Bay: a self-running mech that runs a building like 10 colonists, or hauls 100 at a time.");
+        Add(BattleMechs, "Battle Mechs", "Mechs", 1, 15, "Unlocks the Battle Mech Bay: a self-running mech with a machine gun that fights at night.");
 
         // ------------------------------------------------ tier 2 (Schematics)
         // The Prototype Facility itself needs no tech: it can be built as soon as tier 2 opens.
@@ -144,13 +146,13 @@ public static class Techs
         Add(EarthUplink, "Earth Uplink", "Earth", 2, 15, "Earth can hold one more special offer open at a time, and offers last half again as long.");
 
         // ------------------------------------------------ tier 3 (DNA samples)
-        Add(MechAutonomy, "Mech Autonomy", "Mechs", 3, 25, "Mech bays can be upgraded to level 2: mechs no longer need pilots. Worker mechs move and work faster; battle mechs can mount rocket pods.");
+        Add(MechAutonomy, "Upgraded Hull", "Mechs", 3, 25, "Every mech's health doubles, and mech bays can be upgraded to level 2: worker mechs move and work 1.5x faster and carry 150; battle mechs move 25% faster and can mount rocket pods.");
         Stub("t3_walls", "Reinforced Walls", "Defense", 3, 20, "Stone walls can be upgraded to level 2 with refined stone: twice the health.");
         Stub("t3_shield", "Shield Hardening", "Defense", 3, 30, "The Shield Generator can be upgraded to level 2: fewer, smaller weak spots at night.");
         Stub("t3_scrubbers", "Air Scrubbers", "Environment", 3, 20, "Filters that burn raw stone to cut pollution.");
         Stub("t3_capacitor", "Capacitors", "Power", 3, 20, "Capacitor: 10 batteries' worth of storage in one building.");
         Stub(FastBelts, "Fast Belts", "Logistics", 3, 20, "Belts and loaders can be upgraded to level 2: 4 items a second.");
-        Stub("t3_deepdrills", "Deep Drills", "Industry", 3, 20, "Mines can be upgraded to level 2 (1.5x speed).");
+        Stub("t3_deepdrills", "Deep Drills", "Industry", 3, 20, "Drills can be upgraded to level 2 (1.5x speed).");
         Stub("t3_empoles", "Electromagnetic Poles", "Power", 3, 25, "Poles with twice a transformer's reach. Needs alien remains.");
         Stub("t3_weather", "Weather Radar", "Defense", 3, 20, "Warns of weather anomalies and solar flares.");
 

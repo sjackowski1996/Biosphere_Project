@@ -77,6 +77,9 @@ public sealed class Building
     /// <summary>Recipe inputs or fuel waiting to be used.</summary>
     public readonly Inventory Input = new();
     public readonly Inventory InputIncoming = new();
+    /// <summary>Launch pads: Earth's drop pod cargo, waiting for the pad's workers to unload it into storage.</summary>
+    public readonly Inventory Unload = new();
+    public float UnloadCarry;
     /// <summary>Warehouse filter: which items it accepts.</summary>
     public readonly bool[] Accepts = NewAccepts();
     /// <summary>Warehouse limit per item: -1 = no limit (only total space), otherwise the most it will hold.</summary>

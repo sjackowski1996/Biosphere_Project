@@ -13,6 +13,9 @@ public sealed class Pathfinder
 {
     private readonly int _w, _h;
     private readonly Func<int, bool> _passable;
+    /// <summary>Tiles that are quicker to walk (roads). A step between two of them costs <see cref="FastCost"/>.</summary>
+    private readonly Func<int, bool> _fast;
+    public const float FastCost = 0.8f;
     private readonly float[] _g;
     private readonly int[] _parent;
     private readonly int[] _stamp;
@@ -26,8 +29,9 @@ public sealed class Pathfinder
     private static readonly int[] Dy = { 0, 0, 1, -1, 1, -1, 1, -1 };
     private static readonly float[] Cost = { 1, 1, 1, 1, 1.4142f, 1.4142f, 1.4142f, 1.4142f };
 
-    public Pathfinder(int w, int h, Func<int, bool> passable)
+    public Pathfinder(int w, int h, Func<int, bool> passable, Func<int, bool> fast = null)
     {
+        _fast = fast;
         _w = w;
         _h = h;
         _passable = passable;
@@ -51,7 +55,9 @@ public sealed class Pathfinder
         {
             int dx = Math.Max(0, Math.Max(minX - x, x - maxX));
             int dy = Math.Max(0, Math.Max(minY - y, y - maxY));
-            return Math.Max(dx, dy) + 0.4142f * Math.Min(dx, dy);
+            float h = Math.Max(dx, dy) + 0.4142f * Math.Min(dx, dy);
+            // With roads, the cheapest step is a road step: keep the estimate admissible.
+            return _fast == null ? h : h * FastCost;
         }
 
         if (sx < 0 || sy < 0 || sx >= _w || sy >= _h) return false;
@@ -94,7 +100,9 @@ public sealed class Pathfinder
                 }
                 Touch(ni);
                 if (_closed[ni]) continue;
-                float ng = _g[cur] + Cost[d];
+                float step = Cost[d];
+                if (_fast != null && _fast(cur) && _fast(ni)) step *= FastCost;
+                float ng = _g[cur] + step;
                 if (ng < _g[ni])
                 {
                     _g[ni] = ng;

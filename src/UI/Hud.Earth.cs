@@ -105,14 +105,18 @@ public partial class Hud
 
         if (pad == null)
         {
-            Ui.Set(_earthPad, "No launch pad yet. Build one from the Logistics tab: haulers load what Earth wants, and it launches on its own.");
+            Ui.Set(_earthPad, "No launch pad: the colony lander is gone. Earth's drop pods go straight to storage.");
             _launchButton.Disabled = true;
         }
         else
         {
             bool can = Sim.CanLaunch(pad, out string why);
-            Ui.Set(_earthPad, $"Cargo ({pad.Input.Total():0}/{EarthRules.PadCapacity}): {InvText(pad.Input)}" +
-                (pad.Cooldown > 0 ? $" · rocket back in {pad.Cooldown:0} s" : "") + (pad.AutoLaunch ? " · auto-launch on" : " · auto-launch off"));
+            int crew = 0;
+            foreach (var c in Sim.Colonists) if (c.Alive && c.Workplace == pad.Id) crew++;
+            Ui.Set(_earthPad, $"Rocket on the {pad.Def.Name.ToLowerInvariant()} ({pad.Input.Total():0}/{EarthRules.PadCapacity}): {InvText(pad.Input)}" +
+                (pad.Cooldown > 0 ? $" · rocket back in {pad.Cooldown:0} s" : "") + (pad.AutoLaunch ? " · auto-launch on" : " · auto-launch off") +
+                $"\nLaunch crew: {crew} (they load the rocket and unload drop pods; set them in the lander's panel)" +
+                (pad.Unload.Total() >= 1 ? $"\nDrop pod waiting to be unloaded: {InvText(pad.Unload)}" : ""));
             _launchButton.Disabled = !can;
             _launchButton.TooltipText = can ? "Send whatever is loaded right away." : why;
         }
