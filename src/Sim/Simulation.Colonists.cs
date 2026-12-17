@@ -8,23 +8,18 @@ public sealed partial class Simulation
 {
     // Colonist tuning (per second of game time, tuned for a 12-minute day).
     private const float ColonistSpeed = 2.6f;
-    private const float FoodDrain = 1.5f / ReferenceDaySeconds;   // eats ~3 food a day
-    private const float WaterDrain = 2.0f / ReferenceDaySeconds;  // drinks ~4 water a day
-    private const float RestDrain = 1f / (0.75f * ReferenceDaySeconds);
-    private const float RestGainBed = 1f / (0.28f * ReferenceDaySeconds);
-    private const float StarveDamage = 100f / 240f;
-    private const float HungryAt = 0.4f;
     private const float SoldierCooldown = 0.7f;
 
     // ------------------------------------------------------------------ orders from the player
 
     public void SetDrafted(IEnumerable<Colonist> list, bool drafted)
     {
-        int n = 0;
+        int n = 0, refused = 0;
         foreach (var c in list)
         {
             if (!c.Alive || c.Drafted == drafted) continue;
             if (drafted && MechRiddenBy(c) != null) continue; // already fighting, inside a mech
+            if (drafted && RefusesDraft(c)) { refused++; continue; }
             c.Drafted = drafted;
             c.HasOrder = false;
             AbortJob(c);
@@ -33,6 +28,7 @@ public sealed partial class Simulation
         }
         _assignTimer = 0;
         if (n > 0) AddEvent(EventLevel.Info, drafted ? $"{n} colonists drafted." : $"{n} colonists back to work.");
+        if (refused > 0) AddEvent(EventLevel.Warning, refused == 1 ? "1 colonist refused to be drafted: morale below 30." : $"{refused} colonists refused to be drafted: morale below 30.");
     }
 
     /// <summary>Sends drafted colonists to a spot, spreading them in a small grid.</summary>
@@ -62,7 +58,7 @@ public sealed partial class Simulation
         bool nightTime = Day.Phase is DayPhase.Dusk or DayPhase.Night;
 
         foreach (var b in Buildings)
-            if (b != null) { b.WorkersPresent = 0; b.MechsPresent = 0; b.MechBoost = 1f; }
+            if (b != null) { b.WorkersPresent = 0; b.MechsPresent = 0; b.MechBoost = 1f; b.CrewCount = 0; b.CrewSum = 0; }
 
         foreach (var c in Colonists)
         {
@@ -93,33 +89,38 @@ public sealed partial class Simulation
             // Hurt colonists rest in an infirmary, if there is a free cot.
             if (UpdatePatient(c)) continue;
 
-            // 1. Sleep at night (or when exhausted). Unfinished jobs are dropped.
-            //    Battle mech pilots fly at night, so they sleep by day.
+            // 1. Sleep from dusk to dawn. Unfinished jobs are dropped. Before bed they
+            //    have the evening drink (and the day's meal, if they never got one).
             bool sleepTime = NightShift(c) ? Day.Phase == DayPhase.Day : nightTime;
-            bool exhausted = c.Rest < 0.08f;
-            bool wantsSleep = exhausted || (sleepTime && (c.State == ColonistState.Sleeping || c.Rest < 0.98f));
-            if (c.State == ColonistState.Sleeping && !sleepTime && c.Rest > 0.3f) wantsSleep = false;
-            if (wantsSleep)
+            if (sleepTime)
             {
                 // Finish a delivery that's already in hand, then go to bed.
-                if (c.Job is { Kind: JobKind.Haul, Stage: 1 } && !exhausted) { RunJob(c); continue; }
+                if (c.Job is { Kind: JobKind.Haul, Stage: 1 }) { RunJob(c); continue; }
                 if (c.Job is not { Kind: JobKind.Eat or JobKind.Drink }) AbortJob(c);
                 else { RunJob(c); continue; }
-                // Top up before bed so nobody wakes up parched.
-                if (c.State != ColonistState.Sleeping && !exhausted &&
-                    ((c.Water < 0.75f && TryClaimConsume(c, food: false)) || (c.Food < 0.75f && TryClaimConsume(c, food: true))))
+                if (c.State != ColonistState.Sleeping && c.NeedRetryTimer <= 0)
                 {
-                    RunJob(c);
-                    continue;
+                    if ((WantsDrink(c) && TryClaimConsume(c, food: false)) || (WantsMeal(c) && TryClaimConsume(c, food: true)))
+                    {
+                        RunJob(c);
+                        continue;
+                    }
+                    c.NeedRetryTimer = 3f;
                 }
+                c.NeedRetryTimer -= Dt;
                 DoSleep(c);
                 continue;
             }
 
+            // Awake and assigned to a production building: they count toward its staff the
+            // whole time, including while fetching its inputs, eating or walking to it.
+            CountAsStaff(c);
+
             // 2. Eat and drink before anything else (unless carrying a load).
             if (c.Job == null || (c.Job.Kind == JobKind.Haul && c.Job.Stage == 0) || c.Job.Kind is JobKind.Build or JobKind.Upgrade or JobKind.Repair)
             {
-                bool thirsty = c.Water < HungryAt, hungry = c.Food < HungryAt;
+                // Breakfast (one meal, one drink) first thing; if there was nothing, keep looking all day.
+                bool thirsty = WantsDrink(c), hungry = WantsMeal(c);
                 if ((thirsty || hungry) && c.NeedRetryTimer <= 0)
                 {
                     // Only drop the current job once food or water has actually been found.
@@ -193,6 +194,18 @@ public sealed partial class Simulation
         }
     }
 
+    /// <summary>Production buildings whose assigned colonists count as staff wherever they are (not storage, shops, pads, bays or harvest zones, which run their own errands).</summary>
+    private static bool StaffedOnAssignment(Building b) =>
+        b.Operational && !b.Def.IsWarehouse && !b.Def.IsShop && !b.Def.IsPad && !b.Def.IsMechBay && b.Type != BType.HarvestZone;
+
+    private void CountAsStaff(Colonist c)
+    {
+        if (c.Workplace < 0 || GetBuilding(c.Workplace) is not { } w || !StaffedOnAssignment(w)) return;
+        w.WorkersPresent++;
+        w.CrewCount++;
+        w.CrewSum += ColonistWorkFactor(c);
+    }
+
     /// <summary>Mechs run themselves now, so nobody works nights (kept for the sleep rule).</summary>
     private static bool NightShift(Colonist c) => false;
 
@@ -202,37 +215,6 @@ public sealed partial class Simulation
         if (c.JobSearchTimer > 0) return false;
         c.JobSearchTimer = 0.5f;
         return TryClaimJob(c, ownWarehouse);
-    }
-
-    private void UpdateNeeds(Colonist c)
-    {
-        bool sleeping = c.State == ColonistState.Sleeping;
-        float drain = sleeping ? 0.5f : 1f; // slower metabolism while asleep
-        c.Food = Math.Clamp(c.Food - FoodDrain * drain * Dt, 0, 1);
-        // Morale slowly settles back toward neutral; hunger and thirst drag it down.
-        c.Morale += (0.5f - c.Morale) * 0.0005f * Dt;
-        if (c.Food <= 0.15f || c.Water <= 0.15f) c.Morale -= 0.004f * Dt;
-        c.Morale = Math.Clamp(c.Morale, 0f, 1f);
-        c.Water = Math.Clamp(c.Water - WaterDrain * drain * Dt, 0, 1);
-
-        if (sleeping)
-        {
-            bool inBed = c.Bed >= 0 && GetBuilding(c.Bed) is { } bed && bed.Operational &&
-                         Dist2(c.X, c.Y, bed.CenterX, bed.CenterY) < (bed.W + 1) * (bed.W + 1);
-            c.Rest += RestGainBed * (inBed ? 1f : 0.5f) * Dt;
-            if (c.Food > 0 && c.Water > 0) c.Hp = Math.Min(100, c.Hp + 0.3f * Dt);
-        }
-        else
-        {
-            c.Rest -= RestDrain * (c.Drafted ? 1.5f : 1f) * Dt;
-        }
-        c.Rest = Math.Clamp(c.Rest, 0, 1);
-
-        if (c.Food <= 0 || c.Water <= 0)
-        {
-            c.Hp -= StarveDamage * Dt;
-            if (c.Hp <= 0) KillColonist(c, c.Food <= 0 ? "starved" : "died of thirst");
-        }
     }
 
     private float _lastSupplyWarning = -999f;
@@ -299,7 +281,6 @@ public sealed partial class Simulation
         }
         c.State = work.Status == BuildingStatus.OutputFull ? ColonistState.Idle : ColonistState.Working;
         c.Activity = WaitingText(work);
-        work.WorkersPresent++;
     }
 
     private void WaitAt(Colonist c, Building b, string activity)
@@ -372,21 +353,24 @@ public sealed partial class Simulation
         return false;
     }
 
-    /// <summary>Walking speed in tiles per second: colonists slow down when tired, laden or unhappy.</summary>
+    /// <summary>Walking speed in tiles per second: colonists slow down when exhausted or laden.</summary>
     private float MoveSpeed(Unit u)
     {
         if (u is Mech m) return MechMoveSpeed(m) * RoadFactor(m);
         var c = (Colonist)u;
-        return RoadFactor(c) * ColonistSpeed * (c.Rest < 0.15f ? 0.6f : 1f) * (c.CarryAmount > 0 ? 0.85f : 1f) * MoraleFactor(c);
+        return RoadFactor(c) * ColonistSpeed * (c.Exhausted ? ExhaustedSpeed : 1f) * (c.CarryAmount > 0 ? 0.85f : 1f);
     }
 
-    /// <summary>How fast a unit builds, repairs and harvests compared to a rested colonist at neutral morale.</summary>
+    /// <summary>How fast a unit builds, repairs and harvests compared to a rested, fed colonist at neutral morale.</summary>
     private float WorkFactor(Unit u)
     {
         if (u is Mech m) return MechWorkSpeed(m);
         var c = (Colonist)u;
-        return (c.Rest < 0.2f ? 0.6f : 1f) * MoraleFactor(c);
+        return ColonistWorkFactor(c);
     }
+
+    /// <summary>Exhausted 75%, Hungry/Starving slower, morale up to +15% (70+) or down to -15% (below 30).</summary>
+    public static float ColonistWorkFactor(Colonist c) => (c.Exhausted ? ExhaustedSpeed : 1f) * HungerFactor(c) * MoraleFactor(c);
 
     private Pathfinder PathsFor(Unit u) => u is Mech ? MechPaths : Paths;
 
@@ -427,7 +411,7 @@ public sealed partial class Simulation
         }
         if (target != null && c.AttackCooldown <= 0)
         {
-            c.AttackCooldown = SoldierCooldown * (c.Rest < 0.2f ? 1.5f : 1f);
+            c.AttackCooldown = SoldierCooldown * (c.Exhausted ? 1f / ExhaustedSpeed : 1f);
             PendingShots.Add(new Shot(c.X, c.Y, target.X, target.Y, false));
             DamageAlien(target, SoldierDamageOf(c));
         }

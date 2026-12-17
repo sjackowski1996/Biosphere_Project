@@ -21,7 +21,8 @@ public sealed partial class Simulation
 
     // ------------------------------------------------------------------ harvest zones
 
-    public const float FishSeconds = 20f;             // per fish, per colonist: slow but never runs out
+    /// <summary>Seconds per fish per colonist: one an in-game hour (30 s on a 12-minute day). Never runs out.</summary>
+    public float FishSeconds => HourSeconds;
 
     /// <summary>Tiles a harvest order can cover: a deposit, or open water by the shore (fishing), inside the dome, not under a building or another zone.</summary>
     public bool CanHarvestTile(int tx, int ty)

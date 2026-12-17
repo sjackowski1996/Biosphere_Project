@@ -117,7 +117,7 @@ public sealed partial class Simulation
         ? Day.Phase is DayPhase.Dawn or DayPhase.Day
         : Day.Phase is DayPhase.Dusk or DayPhase.Night;
 
-    private static bool PilotNeedsBreak(Colonist c) => c.Food < 0.3f || c.Water < 0.3f || c.Rest < 0.12f;
+    private static bool PilotNeedsBreak(Colonist c) => IsStarving(c) || IsDehydrated(c);
 
     /// <summary>Mechs walk where colonists do, and also outside the shield.</summary>
     public bool MechPassable(int i)

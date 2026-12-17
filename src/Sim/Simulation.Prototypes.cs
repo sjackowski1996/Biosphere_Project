@@ -214,7 +214,7 @@ public sealed partial class Simulation
 
         if (c.Hp >= 99.5f) { c.Patient = -1; return false; }
         // Meals and drinks come first; the cot stays theirs.
-        if (c.Food < HungryAt || c.Water < HungryAt || c.Job is { Kind: JobKind.Eat or JobKind.Drink }) return false;
+        if (((WantsMeal(c) || WantsDrink(c)) && c.NeedRetryTimer <= 0) || c.Job is { Kind: JobKind.Eat or JobKind.Drink }) return false;
         if (c.Job != null) AbortJob(c);
 
         var inf = GetBuilding(c.Patient);
@@ -227,8 +227,8 @@ public sealed partial class Simulation
         c.State = ColonistState.Sleeping; // resting: slow metabolism, regains rest
         c.Indoors = true;
         float care = InfirmaryCare(inf);
-        if (c.Food > 0 && c.Water > 0) c.Hp = Math.Min(100f, c.Hp + InfirmaryHeal * care * Dt);
-        c.Rest = Math.Min(1f, c.Rest + RestGainBed * 0.5f * Dt); // with the sleeping rate, as good as a bunk
+        if (!IsStarving(c) && !IsDehydrated(c)) c.Hp = Math.Min(100f, c.Hp + InfirmaryHeal * care * Dt);
+        // A cot counts as a bed for the night's sleep (see UpdateNeeds).
         c.Activity = care > 0.99f ? $"Recovering in the infirmary ({c.Hp:0}%)" : $"In the infirmary ({c.Hp:0}%), healing slowly: it needs {(inf.Network < 0 || inf.PowerSatisfaction < 0.5f ? "power" : "piped water")}";
         return true;
     }

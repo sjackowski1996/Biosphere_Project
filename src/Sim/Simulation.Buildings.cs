@@ -101,7 +101,7 @@ public sealed partial class Simulation
         }
         if (!hasDeposit)
         {
-            reason = type == BType.ResinHarvester ? "Needs bio-resin flora underneath" : type == BType.Mine ? "Needs ore or bio-resin flora underneath" : "Needs an ore deposit underneath";
+            reason = type == BType.ResinHarvester ? "Needs bio-resin flora underneath" : type == BType.Mine ? "Needs ore or bio-resin flora underneath" : type == BType.GeothermalPlant ? "Must be placed on a geothermal vent tile" : "Needs an ore deposit underneath";
             return false;
         }
         if (def.Placement == Placement.NearWater && !WaterNear(x, y, def.W, def.H, WellWaterRange))
@@ -249,17 +249,18 @@ public sealed partial class Simulation
     /// <summary>
     /// Farm cycle: till (once), plant, grow for a day, harvest one big batch, replant.
     /// Field work goes at the speed of the workers present; the batch shrinks with how
-    /// short-staffed the field was while it grew. Bio-resin upkeep runs the whole time.
+    /// short-staffed the field was while it grew. Bio-resin upkeep (1 per food) is paid while it grows.
     /// </summary>
     private void FarmTick(Building b)
     {
         float staffing = b.MaxWorkers > 0 ? Math.Min(1f, b.WorkersPresent / (float)b.MaxWorkers) : 1f;
-        float upkeep = Crops.UpkeepPerMinute(b.Area) / 60f * Dt;
+        bool growing = b.FarmStage == FarmStage.Growing;
+        float upkeep = growing ? Crops.UpkeepPerDay(b.Area) / Day.DayLengthSeconds * Dt : 0f;
         float batch = Crops.Batch(b.Crop, b.Area) * FarmQuality(b) * IrrigationBonus(b);
 
         BuildingStatus status = BuildingStatus.Ok;
         if (b.Paused) status = BuildingStatus.Idle;
-        else if (b.Input[Res.Resin] < upkeep) status = BuildingStatus.MissingInput;
+        else if (growing && b.Input[Res.Resin] < upkeep) status = BuildingStatus.MissingInput;
         else if (b.FarmStage == FarmStage.Harvesting && b.Store.Total() + b.StoreIncoming.Total() + batch > b.Capacity) status = BuildingStatus.OutputFull;
         else if (b.FarmStage != FarmStage.Growing && b.WorkersPresent <= 0) status = BuildingStatus.NoWorkers;
         SetStatus(b, status);
@@ -283,7 +284,7 @@ public sealed partial class Simulation
         }
 
         float perTile = b.FarmStage switch { FarmStage.Tilling => Crops.TillPerTile, FarmStage.Planting => Crops.PlantPerTile, _ => Crops.HarvestPerTile };
-        b.Progress += Dt * b.WorkersPresent * MoraleFactorAt(b) / (perTile * b.Area);
+        b.Progress += Dt * b.WorkersPresent * CrewFactor(b) / (perTile * b.Area);
         if (b.Progress < 1f) return;
         b.Progress = 0f;
         switch (b.FarmStage)
@@ -305,40 +306,41 @@ public sealed partial class Simulation
     }
 
     /// <summary>
-    /// Stable: livestock eat grain all day; once a day the batch of meat goes into the bin.
-    /// The batch scales with how well fed and how well staffed the stable was.
+    /// Stable: while staffed, livestock eat grain and grow toward the weekly batch, which is
+    /// always 3 meat per grain eaten. Short staff makes the whole thing run slower (both the
+    /// eating and the week); with nobody there it stops. A worker mech counts as a full crew.
     /// </summary>
     private void StableTick(Building b)
     {
-        float staffing = b.MaxWorkers > 0 ? Math.Min(1f, b.WorkersPresent / (float)b.MaxWorkers) : 1f;
-        float day = Day.DayLengthSeconds;
-        float feed = Stables.GrainPerDay / day * Dt;
         if (b.Paused) { SetStatus(b, BuildingStatus.Idle); return; }
-
-        bool fed = b.Input[Res.Grain] >= feed;
-        if (fed) b.Input[Res.Grain] -= feed;
-        // Hungry or unattended animals still age a day, but count against the batch.
-        b.StaffSum += (fed ? staffing : 0f) * Dt;
-        b.StaffTime += Dt;
-        AddPollution(b, b.Def.Pollution * Dt);
+        float staffing = b.MaxWorkers > 0 ? Math.Min(1f, b.WorkersPresent / (float)b.MaxWorkers) : 1f;
+        float speed = staffing * CrewFactor(b) * b.MechBoost;
+        float day = Day.DayLengthSeconds;
 
         if (b.Progress < 1f)
         {
-            b.Progress = Math.Min(1f, b.Progress + Dt / day);
-            SetStatus(b, !fed ? BuildingStatus.MissingInput : staffing <= 0 ? BuildingStatus.NoWorkers : BuildingStatus.Ok);
+            if (speed <= 0) { SetStatus(b, BuildingStatus.NoWorkers); return; }
+            float feed = Stables.GrainPerDay / day * Dt * speed;
+            if (b.Input[Res.Grain] < feed) { SetStatus(b, BuildingStatus.MissingInput); return; }
+            b.Input[Res.Grain] -= feed;
+            b.FedGrain += feed;
+            b.Progress = Math.Min(1f, b.Progress + Dt * speed / (Stables.CycleDays * day));
+            AddPollution(b, b.Def.Pollution * speed * Dt);
+            SetStatus(b, BuildingStatus.Ok);
             return;
         }
-        float batch = Stables.MeatBatch * StableQuality(b);
+        float batch = StableBatch(b);
         if (b.Store.Total() + b.StoreIncoming.Total() + batch > b.Capacity) { SetStatus(b, BuildingStatus.OutputFull); return; }
         b.Store.Add(Res.Meat, batch);
-        AddEvent(EventLevel.Good, $"Stable: {batch:0} meat ready.", b.CenterX, b.CenterY);
+        AddEvent(EventLevel.Good, $"Stable: {batch:0} meat ready from {b.FedGrain:0} grain.", b.CenterX, b.CenterY);
         b.Progress = 0;
+        b.FedGrain = 0;
         b.StaffSum = b.StaffTime = b.WaterSum = 0;
         BuildingsVisualVersion++;
     }
 
-    public static float StableQuality(Building b) =>
-        b.StaffTime <= 0 ? 1f : Math.Max(Stables.MinQuality, b.StaffSum / b.StaffTime);
+    /// <summary>This week's meat: always 3 per grain eaten.</summary>
+    public static float StableBatch(Building b) => Stables.MeatPerGrain * b.FedGrain;
 
     /// <summary>Share of a full batch the field will give: its average staffing while it grew.</summary>
     /// <summary>Extra yield on an irrigated field: up to +50%, by how much of the growing time it had water.</summary>
@@ -350,13 +352,8 @@ public sealed partial class Simulation
     public static float FarmQuality(Building b) =>
         b.StaffTime <= 0 ? 1f : Math.Max(Crops.MinQuality, b.StaffSum / b.StaffTime);
 
-    private float MoraleFactorAt(Building b)
-    {
-        float sum = 0; int n = 0;
-        foreach (var c in Colonists)
-            if (c.Alive && c.Workplace == b.Id) { sum += MoraleFactor(c); n++; }
-        return n == 0 ? 1f : sum / n;
-    }
+    /// <summary>Average work speed of the colonists working here (morale, hunger, exhaustion); 1 with nobody.</summary>
+    public static float CrewFactor(Building b) => b.CrewCount > 0 ? b.CrewSum / b.CrewCount : 1f;
 
     /// <summary>Start Job order: turns plans in a tile rectangle into real construction sites.</summary>
     public int StartPlans(int x0, int y0, int x1, int y1)
@@ -833,7 +830,7 @@ public sealed partial class Simulation
         SetStatus(b, status);
         if (status != BuildingStatus.Ok && status != BuildingStatus.LowPower) return;
 
-        float rate = staffing * power * b.SpeedMultiplier * b.MechBoost;
+        float rate = staffing * power * b.SpeedMultiplier * b.MechBoost * CrewFactor(b);
         b.Progress += Dt * rate / recipe.Time;
         AddPollution(b, def.Pollution * rate * Dt);
         if (b.Progress < 1f) return;

@@ -206,6 +206,9 @@ int maxAliens = 0;
 for (int t = 0; t < ticks && !sim.IsGameOver; t++)
 {
     sim.Tick();
+    // Fields now grow for a week: skip ahead to the last day of growing so the two-day run still sees a harvest.
+    foreach (var fb in new[] { farm, field })
+        if (fb != null && fb.FarmStage == FarmStage.Growing && fb.Progress < 6f / 7f) fb.Progress = 6f / 7f;
     maxAliens = Math.Max(maxAliens, sim.Aliens.Count);
     if (sim.PendingShots.Count > 1000) sim.PendingShots.Clear();
 }
@@ -228,9 +231,9 @@ Check(road == null || sim.Map.Bridged[sim.Map.Idx(road.X, road.Y)], "road over w
 Check(sim.ShieldGenerator.Hp > 3000.01f, "colonists repaired the shield generator");
 Check(sim.Population == 16, "nobody died of hunger or thirst");
 Check(maxAliens > 0, "a raid spawned");
-Check(grocery.Store[Res.Food] > 0 || sim.Colonists.Any(c => c.Morale > 0.6f), "grocery clerks stocked food from warehouses");
+Check(ResInfo.TotalEdible(grocery.Store) > 0 || sim.Colonists.Any(c => c.MealAtShop || c.MoraleReasons.Any(m => m.Text.StartsWith("Ate at a grocery"))), "grocery clerks stocked food from warehouses");
 float morale = sim.Colonists.Average(c => c.Morale);
-Console.WriteLine($"Average morale {morale:0.00}; grocery holds {grocery.Store.Whole(Res.Food)} food");
+Console.WriteLine($"Average morale {morale:0.00}; grocery holds {ResInfo.TotalEdible(grocery.Store):0} food");
 Check(morale > 0.6f, "eating at the grocery store keeps morale up");
 Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldGenerator.Def.MaxHp, "repair order clears when the generator is fully repaired");
 
@@ -290,7 +293,7 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     p.Lander.Store[Res.Water] = 0;
     int pipes = 0;
     for (int d = -12; d <= 12; d++) if (p.Place(BType.Pipe, px + d, py + 6) != null) pipes++;
-    foreach (var c in p.Colonists) c.Water = 0.2f;
+    foreach (var c in p.Colonists) c.DrinksToday = 0;
     for (int t = 0; t < 120 * Simulation.TickRate; t++) p.Tick();
     int laid = p.Buildings.Count(b => b != null && b.Type == BType.Pipe && !b.UnderConstruction);
     Check(laid == pipes, $"thirsty colonists with nothing to drink keep working ({laid}/{pipes} pipes laid)");
@@ -307,8 +310,8 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
         if (f.Map.InBounds(x, y) && f.Map.IsWater(f.Map.Idx(x, y)) && f.CanHarvestTile(x, y)) fish = f.OrderHarvest(x, y, x, y);
     }
     Check(fish != null, "harvest order works on water by the shore (fishing)");
-    for (int t = 0; t < 240 * Simulation.TickRate; t++) f.Tick();
-    Console.WriteLine($"  fish in 4 min: {f.Stock[Res.Meat]:0}");
+    for (int t = 0; t < 480 * Simulation.TickRate; t++) f.Tick();
+    Console.WriteLine($"  fish in 8 min: {f.Stock[Res.Meat]:0} stored, {f.Colonists.Where(c => c.CarryRes == Res.Meat).Sum(c => c.CarryAmount)} in hand ({fish?.Def.Name} staff {f.WorkersAssigned(fish)})");
     Check(f.Stock[Res.Meat] > 0 && fish.Alive, "fishing delivers raw meat and the zone never runs out");
 
     // Kitchen: 2 grain -> 1 bread, powered by the lander.
@@ -325,7 +328,7 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     var stable = k.Place(BType.Stable, (int)k.Map.CenterX - 14, (int)k.Map.CenterY - 2) ?? k.Place(BType.Stable, (int)k.Map.CenterX + 12, (int)k.Map.CenterY + 2);
     k.Lander.Store.Add(Res.Grain, 120);
     k.SetForbidden(Res.Food, true);
-    foreach (var c in k.Colonists) c.Food = 0.3f;
+    foreach (var c in k.Colonists) c.AteToday = false;
     double rations0 = k.Stock[Res.Food];
     for (int t = 0; t < 300 * Simulation.TickRate; t++) k.Tick();
     Check(kitchen != null && kitchen.Network >= 0, "place a powered kitchen");
@@ -333,14 +336,30 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     Console.WriteLine($"  kitchen: {bread:0} bread left after colonists ate; rations {rations0:0} -> {k.Stock[Res.Food]:0}");
     Check(k.Stock[Res.Grain] < 120 - 10, "the kitchen turned grain into bread");
     Check(k.Stock[Res.Food] >= rations0 - 0.01, "forbidden rations are left alone");
-    Check(k.Colonists.All(c => c.Food > 0), "colonists ate allowed food instead");
+    Check(k.Colonists.All(c => c.AteToday && c.MealToday != Res.Food), "colonists ate allowed food instead");
     Check(stable != null, "place a stable");
     if (stable != null)
     {
-        stable.Progress = 0.999f;
-        stable.Input.Add(Res.Grain, 10);
+        // A week's feed already eaten: the batch is paid out as soon as the week is up.
+        stable.Progress = 1f;
+        stable.FedGrain = 70f;
         for (int t = 0; t < 2 * Simulation.TickRate; t++) k.Tick();
-        Check(stable.Store[Res.Meat] + k.Stock[Res.Meat] > 0, "the stable gives a batch of meat once its day is up");
+        double meat = stable.Store[Res.Meat] + k.Stock[Res.Meat];
+        Console.WriteLine($"  stable: {meat:0} meat from a week of grain");
+        Check(Math.Abs(meat - 210) < 0.5 && k.Events.Any(e => e.Text.Contains("meat ready from 70 grain")), "the stable pays exactly 3 meat per grain once its week is up");
+        // No staff: it neither eats nor ages. Staffed: it eats and grows in step (3 meat per grain).
+        stable.Input.Add(Res.Grain, 10);
+        stable.Paused = false;
+        foreach (var c in k.Colonists) if (c.Workplace == stable.Id) c.Workplace = -1;
+        double grain0 = stable.Input[Res.Grain]; float prog0 = stable.Progress;
+        stable.WorkersPresent = 0;
+        typeof(Simulation).GetMethod("StableTick", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(k, new object[] { stable });
+        Check(stable.Input[Res.Grain] == grain0 && stable.Progress == prog0 && stable.Status == BuildingStatus.NoWorkers, "an unstaffed stable stops (no grain eaten, no progress)");
+        stable.WorkersPresent = 5; stable.CrewCount = 0;
+        typeof(Simulation).GetMethod("StableTick", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(k, new object[] { stable });
+        float halfDay = (float)(grain0 - stable.Input[Res.Grain]) * Simulation.TickRate * k.Day.DayLengthSeconds;
+        Check(Math.Abs(halfDay - 5f) < 0.01f && BuildingDefs.Get(BType.Stable).Workers == 10, $"half staff (5 of 10) runs at half speed: {halfDay:0.0} grain a day");
+        Check(Stables.MeatBatch == 210 && Stables.GrainPerDay == 10, "stable: 10 grain a day, up to 210 meat a week");
     }
 
     // Raids come in waves over the first half of the night; colonists sleep inside.
@@ -543,7 +562,13 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     // Geothermal: vents exist inside the dome, the plant must sit on one and makes steady power.
     t2.GrantTech(Techs.Geothermal);
     int vents = MapGenerator.CountVentTilesInDome(t2.Map);
-    Check(vents >= 8, $"geothermal vents spawn inside the dome ({vents} tiles)");
+    Check(vents >= 2, $"geothermal vents spawn inside the dome ({vents} tiles)");
+    bool lone = true;
+    for (int i = 0; i < t2.Map.Count; i++)
+        if (t2.Map.Deposit[i] == Deposit.Vent)
+            foreach (int nb in new[] { i - 1, i + 1, i - t2.Map.W, i + t2.Map.W })
+                if (nb >= 0 && nb < t2.Map.Count && t2.Map.Deposit[nb] == Deposit.Vent) lone = false;
+    Check(lone && BuildingDefs.Get(BType.GeothermalPlant).W == 1 && BuildingDefs.Get(BType.GeothermalPlant).H == 1, "each vent is a single tile and the plant is one tile");
     Check(!t2.CanPlace(BType.GeothermalPlant, ox, oy, out var geoWhy) || t2.Map.Deposit[t2.Map.Idx(ox, oy)] == Deposit.Vent, $"geothermal plants need a vent ({geoWhy})");
     Building geo = null;
     for (int i = 0; i < t2.Map.Count && geo == null; i++)
@@ -633,7 +658,7 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     Console.WriteLine($"  infirmary water: tank {(t2tank == null ? "none" : $"{t2tank.Store[Res.Water]:0} net {t2tank.FluidNetwork} op {t2tank.Operational}")}, net members {(inf.FluidNetwork >= 0 ? string.Join(",", t2.FluidNetworks[inf.FluidNetwork].Members.Select(m => m.Type)) : "-")}");
     Check(inf.Operational && inf.FluidNetwork >= 0, $"the infirmary hooks onto the pipes (network {inf.FluidNetwork})");
     var hurt = t2.Colonists.First(c => !c.Drafted && c.Workplace < 0) ?? t2.Colonists[1];
-    hurt.Hp = 30; hurt.Food = 1; hurt.Water = 1;
+    hurt.Hp = 30;
     for (int t = 0; t < 30 * Simulation.TickRate && hurt.Patient < 0; t++) t2.Tick();
     Check(hurt.Patient == inf.Id, "a hurt colonist takes a cot");
     float hp0 = hurt.Hp;
@@ -1484,6 +1509,16 @@ Simulation beltSim;
     RoundTrip(rs, "research + Earth", 30 * Simulation.TickRate);
     RoundTrip(mechSim, "mechs", 30 * Simulation.TickRate);
     RoundTrip(beltSim, "conveyors", 30 * Simulation.TickRate);
+    // Needs state mid-night: sleep counters, drinks, a drafted soldier, morale reasons from the first morning.
+    var needSim = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 5, HiveDensity = 0f });
+    while (needSim.Day.Phase != DayPhase.Dusk) needSim.Tick();
+    needSim.SetDrafted(new[] { needSim.Colonists[0] }, true);
+    int needDay = needSim.Day.Day;
+    while (needSim.Day.Day == needDay || needSim.Day.Phase != DayPhase.Day) needSim.Tick();
+    RoundTrip(needSim, "colonist needs", 30 * Simulation.TickRate);
+    var nl = FromBytes(Bytes(needSim));
+    Check(nl.Colonists.Zip(needSim.Colonists).All(p => p.First.MoraleScore == p.Second.MoraleScore && p.First.Exhausted == p.Second.Exhausted && p.First.MoraleReasons.SequenceEqual(p.Second.MoraleReasons) && p.First.DrinksToday == p.Second.DrinksToday),
+        "save/load keeps morale, its reasons, exhaustion and today's drinks");
     var bl = FromBytes(Bytes(beltSim));
     Check(bl.OnBelts.Total() == beltSim.OnBelts.Total() && bl.Buildings.Where(b => b != null && b.Def.Rotates).Select(b => b.Dir).SequenceEqual(beltSim.Buildings.Where(b => b != null && b.Def.Rotates).Select(b => b.Dir)),
         "save/load keeps belt directions and the items on them");
@@ -1517,6 +1552,100 @@ Simulation beltSim;
     for (int i = 0; i < 5; i++) { slots.Autosave(rs); System.Threading.Thread.Sleep(20); }
     Check(slots.List().FindAll(s => s.Autosave).Count == SaveGames.AutosaveSlots, "autosaves rotate through 3 slots");
     System.IO.Directory.Delete(dir, true);
+}
+
+// ---- Needs rework: one meal a day, two drinks, sleep, morning morale, fishing and farm rates.
+{
+    // No hives = no raids, so only hunger, thirst and sleep matter here.
+    MapSettings Calm(int crew) => new MapSettings { Seed = "suits", StartingCrew = crew, HiveDensity = 0f };
+
+    // Fed and watered colony: everyone eats once and drinks twice a day, morale comes with reasons.
+    var nd = new Simulation(Calm(6));
+    nd.Lander.Store.Add(Res.Water, 200);
+    nd.Tick();
+    int crew = nd.Population;
+    double food0 = ResInfo.TotalEdible(nd.Lander.Store), water0 = nd.Lander.Store[Res.Water];
+    Check(Math.Abs(nd.DaysOfFood - food0 / crew) < 0.01 && Math.Abs(nd.DaysOfWater - water0 / (2.0 * crew)) < 0.01, $"top bar days: food {nd.DaysOfFood:0.0} d, water {nd.DaysOfWater:0.0} d");
+    int startDay = nd.Day.Day, meals = 0, drinks = 0;
+    var ateBefore = nd.Colonists.Select(c => c.AteToday).ToArray();
+    var drankBefore = nd.Colonists.Select(c => c.DrinksToday).ToArray();
+    // From landing to just before the third dawn: the first evening, then one whole day.
+    while (!(nd.Day.Day == startDay + 1 && nd.Day.TimeOfDay > 0.995f))
+    {
+        int dayBefore = nd.Day.Day;
+        nd.Tick();
+        bool newDay = nd.Day.Day != dayBefore; // counts reset at dawn; breakfast can land in that same tick
+        for (int i = 0; i < crew; i++)
+        {
+            var c = nd.Colonists[i];
+            if (c.AteToday && (newDay || !ateBefore[i])) meals++;
+            drinks += newDay ? c.DrinksToday : c.DrinksToday - drankBefore[i];
+            ateBefore[i] = c.AteToday; drankBefore[i] = c.DrinksToday;
+        }
+    }
+    Console.WriteLine($"  needs: {crew} colonists, first evening + 1 day: {meals} meals, {drinks} drinks; morale {string.Join(",", nd.Colonists.Select(c => c.MoraleScore))}");
+    Console.WriteLine($"  reasons for {nd.Colonists[0].Name}: {string.Join("; ", nd.Colonists[0].MoraleReasons.Select(m => $"{m.Value:+0;-0;0} {m.Text}"))}");
+    Check(meals == crew, "each colonist eats one meal a day");
+    Check(drinks == crew * 3, "each colonist drinks twice a day (plus the first evening)");
+    while (nd.Day.Day == startDay + 1) nd.Tick(); // to the morning: morale from the full day
+    Check(nd.Colonists.All(c => c.MoraleReasons.Any(m => m.Text.StartsWith("Plain meal"))), "morale is worked out each morning with reasons");
+    Check(nd.Colonists.All(c => c.DaysHungry == 0 && c.MissedDrinks == 0 && !c.Exhausted), "fed, watered, slept colonists have no penalties");
+
+    // Nothing to eat: Hungry after a day, Starving after two, dead around day 4.
+    var h = new Simulation(Calm(4));
+    h.Lander.Store.Add(Res.Water, 400);
+    foreach (var r in ResInfo.Edible) h.SetForbidden(r, true);
+    int d0 = h.Day.Day, hungryOn = -1, starvingOn = -1, diedOn = -1;
+    while (h.Day.Day < d0 + 7 && diedOn < 0)
+    {
+        h.Tick();
+        if (hungryOn < 0 && h.Colonists.Any(Simulation.IsHungry)) hungryOn = h.Day.Day;
+        if (starvingOn < 0 && h.Colonists.Any(Simulation.IsStarving)) starvingOn = h.Day.Day;
+        if (h.Population < 4 || h.Colonists.Any(c => !c.Alive)) diedOn = h.Day.Day;
+    }
+    // Landing day counts as fed (they ate before landing), so day 2 is the first day without a meal.
+    Console.WriteLine($"  no food from day 2: Hungry on day {hungryOn}, Starving on day {starvingOn}, first death on day {diedOn}");
+    Check(hungryOn == d0 + 2 && starvingOn == d0 + 3, "no food: Hungry after one missed day, Starving after two");
+    Check(diedOn - (d0 + 1) >= 3 && diedOn - (d0 + 1) <= 5 && h.Events.Any(e => e.Text.EndsWith("starved.")), "no food: death around day 4 without a meal");
+
+    // Nothing to drink: dead around day 2.
+    var th = new Simulation(Calm(4));
+    th.SetForbidden(Res.Water, true);
+    d0 = th.Day.Day; diedOn = -1;
+    float firstMiss = -1, death = -1;
+    while (th.Day.Day < d0 + 5 && death < 0)
+    {
+        th.Tick();
+        if (firstMiss < 0 && th.Colonists.Any(c => c.MissedDrinks > 0)) firstMiss = th.Time;
+        if (th.Population < 4) death = th.Time;
+    }
+    float daysDry = (death - firstMiss) / th.Day.DayLengthSeconds;
+    Console.WriteLine($"  no water: first death {daysDry:0.0} days after the first missed drink");
+    Check(daysDry > 1.5f && daysDry < 2.6f, "no water: death around day 2");
+    Check(th.Events.Any(e => e.Text.Contains("died of thirst")), "they die of thirst");
+
+    // Sleep: drafted all night means Exhausted next day (75% speed and a morale hit).
+    var sl = new Simulation(Calm(4));
+    sl.Lander.Store.Add(Res.Water, 100);
+    var guard = sl.Colonists[0];
+    while (sl.Day.Phase != DayPhase.Dusk) sl.Tick();
+    sl.SetDrafted(new[] { guard }, true);
+    d0 = sl.Day.Day;
+    while (sl.Day.Day == d0) sl.Tick();
+    Check(guard.Exhausted && Math.Abs(Simulation.ColonistWorkFactor(guard) - Simulation.ExhaustedSpeed * Simulation.MoraleFactor(guard)) < 1e-4, "a soldier up all night is Exhausted the next day (75% speed)");
+    Check(guard.MoraleReasons.Any(m => m.Value == Simulation.MoraleValues.Exhausted), "exhaustion costs morale");
+    Check(sl.Colonists.Skip(1).All(c => !c.Exhausted && c.MoraleReasons.Any(m => m.Text.StartsWith("Slept on the ground"))), "a whole night on the ground is enough sleep (no beds yet)");
+    var sulky = sl.Colonists[1];
+    sulky.MoraleScore = 20;
+    sl.SetDrafted(new[] { sulky }, true);
+    Check(!sulky.Drafted && sl.Events.Any(e => e.Text.Contains("refused to be drafted")), "below 30 morale refuses drafting");
+    Check(Math.Abs(Simulation.MoraleFactor(new Colonist { MoraleScore = 100 }) - 1.15f) < 1e-4 && Math.Abs(Simulation.MoraleFactor(new Colonist { MoraleScore = 50 }) - 1f) < 1e-4, "morale 100 works 15% faster, 30-70 normal");
+
+    // Fishing: one fish per in-game hour per worker. Farms: 1 food per tile per day, harvested weekly.
+    Check(Math.Abs(sl.FishSeconds - 30f) < 1e-3, "a fish takes one in-game hour (30 s)");
+    Check(Crops.GrowDays == 7 && Crops.Batch(Crop.Grain, 10) == 70, "farms: 7 per tile per weekly harvest");
+    Check(Simulation.ColonistBuildSlowdown == 3f && Simulation.MechBuildPower == 3f, "colonists build 3x slower than before; worker mechs keep their speed");
+    Check(Math.Abs(Crops.UpkeepPerCrop(10) - 70f) < 1e-3, "farm upkeep: 1 bio-resin per food grown (70 for a 10-tile crop)");
 }
 
 Console.WriteLine(failures == 0 ? "ALL CHECKS PASSED" : $"{failures} CHECK(S) FAILED");

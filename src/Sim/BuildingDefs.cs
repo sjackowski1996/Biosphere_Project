@@ -92,13 +92,13 @@ public static class Crops
 
     public static Res Output(Crop c) => c switch { Crop.Grain => Res.Grain, Crop.Fruit => Res.Fruit, _ => Res.Vegetables };
 
-    /// <summary>Items per tile in one harvest batch with the field fully staffed while it grew.</summary>
-    public static float BatchPerTile(Crop c) => c switch { Crop.Grain => 9f, Crop.Fruit => 7f, _ => 8f };
+    /// <summary>Items per tile in one harvest batch with the field fully staffed while it grew: 1 food per tile per day, harvested weekly.</summary>
+    public static float BatchPerTile(Crop c) => 7f;
 
     // Field work, in worker-seconds per tile: tilling (once), planting and harvesting (every cycle).
     public const float TillPerTile = 4f, PlantPerTile = 2f, HarvestPerTile = 2f;
-    /// <summary>Growing takes this many in-game days once planted.</summary>
-    public const float GrowDays = 1f;
+    /// <summary>Growing takes this many in-game days once planted (one harvest a week).</summary>
+    public const float GrowDays = 7f;
     /// <summary>A field that was never staffed while growing still gives this share.</summary>
     public const float MinQuality = 0.25f;
 
@@ -108,30 +108,39 @@ public static class Crops
 
     public static string Blurb(Crop c) => c switch
     {
-        Crop.Grain => "Highest yield. Feeds stables and bakes into bread.",
-        Crop.Fruit => "Lowest yield. Bakes into pie.",
-        _ => "Middle yield. Kitchens jar it.",
+        Crop.Grain => "Feeds stables and bakes into bread.",
+        Crop.Fruit => "Bakes into pie.",
+        _ => "Kitchens jar it.",
     };
 
     // Farm scaling with area (placeholders).
     public const float ResinPerTile = 1f;           // build cost
     public const float WorkSecondsPerTile = 0.6f;   // build time
     public const int TilesPerWorker = 6;
-    public const float UpkeepPerTileMinute = 0.05f; // bio-resin per tile per minute while working
-    public const int BinPerTile = 10;
+    /// <summary>Bio-resin per tile per day of growing: 1 resin for each food the field grows.</summary>
+    public const float UpkeepPerTileDay = 1f;
+    public const int BinPerTile = 12;  // room for a full irrigated batch (7 x 1.5)
     public const int MaxTiles = 200;
 
     public static int Workers(int area) => Math.Max(1, (int)Math.Ceiling(area / (float)TilesPerWorker));
     public static int Cost(int area) => Math.Max(3, (int)Math.Ceiling(area * ResinPerTile));
-    public static float UpkeepPerMinute(int area) => area * UpkeepPerTileMinute;
-    public static float UpkeepPerDay(int area, float dayLengthSeconds) => UpkeepPerMinute(area) * dayLengthSeconds / 60f;
+    public static float UpkeepPerDay(int area) => area * UpkeepPerTileDay;
+    /// <summary>Bio-resin for one whole crop: the same as the full-staff harvest.</summary>
+    public static float UpkeepPerCrop(int area) => UpkeepPerDay(area) * GrowDays;
 }
 
 /// <summary>Stable numbers (placeholders).</summary>
 public static class Stables
 {
-    public const int GrainPerDay = 30;
-    public const int MeatBatch = 60;
+    public const int GrainPerDay = 10;
+    /// <summary>Days between meat batches (weekly, like the farms).</summary>
+    public const float CycleDays = 7f;
+    /// <summary>Meat per grain eaten during the cycle.</summary>
+    public const float MeatPerGrain = 3f;
+    /// <summary>The biggest batch: a full week of feed.</summary>
+    public const int MeatBatch = (int)(GrainPerDay * CycleDays * MeatPerGrain);
+    /// <summary>Full crew (a worker mech counts as 10).</summary>
+    public const int Workers = 10;
     public const float MinQuality = 0.25f;
 }
 
@@ -288,7 +297,7 @@ public static class BuildingDefs
         Add(new BuildingDef
         {
             Type = BType.Kitchen, Name = "Kitchen", Short = "KTCH", Category = "Colony",
-            Description = "Cooks raw food into prepared food: 2 raw make 1 prepared, which fills three times as much and lifts morale. The 2 cooks fetch raw food from storage themselves. Cooking stays a people job: mechs can't work here. Needs power.",
+            Description = "Cooks raw food into prepared food: 2 raw make 1 prepared meal. Either is one day's meal, but a prepared meal lifts morale (+10). The 2 cooks fetch raw food from storage themselves. Cooking stays a people job: mechs can't work here. Needs power.",
             W = 2, H = 2, Cost = new[] { C(Res.Stone, 25), C(Res.Iron, 10), C(Res.Copper, 5) }, BuildWork = 14, MaxHp = 250,
             Workers = 2, PowerUse = 15, StorageCapacity = 20, BlocksColonists = true, ColonistsOnly = true,
             Recipes = new[]
@@ -302,10 +311,10 @@ public static class BuildingDefs
         Add(new BuildingDef
         {
             Type = BType.Stable, Name = "Stable", Short = "STBL", Category = "Colony",
-            Description = $"Livestock. Eats {Stables.GrainPerDay} grain a day (its workers fetch it) and gives a batch of up to {Stables.MeatBatch} meat once a day. " +
-                          "Short staff or missing grain shrinks the batch. Needs the Animal Husbandry research.",
+            Description = $"Livestock. Eats {Stables.GrainPerDay} grain a day (its workers fetch it) and once a week gives {Stables.MeatPerGrain:0} meat for every grain it ate: up to {Stables.MeatBatch}. " +
+                          $"It only runs while staffed, slower when short of its {Stables.Workers} workers; one worker mech covers them all. Needs the Animal Husbandry research.",
             W = 3, H = 3, Cost = new[] { C(Res.Stone, 30), C(Res.Resin, 20), C(Res.Iron, 10) }, BuildWork = 18, MaxHp = 300,
-            Workers = 2, StorageCapacity = Stables.MeatBatch + 10, Pollution = 0.05f, BlocksColonists = true,
+            Workers = Stables.Workers, StorageCapacity = Stables.MeatBatch + 10, Pollution = 0.05f, BlocksColonists = true,
             RequiresTech = Techs.Husbandry,
         });
 
@@ -557,8 +566,8 @@ public static class BuildingDefs
         Add(new BuildingDef
         {
             Type = BType.GeothermalPlant, Name = "Geothermal Plant", Short = "GEO", Category = "Power",
-            Description = "Taps a geothermal vent for a steady 90 kW, day and night, with no fuel and no pollution. Must sit over a vent (the dark red patches).",
-            W = 2, H = 2, Cost = new[] { C(Res.RefIron, 25), C(Res.RefCopper, 15), C(Res.RefStone, 15) }, BuildWork = 16, MaxHp = 300,
+            Description = "Taps a geothermal vent for a steady 90 kW, day and night, with no fuel and no pollution. One tile: place it on a vent (a single dark red tile).",
+            W = 1, H = 1, Cost = new[] { C(Res.RefIron, 25), C(Res.RefCopper, 15), C(Res.RefStone, 15) }, BuildWork = 16, MaxHp = 300,
             PowerGen = 90, NeedsDeposit = new[] { Deposit.Vent }, BlocksColonists = true, RequiresTech = Techs.Geothermal,
         });
 

@@ -167,7 +167,7 @@ public sealed partial class Simulation
         float staffing = b.MaxWorkers > 0 ? Math.Min(1f, b.WorkersPresent / (float)b.MaxWorkers) : 1f;
         float power = b.Def.PowerUse > 0 ? (b.Network >= 0 ? b.PowerSatisfaction : 0f) : 1f;
         bool running = (b.Status is BuildingStatus.Ok or BuildingStatus.LowPower) && !b.Paused;
-        float now = running ? staffing * power * b.SpeedMultiplier * b.MechBoost / recipe.Time : 0f;
+        float now = running ? staffing * power * b.SpeedMultiplier * b.MechBoost * CrewFactor(b) / recipe.Time : 0f;
         foreach (var c in recipe.In) ins.Add((c.Res, c.Amount * now, c.Amount * best));
         foreach (var c in recipe.Out) outs.Add((c.Res, c.Amount * now, c.Amount * best));
         if (b.Def.NeedsDeposit != null)

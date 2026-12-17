@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace Biosphere.Sim;
@@ -46,6 +47,11 @@ public sealed class Building
     public int Level = 1;
     public int DesiredWorkers;
     public int WorkersPresent;
+    /// <summary>Colonists working here this tick and the sum of their work speeds (morale, hunger, exhaustion).</summary>
+    public int CrewCount;
+    /// <summary>Stable: grain eaten so far this cycle (the meat batch is 3x this).</summary>
+    public float FedGrain;
+    public float CrewSum;
     public int RecipeIndex;
     public float Progress; // 0..1 of the current cycle (farms: of the current stage)
     public FarmStage FarmStage;
@@ -288,9 +294,44 @@ public abstract class Unit
 public sealed class Colonist : Unit
 {
     public string Backstory;
+    /// <summary>
+    /// 0..1 meters for bars and charts. They are derived each tick from the day-based
+    /// needs below (meal eaten, drinks had, Hungry/Starving, Exhausted) and are not
+    /// drained over time any more.
+    /// </summary>
     public float Food = 1f, Water = 1f, Rest = 1f;
-    /// <summary>0..1. Eating at a grocery store raises it, eating from a warehouse lowers it. Scales work and walking speed.</summary>
-    public float Morale = 0.6f;
+    /// <summary>Morale as 0..1 (= <see cref="MoraleScore"/> / 100), kept for the charts.</summary>
+    public float Morale = 0.5f;
+
+    // ---- day-based needs (see Simulation.Needs.cs)
+    /// <summary>0..100, worked out once each morning from yesterday. Reasons are in <see cref="MoraleReasons"/>.</summary>
+    public int MoraleScore = 50;
+    public readonly List<MoraleReason> MoraleReasons = new();
+    /// <summary>Had today's one meal (breakfast, or later in the day if they couldn't).</summary>
+    public bool AteToday;
+    public Res MealToday = Res.Count;
+    public bool MealAtShop;
+    /// <summary>Drinks had today: one with breakfast, one after the shift.</summary>
+    public int DrinksToday;
+    /// <summary>Whole days in a row without a meal: 1 = Hungry, 2+ = Starving.</summary>
+    public int DaysHungry;
+    /// <summary>Drinks missed in a row: 2+ = Dehydrated.</summary>
+    public int MissedDrinks;
+    /// <summary>Today's missed drinks already added to <see cref="MissedDrinks"/> (the breakfast one counts at dusk).</summary>
+    public int DrinksCharged;
+    /// <summary>Seconds slept since dusk, in a bed and on the ground.</summary>
+    public float SleepBed, SleepGround;
+    /// <summary>Didn't get the minimum sleep last night: slower all day.</summary>
+    public bool Exhausted;
+    /// <summary>Day number each edible item was last eaten (index = Res), for the variety bonus.</summary>
+    public readonly int[] LastAte = NewLastAte();
+
+    public static int[] NewLastAte()
+    {
+        var a = new int[(int)Res.Count];
+        Array.Fill(a, -100);
+        return a;
+    }
 
     public int Workplace = -1;   // building id
     public int Bed = -1;         // building id
@@ -303,6 +344,9 @@ public sealed class Colonist : Unit
     /// <summary>The infirmary (building id) holding a cot for this colonist while they heal, or -1.</summary>
     public int Patient = -1;
 }
+
+/// <summary>One line of a colonist's morale breakdown, e.g. ("Prepared meal", +10).</summary>
+public readonly record struct MoraleReason(string Text, int Value);
 
 public enum MechKind
 {

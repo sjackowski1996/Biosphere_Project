@@ -131,8 +131,9 @@ public sealed partial class Simulation
         // Landing supplies sit in the lander, which is the first warehouse.
         float rich = Settings.StartingRichness;
         var s = Lander.Store;
-        s[Res.Food] = 120;
-        s[Res.Water] = 150;
+        // About 3 days of food and 5 of water for a 12-person crew (1 meal + 2 drinks a day).
+        s[Res.Food] = 40;
+        s[Res.Water] = 75;
         s[Res.Stone] = (int)(250 * rich);
         s[Res.Iron] = (int)(150 * rich);
         s[Res.Copper] = (int)(100 * rich);
@@ -159,11 +160,12 @@ public sealed partial class Simulation
             Name = Names.RandomName(_rng),
             Backstory = Names.RandomBackstory(_rng),
             X = x, Y = y, PrevX = x, PrevY = y,
-            Food = _rng.Range(0.7f, 1f),
-            Water = _rng.Range(0.7f, 1f),
-            Rest = _rng.Range(0.75f, 1f),
+            // These three draws used to roll starting food, water and rest. They are kept so a
+            // seed still plays out the same way (Earth quotas come from the same random stream).
+            HarvestProgress = 0f * (_rng.Range(0.7f, 1f) + _rng.Range(0.7f, 1f) + _rng.Range(0.75f, 1f)),
             JobSearchTimer = _rng.Range(0f, 0.5f),
         };
+        InitNeeds(c);
         Colonists.Add(c);
         return c;
     }
@@ -177,7 +179,7 @@ public sealed partial class Simulation
         Time += Dt;
         if (PendingShots.Count > 4000) PendingShots.RemoveRange(0, PendingShots.Count - 2000);
 
-        Day.Advance(Dt);
+        if (Day.Advance(Dt)) MorningNeeds();
         if (Day.Day != HistoryDay) RollHistory(Day.Day);
         var phase = Day.Phase;
         if (phase != _lastPhase)
@@ -233,6 +235,7 @@ public sealed partial class Simulation
         switch (phase)
         {
             case DayPhase.Dusk:
+                DuskNeeds();
                 EarthOnDusk();
                 NextRaidSize = PlannedRaidSize();
                 if (NextRaidSize > 0 && HasRadar)

@@ -234,7 +234,7 @@ public sealed partial class Simulation
         }
         var drop = new Inventory();
         float s = 1f + 0.25f * (quotaNumber - 1);
-        drop.Add(Res.Food, (int)(40 * s));
+        drop.Add(Res.Food, (int)(15 * s));
         drop.Add(Res.RefIron, (int)(20 * s));
         drop.Add(Res.RefCopper, (int)(15 * s));
         if (quotaNumber >= 2) drop.Add(Res.Blueprints, 5);
@@ -316,7 +316,7 @@ public sealed partial class Simulation
                 o.Title = "Emergency rations";
                 o.Pitch = "A relief ship has rations to spare, if you cover the copper.";
                 o.Lines.Add(new ShipLine { Res = Res.Copper, Amount = 30 });
-                o.RewardItems.Add(new Cost(Res.Food, 80));
+                o.RewardItems.Add(new Cost(Res.Food, 30));
                 break;
             default:
                 o.Title = "Research grant";

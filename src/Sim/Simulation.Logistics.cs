@@ -12,7 +12,8 @@ namespace Biosphere.Sim;
 public sealed partial class Simulation
 {
     public const int CarryCapacity = 15;
-    private const float GroceryMorale = 0.12f, WarehouseMorale = -0.05f, PreparedMorale = 0.06f;
+    /// <summary>Construction by colonists takes this many times the building's build time (Sean: 3x). Worker mechs build at full speed.</summary>
+    public const float ColonistBuildSlowdown = 3f;
 
     /// <summary>Colony rules: consumables colonists may not eat or drink. They are still produced and stored.</summary>
     public readonly bool[] Forbidden = new bool[(int)Res.Count];
@@ -20,21 +21,29 @@ public sealed partial class Simulation
     public void SetForbidden(Res r, bool forbidden) { Forbidden[(int)r] = forbidden; _boardTimer = 0; }
     public bool IsForbidden(Res r) => Forbidden[(int)r];
 
-    /// <summary>The food a place should hand out: allowed prepared food first, otherwise whatever allowed food it has most of.</summary>
-    private Res BestFoodAt(Func<Res, double> amount)
+    /// <summary>
+    /// The food a place should hand out: allowed prepared food first, otherwise raw food.
+    /// Within each group the colonist picks what they've gone longest without (variety
+    /// lifts morale), then whatever the place has most of.
+    /// </summary>
+    private Res BestFoodAt(Func<Res, double> amount, Colonist eater = null)
     {
         Res best = Res.Count;
-        double most = 0;
-        foreach (var r in ResInfo.PreparedFood)
-            if (!IsForbidden(r) && amount(r) >= 1 && amount(r) > most) { most = amount(r); best = r; }
+        double bestScore = double.MinValue;
+        foreach (var r in ResInfo.PreparedFood) Consider(r);
         if (best != Res.Count) return best;
-        foreach (var r in ResInfo.Edible)
-            if (!IsForbidden(r) && !ResInfo.IsPrepared(r) && amount(r) >= 1 && amount(r) > most) { most = amount(r); best = r; }
+        foreach (var r in ResInfo.Edible) if (!ResInfo.IsPrepared(r)) Consider(r);
         return best;
+
+        void Consider(Res r)
+        {
+            double have = amount(r);
+            if (IsForbidden(r) || have < 1) return;
+            double score = have + (eater != null ? -1e6 * Math.Max(-100, eater.LastAte[(int)r]) : 0);
+            if (score > bestScore) { bestScore = score; best = r; }
+        }
     }
 
-    /// <summary>Work and walking speed from morale: 0.85x at 0, 1.15x at 1.</summary>
-    public static float MoraleFactor(Colonist c) => 0.85f + 0.3f * c.Morale;
     public const float WarehouseWorkerRange = 40f;
 
     private struct Offer
@@ -141,7 +150,8 @@ public sealed partial class Simulation
         if (b.Type == BType.Farm)
         {
             // About three minutes of bio-resin upkeep on hand.
-            yield return new Cost(Res.Resin, Math.Max(3, (int)Math.Ceiling(Crops.UpkeepPerMinute(b.Area) * 3)));
+            // One day of upkeep on hand.
+            yield return new Cost(Res.Resin, Math.Max(3, (int)Math.Ceiling(Crops.UpkeepPerDay(b.Area))));
             yield break;
         }
         if (b.Type == BType.Arc)
@@ -162,8 +172,8 @@ public sealed partial class Simulation
         }
         if (b.Type == BType.Stable)
         {
-            // Half a day of feed on hand.
-            yield return new Cost(Res.Grain, Stables.GrainPerDay / 2);
+            // A day of feed on hand.
+            yield return new Cost(Res.Grain, Stables.GrainPerDay);
             yield break;
         }
         var r = b.CurrentRecipe;
@@ -223,8 +233,10 @@ public sealed partial class Simulation
             if (b.Operational && b.Def.IsShop && !b.Paused)
             {
                 int need = (int)Math.Floor(b.Capacity - b.Store.Total() - b.StoreIncoming.Total());
-                // Stock whatever food the warehouses have most of.
-                var stockRes = BestFoodAt(r => Stock[r]);
+                // Stock a mix: the kind the shelves hold least of (prepared first), a third of the shelf at a time.
+                var shop = b;
+                var stockRes = BestFoodAt(r => Stock[r] < 1 ? 0 : 1 + Stock[r] / (1 + 10 * (shop.Store[r] + shop.StoreIncoming[r])));
+                need = Math.Min(need, Math.Max(5, b.Capacity / 3));
                 if (need > 0 && stockRes != Res.Count && b.Store.Total() + b.StoreIncoming.Total() <= b.Capacity * 0.67)
                     _offers.Add(new Offer { Kind = JobKind.Haul, Target = b.Id, Res = stockRes, Amount = need, Slot = Slot.Store, Priority = prio, Restock = true, X = b.CenterX, Y = b.CenterY });
             }
@@ -452,14 +464,12 @@ public sealed partial class Simulation
                 target.Reserved.Add(j.Res, -j.Amount);
                 int got = (int)Math.Min(j.Amount, Math.Floor(target.Store[j.Res] + 1e-6));
                 target.Store.Add(j.Res, -got);
-                if (eat && got > 0)
+                // One item is the whole meal (or drink). Morale from it is counted next morning.
+                if (got > 0)
                 {
-                    col.Food = Math.Min(1f, col.Food + ResInfo.FoodValue(j.Res) * got);
-                    // Raw food only fills hunger; prepared food also lifts morale. Where you eat matters too.
-                    float boost = (target.Def.IsShop ? GroceryMorale : WarehouseMorale) + (ResInfo.IsPrepared(j.Res) ? PreparedMorale : 0f);
-                    col.Morale = Math.Clamp(col.Morale + boost, 0f, 1f);
+                    if (eat) OnAte(col, j.Res, target.Def.IsShop);
+                    else OnDrank(col);
                 }
-                else col.Water = Math.Min(1f, col.Water + 0.5f * got);
                 c.Job = null;
                 return false;
             }
@@ -490,6 +500,8 @@ public sealed partial class Simulation
         c.State = ColonistState.Building;
         c.Activity = $"{what} {b.Def.Name}";
         float speed = WorkFactor(c) * (c is Mech ? MechBuildPower : 1f);
+        // Colonists build new structures three times slower than the build time says; mechs keep full speed.
+        if (j.Kind == JobKind.Build && c is Colonist) speed /= ColonistBuildSlowdown;
 
         switch (j.Kind)
         {
@@ -537,7 +549,7 @@ public sealed partial class Simulation
             if (food)
             {
                 var place = b;
-                have = BestFoodAt(r => Available(place, r));
+                have = BestFoodAt(r => Available(place, r), c);
                 if (have == Res.Count) continue;
             }
             else if (IsForbidden(Res.Water)) return false;
@@ -548,11 +560,9 @@ public sealed partial class Simulation
             if (d < bestD) { bestD = d; best = b; res = have; }
         }
         if (best == null) return false;
-        float level = food ? c.Food : c.Water;
-        float per = food ? ResInfo.FoodValue(res) : 0.5f;
-        int amount = Math.Clamp((int)Math.Ceiling((0.95f - level) / per), 1, 2);
-        amount = Math.Min(amount, (int)Math.Floor(Available(best, res) + 1e-6));
-        if (amount <= 0) return false;
+        // One item: a meal is one raw or prepared item, a drink is one water.
+        int amount = 1;
+        if (Available(best, res) < 1 - 1e-6) return false;
         best.Reserved.Add(res, amount);
         c.Job = new Job { Kind = food ? JobKind.Eat : JobKind.Drink, Target = best.Id, Source = best.Id, Res = res, Amount = amount };
         return true;

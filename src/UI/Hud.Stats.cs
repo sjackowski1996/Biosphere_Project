@@ -33,7 +33,7 @@ public partial class Hud
         public StyleBoxFlat Fill;
     }
     private readonly List<ResCell> _resCells = new();
-    private Label _foodTotal;
+    private Label _foodTotal, _foodDays, _waterDays;
 
     private static readonly (string title, Res[] items)[] ResGroups =
     {
@@ -72,6 +72,8 @@ public partial class Hud
         panel.OffsetTop = 6;
 
         _popButton = StatButton(bar, "Colonists alive / beds. Click for colony health, food, water, rest and morale over the last days.", () => ToggleDetail(Detail.Colonists, _popButton));
+        _foodDays = Chip(bar, "Days of food in storage: one meal per colonist per day (forbidden food not counted).");
+        _waterDays = Chip(bar, "Days of water: two drinks per colonist per day, from water tanks, wells and drink stations.");
         _mechButton = StatButton(bar, "Mechs. Click for the list, their loadouts, and what they cost to keep running.", () => ToggleDetail(Detail.Mechs, _mechButton));
         _freeHands = Chip(bar, "Free hands: colonists who are not at a workplace and not drafted. They haul, build, upgrade and repair.");
         _jobs = Chip(bar, "Open jobs: deliveries to sites and buildings / gathers to storage");
@@ -159,6 +161,11 @@ public partial class Hud
     {
         int beds = Sim.TotalBeds;
         SetStat(_popButton, $"Colonists {Sim.Population}/{beds}", beds < Sim.Population ? Palette.Warn : Ui.Text);
+        double fd = Sim.DaysOfFood, wd = Sim.DaysOfWater;
+        Ui.Set(_foodDays, $"Food {DaysText(fd)}");
+        Ui.SetColor(_foodDays, DaysColor(fd));
+        Ui.Set(_waterDays, $"Water {DaysText(wd)}");
+        Ui.SetColor(_waterDays, DaysColor(wd));
         int downMechs = 0;
         foreach (var m in Sim.Mechs) if (m.Down != null) downMechs++;
         SetStat(_mechButton, $"Mechs {Sim.Mechs.Count}", downMechs > 0 ? Palette.Warn : Ui.Text);
@@ -191,6 +198,9 @@ public partial class Hud
 
         for (int i = 0; i < 4; i++) _speedButtons[i].SetPressedNoSignal(_game.Speed == i);
     }
+
+    private static string DaysText(double days) => days >= 99.5 ? "99+ d" : days >= 10 ? $"{days:0} d" : $"{days:0.0} d";
+    private static Color DaysColor(double days) => days < 2 ? Palette.Bad : days < 4 ? Palette.Warn : Ui.Text;
 
     private void RefreshEarthStat()
     {
@@ -321,7 +331,7 @@ public partial class Hud
             string tip = $"{ResInfo.Name(r)}\n{FormatAmount(amount)} / {FormatAmount(cap)} stored ({where})"
                 + (binned > 0 ? $"\n{binned} more in building bins and grocery shelves" : "")
                 + (Sim.OnBelts.Whole(r) > 0 ? $"\n{Sim.OnBelts.Whole(r)} more riding conveyor belts" : "")
-                + (ResInfo.IsPrepared(r) ? "\nPrepared: 3x as filling as raw food, lifts morale" : ResInfo.IsEdible(r) && r != Res.Food ? "\nRaw food: fills hunger only" : "")
+                + (ResInfo.IsPrepared(r) ? "\nPrepared meal: one day's meal, +10 morale" : ResInfo.IsEdible(r) ? "\nRaw food: one day's meal, no morale bonus" : "")
                 + "\nClick: made and spent per day";
             if (cell.Button.TooltipText != tip) cell.Button.TooltipText = tip;
             cell.Button.Modulate = cap == 0 && amount == 0 ? new Color(1, 1, 1, 0.45f) : Colors.White;
@@ -641,7 +651,7 @@ public partial class Hud
                 foreach (int d in HistoryRows) { double v = Sim.NeedAverage(d, n); Cell(g, Pct(v), NeedColor(v), true); }
                 Cell(g, Pct(now[n]), NeedColor(now[n]), true);
             }
-            Note("Daily columns average the whole day. *Today so far. Morale comes from where colonists eat (grocery store good, warehouse bad) and from prepared food; it speeds up work and walking.");
+            Note("Daily columns average the whole day. *Today so far. Morale is set each morning from yesterday: meal type and where it was eaten, hunger, missed drinks, bed or ground, exhaustion and a varied diet. 70+ works faster; below 30 works slower and refuses drafting.");
         });
     }
 
