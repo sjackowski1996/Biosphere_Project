@@ -12,6 +12,8 @@ namespace Biosphere.Sim;
 public sealed partial class Simulation
 {
     public const int CarryCapacity = 15;
+    /// <summary>Construction by colonists takes this many times the building's build time (Sean: 3x). Worker mechs build at full speed.</summary>
+    public const float ColonistBuildSlowdown = 3f;
 
     /// <summary>Colony rules: consumables colonists may not eat or drink. They are still produced and stored.</summary>
     public readonly bool[] Forbidden = new bool[(int)Res.Count];
@@ -498,6 +500,8 @@ public sealed partial class Simulation
         c.State = ColonistState.Building;
         c.Activity = $"{what} {b.Def.Name}";
         float speed = WorkFactor(c) * (c is Mech ? MechBuildPower : 1f);
+        // Colonists build new structures three times slower than the build time says; mechs keep full speed.
+        if (j.Kind == JobKind.Build && c is Colonist) speed /= ColonistBuildSlowdown;
 
         switch (j.Kind)
         {

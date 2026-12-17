@@ -1644,6 +1644,7 @@ Simulation beltSim;
     // Fishing: one fish per in-game hour per worker. Farms: 1 food per tile per day, harvested weekly.
     Check(Math.Abs(sl.FishSeconds - 30f) < 1e-3, "a fish takes one in-game hour (30 s)");
     Check(Crops.GrowDays == 7 && Crops.Batch(Crop.Grain, 10) == 70, "farms: 7 per tile per weekly harvest");
+    Check(Simulation.ColonistBuildSlowdown == 3f && Simulation.MechBuildPower == 3f, "colonists build 3x slower than before; worker mechs keep their speed");
     Check(Math.Abs(Crops.UpkeepPerCrop(10) - 70f) < 1e-3, "farm upkeep: 1 bio-resin per food grown (70 for a 10-tile crop)");
 }
 
