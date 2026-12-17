@@ -139,6 +139,8 @@ public static class Stables
     public const float MeatPerGrain = 3f;
     /// <summary>The biggest batch: a full week of feed.</summary>
     public const int MeatBatch = (int)(GrainPerDay * CycleDays * MeatPerGrain);
+    /// <summary>Full crew (a worker mech counts as 10).</summary>
+    public const int Workers = 10;
     public const float MinQuality = 0.25f;
 }
 
@@ -310,9 +312,9 @@ public static class BuildingDefs
         {
             Type = BType.Stable, Name = "Stable", Short = "STBL", Category = "Colony",
             Description = $"Livestock. Eats {Stables.GrainPerDay} grain a day (its workers fetch it) and once a week gives {Stables.MeatPerGrain:0} meat for every grain it ate: up to {Stables.MeatBatch}. " +
-                          "Short staff shrinks the batch. Needs the Animal Husbandry research.",
+                          $"It only runs while staffed, slower when short of its {Stables.Workers} workers; one worker mech covers them all. Needs the Animal Husbandry research.",
             W = 3, H = 3, Cost = new[] { C(Res.Stone, 30), C(Res.Resin, 20), C(Res.Iron, 10) }, BuildWork = 18, MaxHp = 300,
-            Workers = 2, StorageCapacity = Stables.MeatBatch + 10, Pollution = 0.05f, BlocksColonists = true,
+            Workers = Stables.Workers, StorageCapacity = Stables.MeatBatch + 10, Pollution = 0.05f, BlocksColonists = true,
             RequiresTech = Techs.Husbandry,
         });
 

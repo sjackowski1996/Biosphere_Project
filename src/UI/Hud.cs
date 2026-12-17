@@ -710,7 +710,7 @@ public partial class Hud : CanvasLayer
         if (b.Type == BType.Stable && !b.UnderConstruction)
         {
             sb.Append($"\nEats {Stables.GrainPerDay} grain a day · {b.Input.Whole(Res.Grain)} grain on hand");
-            sb.Append($"\nNext batch {b.Progress * 100:0}% of the week · {b.FedGrain:0} grain eaten so far = about {Simulation.StableBatch(b):0} meat (3 per grain; short staff shrinks it; most {Stables.MeatBatch})");
+            sb.Append($"\nNext batch {b.Progress * 100:0}% of the week · {b.FedGrain:0} grain eaten so far = about {Simulation.StableBatch(b):0} meat (3 per grain; runs slower when short-staffed; most {Stables.MeatBatch})");
         }
         if (def.IsPile) sb.Append("\nLeft on the ground: rots away over time. Gather it or free up warehouse space.");
         if (b.Type == BType.Farm)

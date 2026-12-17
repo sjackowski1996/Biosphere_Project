@@ -306,28 +306,27 @@ public sealed partial class Simulation
     }
 
     /// <summary>
-    /// Stable: livestock eat grain all day; once a day the batch of meat goes into the bin.
-    /// The batch scales with how well fed and how well staffed the stable was.
+    /// Stable: while staffed, livestock eat grain and grow toward the weekly batch, which is
+    /// always 3 meat per grain eaten. Short staff makes the whole thing run slower (both the
+    /// eating and the week); with nobody there it stops. A worker mech counts as a full crew.
     /// </summary>
     private void StableTick(Building b)
     {
-        float staffing = b.MaxWorkers > 0 ? Math.Min(1f, b.WorkersPresent / (float)b.MaxWorkers) : 1f;
-        float day = Day.DayLengthSeconds;
-        float feed = Stables.GrainPerDay / day * Dt;
-        float cycle = Stables.CycleDays * day;
         if (b.Paused) { SetStatus(b, BuildingStatus.Idle); return; }
-
-        bool fed = b.Input[Res.Grain] >= feed;
-        if (fed) { b.Input[Res.Grain] -= feed; b.FedGrain += feed; }
-        // Unattended animals still age, but count against the batch; unfed days simply add no meat.
-        b.StaffSum += staffing * Dt;
-        b.StaffTime += Dt;
-        AddPollution(b, b.Def.Pollution * Dt);
+        float staffing = b.MaxWorkers > 0 ? Math.Min(1f, b.WorkersPresent / (float)b.MaxWorkers) : 1f;
+        float speed = staffing * CrewFactor(b) * b.MechBoost;
+        float day = Day.DayLengthSeconds;
 
         if (b.Progress < 1f)
         {
-            b.Progress = Math.Min(1f, b.Progress + Dt / cycle);
-            SetStatus(b, !fed ? BuildingStatus.MissingInput : staffing <= 0 ? BuildingStatus.NoWorkers : BuildingStatus.Ok);
+            if (speed <= 0) { SetStatus(b, BuildingStatus.NoWorkers); return; }
+            float feed = Stables.GrainPerDay / day * Dt * speed;
+            if (b.Input[Res.Grain] < feed) { SetStatus(b, BuildingStatus.MissingInput); return; }
+            b.Input[Res.Grain] -= feed;
+            b.FedGrain += feed;
+            b.Progress = Math.Min(1f, b.Progress + Dt * speed / (Stables.CycleDays * day));
+            AddPollution(b, b.Def.Pollution * speed * Dt);
+            SetStatus(b, BuildingStatus.Ok);
             return;
         }
         float batch = StableBatch(b);
@@ -340,11 +339,8 @@ public sealed partial class Simulation
         BuildingsVisualVersion++;
     }
 
-    /// <summary>This week's meat: 3 per grain eaten, shrunk by short staff.</summary>
-    public static float StableBatch(Building b) => Stables.MeatPerGrain * b.FedGrain * StableQuality(b);
-
-    public static float StableQuality(Building b) =>
-        b.StaffTime <= 0 ? 1f : Math.Max(Stables.MinQuality, b.StaffSum / b.StaffTime);
+    /// <summary>This week's meat: always 3 per grain eaten.</summary>
+    public static float StableBatch(Building b) => Stables.MeatPerGrain * b.FedGrain;
 
     /// <summary>Share of a full batch the field will give: its average staffing while it grew.</summary>
     /// <summary>Extra yield on an irrigated field: up to +50%, by how much of the growing time it had water.</summary>

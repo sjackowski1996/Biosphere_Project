@@ -340,14 +340,25 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     Check(stable != null, "place a stable");
     if (stable != null)
     {
-        stable.Progress = 0.9999f;
-        stable.Input.Add(Res.Grain, 10);
-        stable.FedGrain = 70f - 0.01f; // a full week of feed, minus the last tick's bite
-        stable.StaffSum = stable.StaffTime = 0;
+        // A week's feed already eaten: the batch is paid out as soon as the week is up.
+        stable.Progress = 1f;
+        stable.FedGrain = 70f;
         for (int t = 0; t < 2 * Simulation.TickRate; t++) k.Tick();
         double meat = stable.Store[Res.Meat] + k.Stock[Res.Meat];
         Console.WriteLine($"  stable: {meat:0} meat from a week of grain");
-        Check(meat >= 70 * 3 * Stables.MinQuality - 1 && meat <= 210.5 && k.Events.Any(e => e.Text.Contains("meat ready from 70 grain")), "the stable pays 3 meat per grain once its week is up");
+        Check(Math.Abs(meat - 210) < 0.5 && k.Events.Any(e => e.Text.Contains("meat ready from 70 grain")), "the stable pays exactly 3 meat per grain once its week is up");
+        // No staff: it neither eats nor ages. Staffed: it eats and grows in step (3 meat per grain).
+        stable.Input.Add(Res.Grain, 10);
+        stable.Paused = false;
+        foreach (var c in k.Colonists) if (c.Workplace == stable.Id) c.Workplace = -1;
+        double grain0 = stable.Input[Res.Grain]; float prog0 = stable.Progress;
+        stable.WorkersPresent = 0;
+        typeof(Simulation).GetMethod("StableTick", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(k, new object[] { stable });
+        Check(stable.Input[Res.Grain] == grain0 && stable.Progress == prog0 && stable.Status == BuildingStatus.NoWorkers, "an unstaffed stable stops (no grain eaten, no progress)");
+        stable.WorkersPresent = 5; stable.CrewCount = 0;
+        typeof(Simulation).GetMethod("StableTick", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(k, new object[] { stable });
+        float halfDay = (float)(grain0 - stable.Input[Res.Grain]) * Simulation.TickRate * k.Day.DayLengthSeconds;
+        Check(Math.Abs(halfDay - 5f) < 0.01f && BuildingDefs.Get(BType.Stable).Workers == 10, $"half staff (5 of 10) runs at half speed: {halfDay:0.0} grain a day");
         Check(Stables.MeatBatch == 210 && Stables.GrainPerDay == 10, "stable: 10 grain a day, up to 210 meat a week");
     }
 
