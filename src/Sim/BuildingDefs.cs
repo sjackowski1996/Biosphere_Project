@@ -566,8 +566,8 @@ public static class BuildingDefs
         Add(new BuildingDef
         {
             Type = BType.GeothermalPlant, Name = "Geothermal Plant", Short = "GEO", Category = "Power",
-            Description = "Taps a geothermal vent for a steady 90 kW, day and night, with no fuel and no pollution. Must sit over a vent (the dark red patches).",
-            W = 2, H = 2, Cost = new[] { C(Res.RefIron, 25), C(Res.RefCopper, 15), C(Res.RefStone, 15) }, BuildWork = 16, MaxHp = 300,
+            Description = "Taps a geothermal vent for a steady 90 kW, day and night, with no fuel and no pollution. One tile: place it on a vent (a single dark red tile).",
+            W = 1, H = 1, Cost = new[] { C(Res.RefIron, 25), C(Res.RefCopper, 15), C(Res.RefStone, 15) }, BuildWork = 16, MaxHp = 300,
             PowerGen = 90, NeedsDeposit = new[] { Deposit.Vent }, BlocksColonists = true, RequiresTech = Techs.Geothermal,
         });
 

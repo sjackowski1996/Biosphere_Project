@@ -112,6 +112,10 @@ public sealed partial class Simulation
                 continue;
             }
 
+            // Awake and assigned to a production building: they count toward its staff the
+            // whole time, including while fetching its inputs, eating or walking to it.
+            CountAsStaff(c);
+
             // 2. Eat and drink before anything else (unless carrying a load).
             if (c.Job == null || (c.Job.Kind == JobKind.Haul && c.Job.Stage == 0) || c.Job.Kind is JobKind.Build or JobKind.Upgrade or JobKind.Repair)
             {
@@ -190,6 +194,18 @@ public sealed partial class Simulation
         }
     }
 
+    /// <summary>Production buildings whose assigned colonists count as staff wherever they are (not storage, shops, pads, bays or harvest zones, which run their own errands).</summary>
+    private static bool StaffedOnAssignment(Building b) =>
+        b.Operational && !b.Def.IsWarehouse && !b.Def.IsShop && !b.Def.IsPad && !b.Def.IsMechBay && b.Type != BType.HarvestZone;
+
+    private void CountAsStaff(Colonist c)
+    {
+        if (c.Workplace < 0 || GetBuilding(c.Workplace) is not { } w || !StaffedOnAssignment(w)) return;
+        w.WorkersPresent++;
+        w.CrewCount++;
+        w.CrewSum += ColonistWorkFactor(c);
+    }
+
     /// <summary>Mechs run themselves now, so nobody works nights (kept for the sleep rule).</summary>
     private static bool NightShift(Colonist c) => false;
 
@@ -265,9 +281,6 @@ public sealed partial class Simulation
         }
         c.State = work.Status == BuildingStatus.OutputFull ? ColonistState.Idle : ColonistState.Working;
         c.Activity = WaitingText(work);
-        work.WorkersPresent++;
-        work.CrewCount++;
-        work.CrewSum += ColonistWorkFactor(c);
     }
 
     private void WaitAt(Colonist c, Building b, string activity)

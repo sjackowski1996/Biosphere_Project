@@ -89,7 +89,7 @@ You can also build from a terminal with `dotnet build`.
   - **Radar Tower:** unlocks the tower (see above).
   - **Landmines** (Defense tab, drag a line): aliens walk over them; the first one to step on one sets it off for up to 120 damage within 2.5 tiles (half at the edge). A spent mine turns back into a site and builders re-arm it with 3 refined iron + 2 bio-resin. Colonists walk over them safely.
   - **Armory** (Defense tab, 2 workers, 15 kW): makes a rifle from 3 refined iron + 1 refined copper every 25 s. Mark it for Gather. Colonists without a rifle pick one up from storage during the day. Drafted colonists with a rifle deal 12 damage instead of 7 and shoot from 9 tiles instead of 7.
-  - **Geothermal Power:** the **Geothermal Plant** (Power tab) sits over a geothermal vent (dark red patches; a few per dome, set with the Geothermal vents slider) and gives a steady 90 kW with no fuel and no pollution.
+  - **Geothermal Power:** the **Geothermal Plant** (Power tab) is one tile and goes on a geothermal vent (single dark red tiles; a few per dome, set with the Geothermal vents slider) and gives a steady 90 kW with no fuel and no pollution.
   - **Infirmary** (Colony tab, 6 cots, 12 kW): colonists below 70% health take a cot and heal about 2 health a second instead of 0.3 in a bunk. It needs power and water through a pipe under or beside it (each patient uses about 1.8 water a minute); without them it heals no faster than a bunk. Patients still leave to eat and drink.
   - **Irrigation:** a farm with a pipe under any of its tiles draws water (0.7 a minute per tile) and yields up to +50%, by how much of its growing time it was watered.
   - **Cargo Harnesses:** colonists haul 30 instead of 15 and carry 20 instead of 10 when harvesting by hand.

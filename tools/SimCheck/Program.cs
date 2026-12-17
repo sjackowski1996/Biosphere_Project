@@ -562,7 +562,13 @@ Check(!sim.ShieldGenerator.RepairOrdered || sim.ShieldGenerator.Hp < sim.ShieldG
     // Geothermal: vents exist inside the dome, the plant must sit on one and makes steady power.
     t2.GrantTech(Techs.Geothermal);
     int vents = MapGenerator.CountVentTilesInDome(t2.Map);
-    Check(vents >= 8, $"geothermal vents spawn inside the dome ({vents} tiles)");
+    Check(vents >= 2, $"geothermal vents spawn inside the dome ({vents} tiles)");
+    bool lone = true;
+    for (int i = 0; i < t2.Map.Count; i++)
+        if (t2.Map.Deposit[i] == Deposit.Vent)
+            foreach (int nb in new[] { i - 1, i + 1, i - t2.Map.W, i + t2.Map.W })
+                if (nb >= 0 && nb < t2.Map.Count && t2.Map.Deposit[nb] == Deposit.Vent) lone = false;
+    Check(lone && BuildingDefs.Get(BType.GeothermalPlant).W == 1 && BuildingDefs.Get(BType.GeothermalPlant).H == 1, "each vent is a single tile and the plant is one tile");
     Check(!t2.CanPlace(BType.GeothermalPlant, ox, oy, out var geoWhy) || t2.Map.Deposit[t2.Map.Idx(ox, oy)] == Deposit.Vent, $"geothermal plants need a vent ({geoWhy})");
     Building geo = null;
     for (int i = 0; i < t2.Map.Count && geo == null; i++)

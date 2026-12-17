@@ -362,8 +362,8 @@ public static class MapGenerator
     public const float VentsPerDome = 3f;
 
     /// <summary>
-    /// Geothermal vents: a few small dark-red patches inside the shield. They never run out
-    /// and can't be dug up; a Geothermal Plant (tier 2) built over one makes steady power.
+    /// Geothermal vents: a few single dark-red tiles inside the shield. They never run out
+    /// and can't be dug up; a Geothermal Plant (tier 2, one tile) built on one makes steady power.
     /// Placed last with their own random stream, so a seed's other features don't move.
     /// </summary>
     private static void PlaceVents(WorldMap map, MapSettings s, Rng rng)
@@ -372,7 +372,6 @@ public static class MapGenerator
         if (freq <= 0.001f) return;
         float domeScale = map.DomeRadius * map.DomeRadius / (76.8f * 76.8f);
         int count = Math.Max(1, (int)MathF.Round(VentsPerDome * freq * domeScale));
-        int[] dx = { 1, -1, 0, 0 }, dy = { 0, 0, 1, -1 };
         bool Free(int x, int y)
         {
             if (!map.InBounds(x, y)) return false;
@@ -386,22 +385,10 @@ public static class MapGenerator
             {
                 float a = rng.Range(0f, MathF.Tau), r = rng.Range(0.25f, 0.85f) * map.DomeRadius;
                 int x = (int)(map.CenterX + MathF.Cos(a) * r), y = (int)(map.CenterY + MathF.Sin(a) * r);
-                // A 2x2 core so a plant always fits, plus a few loose tiles around it.
-                if (!Free(x, y) || !Free(x + 1, y) || !Free(x, y + 1) || !Free(x + 1, y + 1)) continue;
-                var tiles = new List<(int x, int y)> { (x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1) };
-                int extra = rng.Range(1, 4);
-                for (int k = 0; k < extra; k++)
-                {
-                    var (bx, by) = tiles[rng.Range(0, tiles.Count)];
-                    int d = rng.Range(0, 4);
-                    if (Free(bx + dx[d], by + dy[d])) tiles.Add((bx + dx[d], by + dy[d]));
-                }
-                foreach (var (tx, ty) in tiles)
-                {
-                    int i = map.Idx(tx, ty);
-                    map.Deposit[i] = Deposit.Vent;
-                    map.Amount[i] = 0; // nothing to dig: vents are never harvested or used up
-                }
+                if (!Free(x, y)) continue;
+                int i = map.Idx(x, y);
+                map.Deposit[i] = Deposit.Vent;
+                map.Amount[i] = 0; // nothing to dig: vents are never harvested or used up
                 break;
             }
         }

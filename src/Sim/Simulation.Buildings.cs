@@ -101,7 +101,7 @@ public sealed partial class Simulation
         }
         if (!hasDeposit)
         {
-            reason = type == BType.ResinHarvester ? "Needs bio-resin flora underneath" : type == BType.Mine ? "Needs ore or bio-resin flora underneath" : "Needs an ore deposit underneath";
+            reason = type == BType.ResinHarvester ? "Needs bio-resin flora underneath" : type == BType.Mine ? "Needs ore or bio-resin flora underneath" : type == BType.GeothermalPlant ? "Must be placed on a geothermal vent tile" : "Needs an ore deposit underneath";
             return false;
         }
         if (def.Placement == Placement.NearWater && !WaterNear(x, y, def.W, def.H, WellWaterRange))
