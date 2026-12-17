@@ -43,6 +43,9 @@ namespace Biosphere;
 ///   --belts                research Conveyors and lay a demo line: loaders, a merger, a smart splitter, a smelter fed and emptied by belts (before --run)
 ///   --belt-overlay         turn on the belt overlay (I)
 ///   --build=TYPE           start placing a building (e.g. Belt); --dir=0-3 sets a conveyor part's facing
+///   --copy                 copy the --belts demo line (Ctrl+C) and hold it beside the original, ready to paste
+///   --paste                with --copy: paste it there too; --turn=N turns it N quarter turns first
+///   --layout-book[=save]   open the Layout Book (Y); save first keeps the --copy layout in it as "Sorting line"
 ///   --sandbox              editor runs only: free build on and the F12 sandbox panel open in every game this session
 ///   --sandbox=full         the same, and each new game starts with all research unlocked and storage filled
 /// </summary>
@@ -128,6 +131,20 @@ public static class DevFlags
             if (args.ContainsKey("staffing")) game.ToggleStaffOverlay();
             if (args.ContainsKey("pipes")) game.TogglePipeOverlay();
             if (args.ContainsKey("belt-overlay")) game.ToggleBeltOverlay();
+            if (args.ContainsKey("copy") && _demoBeltOrigin.x >= 0)
+            {
+                var (bx, by) = _demoBeltOrigin;
+                game.DevCopy(bx, by, bx + 13, by + 9);
+                if (args.TryGetValue("turn", out var turns)) for (int k = 0; k < int.Parse(turns); k++) game.RotateOrDraft(false);
+                game.DevPasteAt(bx, by + 12);
+                game.JumpTo(bx + 8, by + 11);
+                if (args.ContainsKey("paste")) game.DevPlacePaste();
+            }
+            if (args.TryGetValue("layout-book", out var book))
+            {
+                if (book == "save" && View.GameScreen.Clipboard != null) GameSettings.Layouts.Add(View.GameScreen.Clipboard, "Sorting line");
+                game.CallDeferred(View.GameScreen.MethodName.DevLayoutBook);
+            }
             if (args.TryGetValue("build", out var buildType) && Enum.TryParse<BType>(buildType, true, out var bt))
             {
                 game.BeginBuild(bt);
@@ -368,6 +385,8 @@ public static class DevFlags
         sim.SetResearch(Techs.Husbandry);
     }
 
+    private static (int x, int y) _demoBeltOrigin = (-1, -1);
+
     /// <summary>The SimCheck conveyor layout, built instantly beside the lander, with the camera on it.</summary>
     private static void DemoBelts(View.GameScreen game)
     {
@@ -385,6 +404,7 @@ public static class DevFlags
             if (clear) { ox = x0; oy = y0; }
         }
         if (ox < 0) return;
+        _demoBeltOrigin = (ox, oy);
         Building Put(BType t, int x, int y, int dir = 0)
         {
             var b = sim.Place(t, ox + x, oy + y, false, dir);

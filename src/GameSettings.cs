@@ -26,6 +26,11 @@ public sealed class GameSettings
     /// <summary>The save slots folder, shared by the title screen and the pause menu.</summary>
     public static SaveGames Saves => _saves ??= new SaveGames(ProjectSettings.GlobalizePath(SavesFolder));
 
+    public const string LayoutBookFile = "user://layout_book.json";
+    private static LayoutBook _layouts;
+    /// <summary>The Layout Book: saved copy-paste layouts, shared by every game (not part of any save).</summary>
+    public static LayoutBook Layouts => _layouts ??= LayoutBook.Load(ProjectSettings.GlobalizePath(LayoutBookFile));
+
     public static GameSettings Load()
     {
         var s = new GameSettings();

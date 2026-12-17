@@ -813,6 +813,125 @@ Simulation beltSim;
     cv2.Rotate(rot, 2);
     Check(rot.Dir == 2, "R turns a placed belt");
 
+    // ---- Copy an area and paste it elsewhere; the Layout Book keeps layouts on disk.
+    {
+        var src = MakeBeltBase(true, out var sp);
+        int sx = sp.S.X, sy = sp.S.Y;
+        var pipe = src.Place(BType.Pipe, sx + 4, sy + 1);
+        var layout = src.CopyLayout(sx, sy, sx + 13, sy + 9);
+        int Count(Layout l, BType t) => l.Parts.Count(q => q.Type == t);
+        Console.WriteLine($"  copied layout {layout.W}x{layout.H}: {layout.Summary()}");
+        Check(Count(layout, BType.Belt) >= 10 && Count(layout, BType.Warehouse) == 3 && Count(layout, BType.PowerPole) == 2 && Count(layout, BType.Smelter) == 1,
+            "copying an area takes its buildings, belts and power poles");
+        Check(pipe != null && Count(layout, BType.Pipe) == 1, "copying an area takes the pipes under it");
+        var ss = layout.Parts.First(q => q.Type == BType.SmartSplitter);
+        Check(ss.Rules[1] == (int)Res.Copper && ss.Rules[2] == SplitRules.Rest && ss.Rules[0] == SplitRules.None, "a copied smart splitter keeps its rules");
+        Check(layout.Parts.Count(q => q.Type == BType.Loader && q.Filter == Res.Iron) == 2, "copied loaders keep their filters");
+        var one = src.CopyLayout(sp.smelter.X, sp.smelter.Y, sp.smelter.X, sp.smelter.Y, pipes: false);
+        Check(one.Parts.Count == 1 && one.Parts[0].Type == BType.Smelter && one.W == 2 && one.H == 2, "a one-tile box over a building copies that building");
+
+        // Turning: four quarter turns give back the same layout; one turn turns belts too.
+        string Sig(Layout l) => string.Join(";", l.Parts.Select(q => $"{q.Type},{q.Dx},{q.Dy},{q.Dir}").OrderBy(x => x));
+        var r1 = layout.RotatedClockwise();
+        Check(Sig(r1.RotatedClockwise().RotatedClockwise().RotatedClockwise()) == Sig(layout) && r1.W == layout.H && r1.H == layout.W, "four quarter turns give the same layout");
+        Check(r1.Parts.Count(q => q.Type == BType.Belt && q.Dir == 1) == layout.Parts.Count(q => q.Type == BType.Belt && q.Dir == 0), "a turned layout turns its belts");
+        bool overlap = false;
+        var cells = new System.Collections.Generic.HashSet<(int, int, bool)>();
+        foreach (var q in r1.Parts)
+            for (int y = 0; y < q.H; y++) for (int x = 0; x < q.W; x++)
+                if (!cells.Add((q.Dx + x, q.Dy + y, q.Type == BType.Pipe))) overlap = true;
+        Check(!overlap && r1.Parts.All(q => q.Dx >= 0 && q.Dy >= 0 && q.Dx + q.W <= r1.W && q.Dy + q.H <= r1.H), "a turned layout has nothing overlapping or outside its box");
+
+        (int x, int y) Clear(Simulation s, int w, int h, int minRad)
+        {
+            for (float rad = minRad; rad < 60; rad += 1f)
+            for (float ang = 0; ang < MathF.Tau; ang += 0.15f)
+            {
+                int x0 = (int)(s.Map.CenterX + MathF.Cos(ang) * rad), y0 = (int)(s.Map.CenterY + MathF.Sin(ang) * rad);
+                bool clear = true;
+                for (int y = y0 - 1; y < y0 + h + 1 && clear; y++)
+                for (int x = x0 - 1; x < x0 + w + 1 && clear; x++)
+                    clear = s.CanPlace(BType.Wall, x, y, out _) && s.PipeAtTile(x, y) == null;
+                if (clear) return (x0, y0);
+            }
+            return (-1, -1);
+        }
+
+        // Without the Conveyors research, belt parts are skipped and everything else is placed.
+        var locked = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+        var (lx, ly) = Clear(locked, layout.W, layout.H, 8);
+        Check(locked.CopyLayout(lx, ly, lx + 3, ly + 3).IsEmpty, "copying empty ground gives nothing");
+        var (lp, lsk) = locked.PasteLayout(layout, lx, ly, plan: false);
+        Check(lsk >= Count(layout, BType.Belt) && lp == Count(layout, BType.Warehouse) + Count(layout, BType.PowerPole) + Count(layout, BType.Smelter) + Count(layout, BType.SolarPanel) + Count(layout, BType.Pipe),
+            $"pasting respects research: conveyor parts are skipped until researched ({lp} placed, {lsk} skipped)");
+        Check(locked.Buildings.Where(b => b != null && b.Alive && b.Type == BType.Smelter).All(b => b.UnderConstruction && b.Materials.IsEmpty), "pasted buildings are construction sites that still need their materials");
+
+        // Plan mode pastes plans.
+        var planSim = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+        planSim.GrantTech(Techs.Conveyors);
+        var (px, py) = Clear(planSim, layout.W, layout.H, 8);
+        var (pp, psk) = planSim.PasteLayout(layout, px, py, plan: true);
+        Check(pp == layout.Parts.Count && psk == 0 && planSim.Buildings.Count(b => b != null && b.Alive && b.Planned) == pp, "pasting in plan mode leaves plans");
+        var (_, again) = planSim.PasteLayout(layout, px, py, plan: true);
+        Check(again == layout.Parts.Count, "pasting on top of the same spot places nothing");
+
+        // Sandbox free build: everything finished at once, wires come back, and the copy works.
+        var dst = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 }) { FreeBuild = true };
+        var (dx, dy) = Clear(dst, layout.W, layout.H, 8);
+        var (dp, dsk) = dst.PasteLayout(layout, dx, dy, plan: false);
+        var pasted = dst.Buildings.Where(b => b != null && b.Alive && b.X >= dx && b.Y >= dy && b.X < dx + layout.W && b.Y < dy + layout.H && Simulation.Copyable(b)).ToList();
+        Check(dp == layout.Parts.Count && dsk == 0 && pasted.All(b => !b.UnderConstruction), $"free build pastes the whole layout finished ({dp} of {layout.Parts.Count})");
+        var dss = pasted.First(b => b.Type == BType.SmartSplitter);
+        Check(dss.Rules[1] == (int)Res.Copper && dss.Rules[2] == SplitRules.Rest && pasted.Count(b => b.Type == BType.Loader && b.Filter == Res.Iron) == 2, "pasted loaders and smart splitters keep their settings");
+        bool dirsMatch = layout.Parts.Where(q => BuildingDefs.Get(q.Type).Rotates).All(q => pasted.Any(b => b.Type == q.Type && b.X == dx + q.Dx && b.Y == dy + q.Dy && b.Dir == q.Dir));
+        Check(dirsMatch, "pasted belts face the way they were copied");
+        dst.Tick();
+        var dsm = pasted.First(b => b.Type == BType.Smelter);
+        int poleWires = dst.Power.Wires.Count(w => pasted.Contains(w.a) && pasted.Contains(w.b));
+        Check(poleWires >= 1 && dsm.Network >= 0, $"pasted power poles wire themselves up ({poleWires} wires, smelter on grid {dsm.Network})");
+        var dsrc = pasted.First(b => b.Type == BType.Warehouse && b.X == dx && b.Y == dy);
+        dsrc.Store.Add(Res.Iron, 300); dsrc.Store.Add(Res.Copper, 300);
+        dst.FreeBuild = false;
+        dst.Day.TimeOfDay = dst.Day.DayStart + 0.05f;
+        for (int t = 0; t < 40 * Simulation.TickRate; t++) dst.Tick();
+        var dA = pasted.First(b => b.Type == BType.Warehouse && b.X == dx + 10);
+        Check(dA.Store[Res.Copper] > 5 && dA.Store[Res.Iron] == 0, $"a pasted conveyor line runs like the original ({dA.Store[Res.Copper]} copper sorted)");
+
+        // A farm keeps its shape and crop.
+        var farmSim = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+        int fx0 = -1, fy0 = -1;
+        for (int y = 2; y < farmSim.Map.H - 4 && fx0 < 0; y++)
+        for (int x = 2; x < farmSim.Map.W - 4 && fx0 < 0; x++)
+            if (farmSim.CanFarmTile(x, y, out _) && farmSim.CanFarmTile(x + 1, y, out _) && farmSim.CanFarmTile(x, y + 1, out _)) { fx0 = x; fy0 = y; }
+        var lfarm = farmSim.PlaceFarm(new[] { farmSim.Map.Idx(fx0, fy0), farmSim.Map.Idx(fx0 + 1, fy0), farmSim.Map.Idx(fx0, fy0 + 1) }, Crop.Fruit);
+        var fl = farmSim.CopyLayout(fx0, fy0, fx0 + 1, fy0 + 1);
+        Check(fl.Parts.Count == 1 && fl.Parts[0].Mask.Count(m => m) == 3 && fl.Parts[0].Crop == Crop.Fruit, "a copied farm keeps its shape and crop");
+        Check(fl.RotatedClockwise().Parts[0].Mask.Count(m => m) == 3, "a turned farm keeps its tiles");
+
+        // The Layout Book: starts empty, keeps layouts on disk, names stay unique, rename and delete.
+        string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "biosphere-layouts-" + Guid.NewGuid().ToString("N"));
+        string file = System.IO.Path.Combine(dir, "layout_book.json");
+        var book = LayoutBook.Load(file);
+        Check(book.Layouts.Count == 0 && book.LoadError == null, "the Layout Book starts empty");
+        var kept = book.Add(layout, "  Sorting line  ");
+        book.Add(fl, "Sorting line");
+        Check(kept.Name == "Sorting line" && book.Layouts[1].Name == "Sorting line 2", "Layout Book names are trimmed and kept unique");
+        var reread = LayoutBook.Load(file);
+        Check(reread.Layouts.Count == 2 && Sig(reread.Layouts[0]) == Sig(layout) && reread.Layouts[0].W == layout.W && reread.Layouts[0].H == layout.H, "saved layouts load back the same");
+        var rss = reread.Layouts[0].Parts.First(q => q.Type == BType.SmartSplitter);
+        Check(rss.Rules[1] == (int)Res.Copper && rss.Rules[2] == SplitRules.Rest && reread.Layouts[0].Parts.Count(q => q.Type == BType.Loader && q.Filter == Res.Iron) == 2, "saved layouts keep loader and splitter settings");
+        Check(reread.Layouts[1].Parts[0].Mask.Count(m => m) == 3 && reread.Layouts[1].Parts[0].Crop == Crop.Fruit, "saved farms keep their shape and crop");
+        Check(System.IO.File.ReadAllText(file).Contains("\"SmartSplitter\"") && System.IO.File.ReadAllText(file).Contains("\"Copper\""), "the book stores building and item names, not numbers");
+        reread.Rename(reread.Layouts[1], "Fruit patch");
+        reread.Delete(reread.Layouts[0]);
+        var third = LayoutBook.Load(file);
+        Check(third.Layouts.Count == 1 && third.Layouts[0].Name == "Fruit patch", "renaming and deleting layouts is saved");
+        System.IO.File.WriteAllText(file, "{ not json");
+        var broken = LayoutBook.Load(file);
+        Check(broken.Layouts.Count == 0 && broken.LoadError != null, "a damaged Layout Book loads empty with an error");
+        System.IO.Directory.Delete(dir, true);
+    }
+
     // Underground belts cross another line; junction pause; Clear Belt order.
     {
         var ug = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });

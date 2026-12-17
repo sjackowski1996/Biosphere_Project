@@ -20,6 +20,7 @@ public enum Tool
     Harvest,    // manual harvest zone over deposits
     Cancel,     // cancel any order in a box
     ClearBelt,  // dump what's on belts in a box onto the ground for haulers
+    Copy,       // copy everything built in a box (Ctrl+C), then paste it with Ctrl+V
 }
 
 /// <summary>
@@ -346,11 +347,13 @@ public partial class GameScreen : Node2D
     public void RotateOrDraft(bool reverse)
     {
         int by = reverse ? -1 : 1;
+        if (Pasting != null) { Pasting = reverse ? Pasting.RotatedClockwise().RotatedClockwise().RotatedClockwise() : Pasting.RotatedClockwise(); return; }
         if (BuildType is BType bt && BuildingDefs.Get(bt).Rotates) { PlaceDir = Simulation.RotateDir(PlaceDir, by); return; }
         if (SelectedBuilding is { Alive: true } b && b.Def.Rotates) { Sim.Rotate(b, by); PlaceDir = b.Dir; return; }
         ToggleDraft();
     }
     public bool PipesVisible => PipeOverlayOn
+        || (Pasting != null && Pasting.Parts.Exists(p => BuildingDefs.Get(p.Type).Layer == BuildLayer.Pipe))
         || (BuildType is BType bt && BuildingDefs.Get(bt).Category == "Water")
         || (SelectedBuilding != null && SelectedBuilding.Alive && SelectedBuilding.Def.IsFluid);
 
@@ -363,6 +366,7 @@ public partial class GameScreen : Node2D
 
     public void BeginBuild(BType type)
     {
+        Pasting = null;
         CurrentTool = Tool.Build;
         BuildType = type;
         SelectedBuilding = null;
@@ -382,6 +386,7 @@ public partial class GameScreen : Node2D
     public void SetTool(Tool tool)
     {
         if (BuildType != null) CancelBuild();
+        Pasting = null;
         CurrentTool = CurrentTool == tool ? Tool.Select : tool;
         Marqueeing = false;
         if (CurrentTool != Tool.FarmPaint) FarmTiles.Clear();
@@ -392,38 +397,86 @@ public partial class GameScreen : Node2D
 
     public void TogglePlanMode() => PlanMode = !PlanMode;
 
-    private BType? _copiedType;
-    private Crop _copiedCrop;
-    private int _copiedDir;
+    /// <summary>The last copied area (Ctrl+C), kept for the whole session so it can be pasted into any game.</summary>
+    public static Layout Clipboard { get; private set; }
+    /// <summary>The layout following the mouse while pasting (Ctrl+V or picked from the Layout Book), or null.</summary>
+    public Layout Pasting { get; private set; }
 
+    /// <summary>
+    /// Ctrl+C: with a building selected, copies just that building; otherwise picks the copy tool,
+    /// which copies everything built in the box you drag (or the building you click).
+    /// </summary>
     public void CopySelected()
     {
         var b = SelectedBuilding;
-        if (b == null || !b.Alive || !b.Def.Buildable) return;
-        _copiedType = b.Type;
-        _copiedCrop = b.Crop;
-        _copiedDir = b.Dir;
-        Sim.AddEvent(EventLevel.Info, b.Type == BType.Farm ? $"Copied: farm ({Crops.Name(b.Crop)}). Ctrl+V to paint one." : $"Copied: {b.Def.Name}. Ctrl+V to place.");
+        if (b != null && Simulation.Copyable(b))
+        {
+            CopyArea(b.X, b.Y, b.X + b.W - 1, b.Y + b.H - 1, b.Def.Layer == BuildLayer.Pipe);
+            return;
+        }
+        if (CurrentTool != Tool.Copy) SetTool(Tool.Copy);
     }
 
+    /// <summary>Copies everything in the box and picks it up, ready to paste.</summary>
+    private void CopyArea(int x0, int y0, int x1, int y1, bool pipes = true)
+    {
+        var l = Sim.CopyLayout(x0, y0, x1, y1, pipes);
+        if (l.IsEmpty) { _hud.Toast("Nothing to copy there", true); return; }
+        Clipboard = l;
+        _hud.Toast($"Copied {l.Summary()}. Click to paste, R to turn, right-click to put it away.");
+        BeginPaste(l);
+    }
+
+    /// <summary>Ctrl+V: picks up the last copy again.</summary>
     public void PasteCopied()
     {
-        if (_copiedType is not BType t) return;
-        if (t == BType.Farm)
-        {
-            BeginFarmPaint();
-            FarmCrop = _copiedCrop;
-        }
-        else
-        {
-            BeginBuild(t);
-            if (BuildingDefs.Get(t).Rotates) PlaceDir = _copiedDir;
-        }
+        if (Clipboard == null) { _hud.Toast("Nothing copied yet: Ctrl+C, then drag over what you want to copy", true); return; }
+        BeginPaste(Clipboard);
+    }
+
+    /// <summary>Starts pasting a layout: it follows the mouse until placed or put away.</summary>
+    public void BeginPaste(Layout layout)
+    {
+        if (layout == null || layout.IsEmpty) return;
+        if (BuildType != null) CancelBuild();
+        CurrentTool = Tool.Select;
+        Marqueeing = false;
+        FarmTiles.Clear();
+        SelectedBuilding = null;
+        SelectedColonists.Clear(); SelectedMech = null;
+        Pasting = layout.Clone();
+    }
+
+    public void CancelPaste() => Pasting = null;
+
+    // Dev flags (--copy, --paste): copy a box and hold the paste at a fixed tile for screenshots.
+    private (int x, int y)? _devPasteAt;
+    public void DevCopy(int x0, int y0, int x1, int y1) => CopyArea(x0, y0, x1, y1);
+    public void DevPasteAt(int x, int y) => _devPasteAt = (x, y);
+    public void DevPlacePaste() { if (Pasting != null) PlacePaste(); }
+    public void DevLayoutBook() => _hud.ToggleLayoutBook();
+
+    /// <summary>Top-left tile of the pasted layout, centred on the mouse.</summary>
+    public (int x, int y) PasteOrigin()
+    {
+        if (_devPasteAt is { } at) return at;
+        var (mx, my) = MouseTile();
+        return Pasting == null ? (mx, my) : (mx - (Pasting.W - 1) / 2, my - (Pasting.H - 1) / 2);
+    }
+
+    private void PlacePaste()
+    {
+        var (ox, oy) = PasteOrigin();
+        var (placed, skipped) = Sim.PasteLayout(Pasting, ox, oy, PlanMode);
+        if (placed == 0) { _hud.Toast("Nothing fits there", true); return; }
+        string what = PlanMode ? "planned" : "placed";
+        _hud.Toast(skipped > 0 ? $"Pasted: {placed} {what}, {skipped} didn't fit or aren't researched" : $"Pasted: {placed} {what}");
     }
 
     public void BeginFarmPaint()
     {
         if (BuildType != null) CancelBuild();
+        Pasting = null;
         CurrentTool = Tool.FarmPaint;
         SelectedBuilding = null;
         SelectedColonists.Clear(); SelectedMech = null;
@@ -524,7 +577,7 @@ public partial class GameScreen : Node2D
             Marqueeing = true;
             MarqueeTiles = TileRect(TileOf(_pressWorld), MouseTile());
         }
-        else if (e is InputEventMouseMotion && _leftDown && BuildType == null)
+        else if (e is InputEventMouseMotion && _leftDown && BuildType == null && Pasting == null)
         {
             var now = GetGlobalMousePosition();
             if (BoxSelecting || now.DistanceTo(_pressWorld) * _camera.Zoom.X > 6)
@@ -535,7 +588,7 @@ public partial class GameScreen : Node2D
         }
     }
 
-    private bool IsMarkTool => CurrentTool is Tool.Gather or Tool.Ungather or Tool.Priority or Tool.StartJob or Tool.Repair or Tool.FarmPaint or Tool.Harvest or Tool.Cancel or Tool.ClearBelt;
+    private bool IsMarkTool => CurrentTool is Tool.Gather or Tool.Ungather or Tool.Priority or Tool.StartJob or Tool.Repair or Tool.FarmPaint or Tool.Harvest or Tool.Cancel or Tool.ClearBelt or Tool.Copy;
 
     private bool HandleKey(InputEventKey key)
     {
@@ -561,6 +614,7 @@ public partial class GameScreen : Node2D
             case Key.M: SetTool(Tool.Harvest); return true;
             case Key.Z: SetTool(Tool.Cancel); return true;
             case Key.L: SetTool(Tool.ClearBelt); return true;
+            case Key.Y: _hud.ToggleLayoutBook(); return true;
             case Key.Tab: ToggleStaffOverlay(); return true;
             case Key.F:
                 if (CurrentTool == Tool.FarmPaint) { FarmTiles.Clear(); CurrentTool = Tool.Select; } else BeginFarmPaint();
@@ -600,7 +654,8 @@ public partial class GameScreen : Node2D
                 return true;
             case Key.Escape:
                 if (_hud.CloseTopPanel()) return true;
-                if (CurrentTool == Tool.FarmPaint) { FarmTiles.Clear(); CurrentTool = Tool.Select; }
+                if (Pasting != null) CancelPaste();
+                else if (CurrentTool == Tool.FarmPaint) { FarmTiles.Clear(); CurrentTool = Tool.Select; }
                 else if (BuildType != null) CancelBuild();
                 else if (CurrentTool != Tool.Select) CurrentTool = Tool.Select;
                 else if (SelectedBuilding != null || SelectedColonists.Count > 0 || SelectedMech != null) ClearSelection();
@@ -665,6 +720,7 @@ public partial class GameScreen : Node2D
             case Tool.StartJob: Sim.StartPlans(rect.Position.X, rect.Position.Y, x1, y1); break;
             case Tool.Repair: Sim.OrderRepair(rect.Position.X, rect.Position.Y, x1, y1, true); break;
             case Tool.Cancel: Sim.CancelOrders(rect.Position.X, rect.Position.Y, x1, y1); break;
+            case Tool.Copy: CopyArea(rect.Position.X, rect.Position.Y, x1, y1, pipes: clicked == null || clicked.Def.Layer == BuildLayer.Pipe); break;
             case Tool.ClearBelt:
             {
                 int n = Sim.ClearBelts(rect.Position.X, rect.Position.Y, x1, y1);
@@ -701,6 +757,7 @@ public partial class GameScreen : Node2D
         if (!_leftDown) return;
         _leftDown = false;
         if (IsMarkTool) { ApplyMarkTool(); return; }
+        if (Pasting != null) { PlacePaste(); return; }
         if (BuildType is BType bt)
         {
             bool rotates = BuildingDefs.Get(bt).Rotates;
@@ -727,6 +784,7 @@ public partial class GameScreen : Node2D
 
     private void OnRight()
     {
+        if (Pasting != null) { CancelPaste(); return; }
         if (BuildType != null) { CancelBuild(); return; }
         if (IsMarkTool) { CurrentTool = Tool.Select; Marqueeing = false; FarmTiles.Clear(); return; }
         if (SelectedMech != null && SelectedMech.Alive)
