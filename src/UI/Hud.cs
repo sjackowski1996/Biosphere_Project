@@ -315,7 +315,7 @@ public partial class Hud : CanvasLayer
         {
             var c = crop;
             var b = Ui.Button(Crops.Name(c), () => _game.FarmCrop = c,
-                $"{Crops.Blurb(c)}\n{Crops.BatchPerTile(c):0.#} per tile per harvest at full staff. Till, plant, grow for a day, then harvest.");
+                $"{Crops.Blurb(c)}\n{Crops.BatchPerTile(c):0.#} per tile per harvest at full staff (1 per tile per day). Till, plant, grow for a week, then harvest.");
             b.ToggleMode = true;
             b.CustomMinimumSize = new Vector2(110, 0);
             b.AddThemeColorOverride("font_color", Palette.CropColor(c));
@@ -345,7 +345,7 @@ public partial class Hud : CanvasLayer
         Ui.Set(_farmStats, area == 0
             ? "No tiles painted yet."
             : $"{area} tiles · cost {Crops.Cost(area)} bio-resin · {Crops.Workers(area)} workers\n" +
-              $"Upkeep {Crops.UpkeepPerMinute(area):0.#} bio-resin/min · {Crops.Batch(_game.FarmCrop, area):0} {ResInfo.Name(res).ToLowerInvariant()} per daily harvest at full staff");
+              $"Upkeep {Crops.UpkeepPerMinute(area):0.#} bio-resin/min · {Crops.Batch(_game.FarmCrop, area):0} {ResInfo.Name(res).ToLowerInvariant()} per weekly harvest at full staff");
         _farmAccept.Disabled = area == 0;
         string text = _game.PlanMode ? "Plan farm (Enter)" : "Build farm (Enter)";
         if (_farmAccept.Text != text) _farmAccept.Text = text;
@@ -701,7 +701,7 @@ public partial class Hud : CanvasLayer
         if (b.Type == BType.HarvestZone)
         {
             int fish = Sim.ZoneFishTiles(b);
-            if (fish > 0) sb.Append($"\nFishing: {fish} water tiles · never runs out · about {60f / Simulation.FishSeconds:0} fish (raw meat) per worker per minute");
+            if (fish > 0) sb.Append($"\nFishing: {fish} water tiles · never runs out · about 1 fish (raw meat) per worker per in-game hour ({Sim.FishSeconds:0} s)");
             var (zk, za) = Sim.ZoneDeposit(b);
             if (fish < b.Area) sb.Append(zk == Deposit.None ? $"\nHand harvest: {b.Area - fish} tiles · deposit used up" : $"\nHand harvest: {b.Area} tiles · {za} {ResInfo.Name(Simulation.DepositToRes(zk)).ToLowerInvariant()} left");
             sb.Append($"\nEach worker picks about {60f / Simulation.HandHarvestSeconds:0} per minute and carries {(Sim.IsResearched(Techs.CargoHarnesses) ? Simulation.HandCarry * 2 : Simulation.HandCarry)} to the nearest warehouse.");
@@ -892,6 +892,12 @@ public partial class Hud : CanvasLayer
         var rest = Need("Rest", new Color(0.7f, 0.6f, 1f));
         var morale = Need("Morale", Palette.Accent);
         _info.AddChild(grid);
+        var status = Ui.Label("", Ui.SmallFont);
+        _info.AddChild(status);
+        var reasons = Ui.Label("", Ui.SmallFont, Palette.TextDim);
+        reasons.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        reasons.CustomMinimumSize = new Vector2(320, 0);
+        _info.AddChild(reasons);
         var job = Ui.Label("", Ui.SmallFont, Palette.TextDim);
         _info.AddChild(job);
         var draft = Ui.Button("", () => Sim.SetDrafted(new[] { c }, !c.Drafted));
@@ -906,7 +912,14 @@ public partial class Hud : CanvasLayer
             water.Value = c.Water;
             rest.Value = c.Rest;
             morale.Value = c.Morale;
-            morale.TooltipText = $"Morale {c.Morale * 100:0}%: work and walking at {Simulation.MoraleFactor(c) * 100:0}% speed";
+            morale.TooltipText = $"Morale {c.MoraleScore}: work at {Simulation.MoraleFactor(c) * 100:0}% speed from morale";
+            string today = $"Today: {(c.AteToday ? $"ate ({ResInfo.Name(c.MealToday).ToLowerInvariant()})" : "no meal yet")} · drinks {c.DrinksToday}/{Simulation.DrinksPerDay}";
+            Ui.Set(status, $"{Sim.NeedsStatus(c)} · work speed {Simulation.ColonistWorkFactor(c) * 100:0}%\n{today}");
+            Ui.SetColor(status, Simulation.IsStarving(c) || Simulation.IsDehydrated(c) ? Palette.Bad : Simulation.IsHungry(c) || c.Exhausted ? Palette.Warn : Ui.Text);
+            var rs = new StringBuilder($"Morale {c.MoraleScore} (set this morning, base {Simulation.MoraleBase})");
+            foreach (var m in c.MoraleReasons) rs.Append($"\n  {(m.Value > 0 ? "+" : "")}{m.Value}  {m.Text}");
+            if (c.MoraleScore < Simulation.MoraleLow) rs.Append("\n  Below 30: works slower and refuses to be drafted");
+            Ui.Set(reasons, rs.ToString());
             string work = c.Workplace >= 0 && Sim.GetBuilding(c.Workplace) is { } w ? w.Def.Name : "none";
             string bed = c.Bed >= 0 && Sim.GetBuilding(c.Bed) is { } bd ? bd.Def.Name : "none (sleeps rough)";
             string task = c.Job == null ? "" : $"\nTask: {JobText(c.Job)}";
@@ -936,11 +949,18 @@ public partial class Hud : CanvasLayer
         _infoUpdate = () =>
         {
             int drafted = 0;
-            float hp = 0, rest = 0;
-            foreach (var c in _game.SelectedColonists) { if (c.Drafted) drafted++; hp += c.Hp; rest += c.Rest; }
+            float hp = 0;
+            int tired = 0, unhappy = 0;
+            foreach (var c in _game.SelectedColonists)
+            {
+                if (c.Drafted) drafted++;
+                hp += c.Hp;
+                if (c.Exhausted) tired++;
+                if (Simulation.RefusesDraft(c)) unhappy++;
+            }
             int n = Math.Max(1, _game.SelectedColonists.Count);
             Ui.Set(title, $"{_game.SelectedColonists.Count} colonists");
-            Ui.Set(summary, $"{drafted} drafted · average health {hp / n:0} · average rest {rest / n * 100:0}%");
+            Ui.Set(summary, $"{drafted} drafted · average health {hp / n:0} · {tired} exhausted" + (unhappy > 0 ? $" · {unhappy} below 30 morale (won't draft)" : ""));
         };
     }
 
@@ -1179,11 +1199,17 @@ public partial class Hud : CanvasLayer
             "Before you have drills, use Harvest by hand (M) on deposits: one colonist per tile, carrying 10 at a time; six of them keep up with a drill. " +
             "Cancel orders (Z) removes harvest zones, gather marks, plans, sites, upgrades and repairs under the box. F4 (or Tab) shows staffing on every building. " +
             "When warehouses are full, items are dropped on the ground and rot away over time.\n\n" +
-            "Food: farms need fertile soil (dark loam, thickest by water). A field is tilled, planted, grows for a day, then gives one big harvest; " +
+            "Food: farms need fertile soil (dark loam, thickest by water). A field is tilled, planted, grows for a week, then gives one big harvest (7 per tile); " +
             "short staff while it grows shrinks the batch. Fish from the shore with Harvest by hand (M) on water: slow, but it never runs out. " +
-            "Stables turn grain into a daily batch of meat. Raw food only fills hunger; a Kitchen cooks 2 raw into 1 prepared food (bread, pie, jars, jerky) " +
-            "that fills 3x as much and lifts morale. Colonists can eat straight from a warehouse, but it hurts morale; a Grocery Store's clerks stock it " +
-            "and eating there lifts morale, which speeds up work and walking. Colony rules (U) forbid any food or drink.\n\n" +
+            "Stables turn grain into a daily batch of meat.\n\n" +
+            "Needs: each colonist eats one meal a day at breakfast (any one food item) and drinks twice, at breakfast and after the shift. " +
+            "Miss a day's meal and they are Hungry (slower, unhappy); two days and they are Starving and lose health, and die around day 4. " +
+            "No water for a day and they start dying of thirst. The top bar shows how many days of food and water are stored. " +
+            "They need half the night in a bed (or the whole night on the ground), or they are Exhausted the next day: 75% speed. " +
+            "A Kitchen cooks 1 raw into 1 prepared meal (bread, pie, jars, jerky), which lifts morale. Eating from a warehouse hurts morale; " +
+            "a Grocery Store's clerks stock it and eating there lifts it, and 3+ kinds of food in a week help too. " +
+            "Morale is set each morning from yesterday (the reasons are in a colonist's panel): 70+ works up to 15% faster, below 30 works slower and refuses to be drafted. " +
+            "Colony rules (U) forbid any food or drink.\n\n" +
             "Water: colonists can't walk on water. Early on, build a well near water and staff it; colonists drink from it. " +
             "Later, put a pump on the shore (or at the end of a road built out over the water), pipe it to a water tank and to " +
             "drink stations. Colonists walk to drink stations to drink; tank water alone can't be drunk. Pipes run underground: show them with F2.\n\n" +

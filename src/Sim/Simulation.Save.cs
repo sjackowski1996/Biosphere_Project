@@ -19,7 +19,7 @@ namespace Biosphere.Sim;
 public sealed partial class Simulation
 {
     /// <summary>Format version of the simulation body. Bump when the layout changes.</summary>
-    public const int SaveVersion = 7;
+    public const int SaveVersion = 8;
 
     public void WriteState(BinaryWriter w)
     {
@@ -182,6 +182,7 @@ public sealed partial class Simulation
         // ---- version 6: tier 2 (rifles, infirmary cots, irrigation, mines) and the run
         WritePrototypeState(w);
         WriteFineTuneState(w);
+        WriteNeedsState(w);
     }
 
     private void WriteMechState(BinaryWriter w)
@@ -492,6 +493,8 @@ public sealed partial class Simulation
         if (version >= 6) ReadPrototypeState(r);
         if (version >= 7) ReadFineTuneState(r);
         else UpgradeVersion6Save();
+        if (version >= 8) ReadNeedsState(r);
+        else UpgradeVersion7Needs();
         UpdateStock();
         ResetHoldings();
         BuildingsVersion++;

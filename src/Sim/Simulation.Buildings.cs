@@ -283,7 +283,7 @@ public sealed partial class Simulation
         }
 
         float perTile = b.FarmStage switch { FarmStage.Tilling => Crops.TillPerTile, FarmStage.Planting => Crops.PlantPerTile, _ => Crops.HarvestPerTile };
-        b.Progress += Dt * b.WorkersPresent * MoraleFactorAt(b) / (perTile * b.Area);
+        b.Progress += Dt * b.WorkersPresent * CrewFactor(b) / (perTile * b.Area);
         if (b.Progress < 1f) return;
         b.Progress = 0f;
         switch (b.FarmStage)
@@ -350,13 +350,8 @@ public sealed partial class Simulation
     public static float FarmQuality(Building b) =>
         b.StaffTime <= 0 ? 1f : Math.Max(Crops.MinQuality, b.StaffSum / b.StaffTime);
 
-    private float MoraleFactorAt(Building b)
-    {
-        float sum = 0; int n = 0;
-        foreach (var c in Colonists)
-            if (c.Alive && c.Workplace == b.Id) { sum += MoraleFactor(c); n++; }
-        return n == 0 ? 1f : sum / n;
-    }
+    /// <summary>Average work speed of the colonists working here (morale, hunger, exhaustion); 1 with nobody.</summary>
+    public static float CrewFactor(Building b) => b.CrewCount > 0 ? b.CrewSum / b.CrewCount : 1f;
 
     /// <summary>Start Job order: turns plans in a tile rectangle into real construction sites.</summary>
     public int StartPlans(int x0, int y0, int x1, int y1)
@@ -833,7 +828,7 @@ public sealed partial class Simulation
         SetStatus(b, status);
         if (status != BuildingStatus.Ok && status != BuildingStatus.LowPower) return;
 
-        float rate = staffing * power * b.SpeedMultiplier * b.MechBoost;
+        float rate = staffing * power * b.SpeedMultiplier * b.MechBoost * CrewFactor(b);
         b.Progress += Dt * rate / recipe.Time;
         AddPollution(b, def.Pollution * rate * Dt);
         if (b.Progress < 1f) return;

@@ -71,8 +71,8 @@ public static class ResInfo
     public static bool IsEdible(Res r) => Array.IndexOf(Edible, r) >= 0;
     public static bool IsPrepared(Res r) => r is Res.Bread or Res.Pie or Res.JarredVeg or Res.Jerky;
 
-    /// <summary>Hunger filled by one item (1 = a full stomach). Prepared food fills three times as much as raw.</summary>
-    public static float FoodValue(Res r) => IsPrepared(r) ? 1.5f : 0.5f;
+    /// <summary>Meals in one item: any edible item is one day's meal. Prepared food lifts morale instead.</summary>
+    public static float FoodValue(Res r) => 1f;
 
     public static double TotalEdible(Inventory inv)
     {
