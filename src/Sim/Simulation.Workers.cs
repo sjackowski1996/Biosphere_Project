@@ -94,12 +94,26 @@ public sealed partial class Simulation
 
     // ------------------------------------------------------------------ launch pads
 
-    /// <summary>Earth's cargo lands in a drop pod at the pad; its workers unload it. No pad: straight to storage.</summary>
+    /// <summary>
+    /// Earth's cargo comes down at the lander and goes straight into its supplies (Earth is the
+    /// only thing that can add to the lander). What doesn't fit goes to the nearest warehouses.
+    /// </summary>
     private void LandDropPod(Inventory items, float x, float y)
     {
-        var pad = LaunchPad;
-        if (pad == null) { StoreNear(items, x, y); return; }
-        pad.Unload.AddAll(items);
+        var l = Lander;
+        if (l == null || !l.Operational) { StoreNear(items, x, y); return; }
+        var rest = new Inventory();
+        for (int i = 0; i < (int)Res.Count; i++)
+        {
+            var r = (Res)i;
+            double n = Math.Floor(items[r] + 1e-6);
+            if (n <= 0) continue;
+            double fit = Math.Max(0, Math.Min(n, Math.Floor(l.Capacity - l.Store.Total() - l.StoreIncoming.Total() + 1e-6)));
+            if (fit > 0) l.Store.Add(r, fit);
+            if (n - fit > 0) rest.Add(r, n - fit);
+        }
+        if (rest.Total() >= 1) StoreNear(rest, l.CenterX, l.CenterY);
+        UpdateStock();
         BuildingsVisualVersion++;
     }
 
@@ -130,7 +144,28 @@ public sealed partial class Simulation
         u.State = ColonistState.Idle;
         u.Activity = pad.Cooldown > 0 ? "Launch crew: waiting for the rocket to come back"
             : ShippingNeeds().Total() < 1 ? "Launch crew: nothing for Earth right now"
-            : "Launch crew: what Earth wants isn't in storage";
+            : PadMissingText(pad);
+    }
+
+    /// <summary>Why a launch crew is waiting: everything loaded, or which item can't be found (or is spoken for).</summary>
+    private string PadMissingText(Building pad)
+    {
+        foreach (var c in PadInputTargets(pad))
+        {
+            if (pad.Input[c.Res] + pad.InputIncoming[c.Res] + 1e-6 >= c.Amount) continue;
+            double stored = 0, free = 0;
+            foreach (var b in Buildings)
+            {
+                if (b == null || !b.Operational || b == pad) continue;
+                if (!b.Def.IsWarehouse && !b.Def.HasOutputBin) continue;
+                stored += b.Store[c.Res];
+                free += Math.Max(0, Available(b, c.Res));
+            }
+            string name = ResInfo.Name(c.Res).ToLowerInvariant();
+            if (stored >= 1 && free < 1) return $"Launch crew: all the {name} is spoken for (construction or other jobs)";
+            if (stored < 1) return $"Launch crew: no {name} in storage";
+        }
+        return "Launch crew: cargo loaded, waiting to launch";
     }
 
     /// <summary>Moves items out of the pod into the pad's own storage (the lander) or the nearest warehouses.</summary>
@@ -145,7 +180,7 @@ public sealed partial class Simulation
             if (r == Res.Count) { pad.UnloadCarry = 0; return; }
             pad.UnloadCarry -= 1f;
             pad.Unload[r] -= 1;
-            if (pad.Def.IsWarehouse && SpaceFor(pad, r) >= 1) pad.Store.Add(r, 1);
+            if (pad.Def.IsWarehouse && !pad.Def.TakeOnly && SpaceFor(pad, r) >= 1) pad.Store.Add(r, 1);
             else { var one = new Inventory(); one.Add(r, 1); StoreNear(one, pad.CenterX, pad.CenterY); }
             BuildingsVisualVersion++;
         }

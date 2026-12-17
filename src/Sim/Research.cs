@@ -82,8 +82,12 @@ public static class Techs
     public const string FastBelts = "t3_fastbelts";
     public const string MagBelts = "t4_magbelts";
 
-    /// <summary>How long the A.R.C. takes to study one research item, in seconds at 1x.</summary>
-    public const float ArcSecondsPerItem = 3f;
+    /// <summary>How long a level 1 A.R.C. takes to study one research item, in seconds at 1x (level 2: 1.5x faster, level 3: 2x).</summary>
+    public const float ArcSecondsPerItem = 4f;
+    /// <summary>Research items a level 1 A.R.C. keeps on its shelf.</summary>
+    public const int ArcShelf = 10;
+    /// <summary>Techs the A.R.C. can have lined up, counting the one in progress.</summary>
+    public const int QueueLength = 5;
     /// <summary>Extra damage for turrets after Turret Calibration.</summary>
     public const float CalibratedTurretDamage = 1.25f;
 
@@ -124,8 +128,8 @@ public static class Techs
         Add(Transformers, "Power Transformers", "Power", 1, 20, "Unlocks the Transformer: a pole with twice the coverage and wire reach.");
         Add(Smelting2, "Smelting II", "Industry", 1, 15, "Smelters can be upgraded to level 2 (1.5x speed).");
         Add(Smelting3, "Smelting III", "Industry", 1, 30, "Smelters can be upgraded to level 3 (2x speed, refines xeno-crystal).", Smelting2);
-        Add(Labs2, "Research Methods", "Science", 1, 15, "Research Facilities can be upgraded to level 2 (1.5x speed).");
-        Add(Labs3, "Advanced Research Methods", "Science", 1, 30, "Research Facilities can be upgraded to level 3 (2x speed).", Labs2);
+        Add(Labs2, "Research Methods", "Science", 1, 15, "Research Facilities and the A.R.C. can be upgraded to level 2 (1.5x speed).");
+        Add(Labs3, "Advanced Research Methods", "Science", 1, 30, "Research Facilities and the A.R.C. can be upgraded to level 3 (2x speed).", Labs2);
         Add(Drills, "Drills", "Industry", 1, 10, "Unlocks the Drill: an automatic, powered miner for stone, iron, copper, xeno-crystal and bio-resin. 1 item a second, no workers. The end of mining by hand.");
         Add(Conveyors, "Conveyors", "Logistics", 1, 15, "Unlocks conveyor belts (2 items/s), Loaders that connect belts to any building edge, the Splitter, the Merger, the Smart Splitter and Underground Belts for crossing lines.");
         Add(TurretCalibration, "Turret Calibration", "Defense", 1, 20, "Gun turrets deal 25% more damage.");

@@ -101,10 +101,11 @@ public sealed partial class Simulation
         {
             double left = Math.Floor(items[(Res)r] + 1e-6);
             if (left <= 0 || r == (int)Res.Water) continue;
-            for (int pass = 0; pass < 2 && left > 0; pass++)
+            // Only into space allocated to the item; the rest goes on the ground as a pile.
+            for (int pass = 0; pass < 1 && left > 0; pass++)
                 foreach (var w in _warehouses)
                 {
-                    int space = pass == 0 ? SpaceFor(w, (Res)r) : FreeSpace(w);
+                    int space = SpaceFor(w, (Res)r);
                     if (space <= 0) continue;
                     double put = Math.Min(space, left);
                     w.Store.Add((Res)r, put);
@@ -141,6 +142,9 @@ public sealed partial class Simulation
         if (b.BayTask != BayTask.None) return BayTaskCost(b);
         return null;
     }
+
+    /// <summary>What a building currently asks haulers and belts for (tests and UI).</summary>
+    public IEnumerable<Cost> InputTargetsFor(Building b) => InputTargets(b);
 
     /// <summary>Inputs a working building wants kept on hand (three cycles' worth, or 10 fuel).</summary>
     private IEnumerable<Cost> InputTargets(Building b)

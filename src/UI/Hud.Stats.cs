@@ -205,7 +205,7 @@ public partial class Hud
     private void RefreshEarthStat()
     {
         var q = Sim.CurrentQuota;
-        string quota = q == null ? "no quota" : $"quota {(int)(q.Share * 100)}% · {TimeLeft(q.DueTime - Sim.Time)}";
+        string quota = q == null ? (Sim.QuotasMet + Sim.QuotasMissed == 0 ? $"first quota day {EarthRules.FirstQuotaDay}" : "next quota at dawn") : q.Reward == QuotaReward.None ? "PICK PAYOUT (K)" : $"quota {(int)(q.Share * 100)}% · {TimeLeft(q.DueTime - Sim.Time)}";
         string text = $"Earth {Sim.Standing} {Sim.Reputation:0} · {quota}";
         if (Sim.ShieldDown) text = "SHIELD POWER CUT · " + text;
         else if (Sim.ShutoffScheduled) text = "Shield cut tonight · " + text;
@@ -829,13 +829,25 @@ public partial class Hud
         });
     }
 
-    // ================================================================== warehouse storage limits
+    // ================================================================== warehouse storage (Song of Syx style)
 
     private PanelContainer _limits;
     private Building _limitsTarget;
-    private Label _limitsTitle;
-    private GridContainer _limitsGrid;
-    private readonly Dictionary<Res, SpinBox> _limitSpins = new();
+    private Label _limitsTitle, _limitsFree;
+    private VBoxContainer _limitsRows;
+    private OptionButton _limitsAdd;
+    private readonly List<Res> _limitsAddItems = new();
+    private readonly Dictionary<Res, (SpinBox spin, Label stored)> _limitSpins = new();
+    private string _limitsKey;
+    private bool _limitsSyncing;
+
+    /// <summary>Every item a warehouse can hold, in the stockpile column's order.</summary>
+    private static IEnumerable<Res> StorableItems()
+    {
+        foreach (var (_, items) in ResGroups)
+            foreach (var r in items)
+                if (r != Res.Water) yield return r;
+    }
 
     private void BuildLimitsWindow()
     {
@@ -843,46 +855,59 @@ public partial class Hud
         v.AddThemeConstantOverride("separation", 6);
         _limitsTitle = Ui.Label("", Ui.TitleFont, Palette.Accent);
         v.AddChild(_limitsTitle);
-        var help = Ui.Label("The most of each item this warehouse will hold. 0 = refuse it. At the maximum, the item can use all the free space. " +
-                            "Warehouse workers only gather what it takes, and haulers only bring items here while there is room under the limit.",
+        var help = Ui.Label("A new warehouse takes nothing. Add the items it should hold and give each a share of its space; the shares can't add up to more than it holds. " +
+                            "Warehouse workers and haulers only bring an item here while its share has room.",
             Ui.SmallFont, Palette.TextDim);
         help.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         help.CustomMinimumSize = new Vector2(500, 0);
         v.AddChild(help);
-        var top = new HBoxContainer();
-        top.AddThemeConstantOverride("separation", 6);
-        top.AddChild(SmallButton("Take everything", () => SetAllLimits(-1), "No limits: every item may use all the free space"));
-        top.AddChild(SmallButton("Refuse everything", () => SetAllLimits(0), "Set every limit to 0, then raise the ones you want here"));
-        v.AddChild(top);
-        _limitsGrid = new GridContainer { Columns = 4 };
-        _limitsGrid.AddThemeConstantOverride("h_separation", 10);
-        _limitsGrid.AddThemeConstantOverride("v_separation", 3);
-        v.AddChild(_limitsGrid);
-        foreach (var (title, items) in ResGroups)
-            foreach (var r in items)
-            {
-                if (r == Res.Water) continue;
-                var res = r;
-                var name = new HBoxContainer { CustomMinimumSize = new Vector2(150, 0) };
-                name.AddThemeConstantOverride("separation", 5);
-                name.AddChild(Icon(r, 16));
-                name.AddChild(Ui.Label(ResInfo.Name(r), Ui.SmallFont));
-                _limitsGrid.AddChild(name);
-                var spin = new SpinBox { MinValue = 0, MaxValue = 1200, Step = 10, Rounded = true, CustomMinimumSize = new Vector2(96, 0), SelectAllOnFocus = true };
-                spin.AddThemeFontSizeOverride("font_size", Ui.SmallFont);
-                spin.ValueChanged += val => { if (_limitsTarget != null && !_limitsSyncing) Sim.SetLimit(_limitsTarget, res, (int)val); };
-                _limitsGrid.AddChild(spin);
-                _limitSpins[r] = spin;
-            }
+        _limitsFree = Ui.Label("", Ui.FontSize);
+        v.AddChild(_limitsFree);
+
+        var add = new HBoxContainer();
+        add.AddThemeConstantOverride("separation", 6);
+        _limitsAdd = new OptionButton { FocusMode = Control.FocusModeEnum.None, CustomMinimumSize = new Vector2(220, 0) };
+        _limitsAdd.AddThemeFontSizeOverride("font_size", Ui.SmallFont);
+        add.AddChild(_limitsAdd);
+        add.AddChild(SmallButton("Add item", AddLimitItem, "Store this item here, with up to 100 of the free space (change it below)"));
+        add.AddChild(SmallButton("Share evenly", () =>
+        {
+            if (_limitsTarget == null) return;
+            var have = new List<Res>();
+            foreach (var r in StorableItems()) if (_limitsTarget.Limit[(int)r] > 0) have.Add(r);
+            Sim.AllocateEvenly(_limitsTarget, have);
+            SyncLimits();
+        }, "Split all the space evenly between the items already here"));
+        add.AddChild(SmallButton("Remove all", () =>
+        {
+            if (_limitsTarget == null) return;
+            foreach (var r in StorableItems()) Sim.SetLimit(_limitsTarget, r, 0);
+            SyncLimits();
+        }, "Take every item off this warehouse (what's stored stays until it's used)"));
+        v.AddChild(add);
+
+        _limitsRows = new VBoxContainer();
+        _limitsRows.AddThemeConstantOverride("separation", 3);
+        v.AddChild(_limitsRows);
         v.AddChild(Ui.Button("Close", CloseLimits));
         _limits = CenterPanel(v);
     }
 
-    private bool _limitsSyncing;
+    private void AddLimitItem()
+    {
+        var b = _limitsTarget;
+        int idx = _limitsAdd.Selected;
+        if (b == null || idx < 0 || idx >= _limitsAddItems.Count) return;
+        int free = Sim.UnallocatedSpace(b);
+        if (free <= 0) { Toast("No free space left: lower another item's share first.", true); return; }
+        Sim.SetLimit(b, _limitsAddItems[idx], Math.Min(100, free));
+        SyncLimits();
+    }
 
     public void OpenLimits(Building b)
     {
         _limitsTarget = b;
+        _limitsKey = null;
         _limits.Visible = true;
         SyncLimits();
     }
@@ -894,48 +919,87 @@ public partial class Hud
         _game.GetViewport().GuiReleaseFocus();
     }
 
-    private void SetAllLimits(int value)
-    {
-        if (_limitsTarget == null) return;
-        foreach (var r in _limitSpins.Keys) Sim.SetLimit(_limitsTarget, r, value);
-        SyncLimits();
-    }
-
+    /// <summary>Rebuilds the rows when the set of items changes; otherwise just updates the numbers.</summary>
     private void SyncLimits()
     {
         var b = _limitsTarget;
         if (b == null) return;
         _limitsSyncing = true;
-        Ui.Set(_limitsTitle, $"{b.Def.Name} · storage limits (holds {b.Capacity})");
-        foreach (var (r, spin) in _limitSpins)
+        var key = new System.Text.StringBuilder();
+        foreach (var r in StorableItems()) if (b.Limit[(int)r] > 0) key.Append((int)r).Append(',');
+        if (key.ToString() != _limitsKey)
         {
-            spin.MaxValue = b.Capacity;
-            int lim = !b.Accepts[(int)r] ? 0 : b.Limit[(int)r] < 0 ? b.Capacity : b.Limit[(int)r];
+            _limitsKey = key.ToString();
+            foreach (var child in _limitsRows.GetChildren()) child.QueueFree();
+            _limitSpins.Clear();
+            _limitsAdd.Clear();
+            _limitsAddItems.Clear();
+            foreach (var r in StorableItems())
+            {
+                if (b.Limit[(int)r] <= 0)
+                {
+                    _limitsAdd.AddItem(ResInfo.Name(r));
+                    _limitsAddItems.Add(r);
+                    continue;
+                }
+                var res = r;
+                var row = new HBoxContainer();
+                row.AddThemeConstantOverride("separation", 6);
+                row.AddChild(Icon(r, 16));
+                var name = Ui.Label(ResInfo.Name(r), Ui.SmallFont);
+                name.CustomMinimumSize = new Vector2(150, 0);
+                row.AddChild(name);
+                var stored = Ui.Label("", Ui.SmallFont, Palette.TextDim);
+                stored.CustomMinimumSize = new Vector2(90, 0);
+                row.AddChild(stored);
+                var spin = new SpinBox { MinValue = 0, Step = 10, Rounded = true, CustomMinimumSize = new Vector2(110, 0), SelectAllOnFocus = true };
+                spin.AddThemeFontSizeOverride("font_size", Ui.SmallFont);
+                spin.ValueChanged += val =>
+                {
+                    if (_limitsTarget == null || _limitsSyncing) return;
+                    // 0 would drop the row mid-edit; keep at least 10 until Remove is pressed.
+                    Sim.SetLimit(_limitsTarget, res, Math.Max(10, (int)val));
+                    Callable.From(SyncLimits).CallDeferred();
+                };
+                row.AddChild(spin);
+                row.AddChild(SmallButton("Remove", () => { Sim.SetLimit(_limitsTarget, res, 0); SyncLimits(); }, "Stop storing this item here"));
+                _limitsRows.AddChild(row);
+                _limitSpins[r] = (spin, stored);
+            }
+            if (_limitSpins.Count == 0)
+                _limitsRows.AddChild(Ui.Label("Takes nothing yet. Pick an item above and press Add item.", Ui.SmallFont, Palette.Warn));
+            _limitsAdd.Disabled = _limitsAddItems.Count == 0;
+        }
+        int free = Sim.UnallocatedSpace(b);
+        Ui.Set(_limitsTitle, $"{b.Def.Name} · storage");
+        Ui.Set(_limitsFree, $"Allocated {Sim.AllocatedSpace(b)} of {b.Capacity} · {free} free to share out");
+        foreach (var (r, (spin, stored)) in _limitSpins)
+        {
+            int lim = b.Limit[(int)r];
+            spin.MaxValue = lim + free;
             if ((int)spin.Value != lim) spin.SetValueNoSignal(lim);
+            Ui.Set(stored, $"{b.Store.Whole(r)} stored");
         }
         _limitsSyncing = false;
     }
+
 
     private void RefreshLimits()
     {
         if (!_limits.Visible) return;
         if (_limitsTarget == null || !_limitsTarget.Alive) { CloseLimits(); return; }
-        // Keep the boxes honest if the limits changed elsewhere (but not while one is being typed in).
+        // Keep the boxes honest if the shares changed elsewhere (but not while one is being typed in).
         if (_game.GetViewport().GuiGetFocusOwner() is not LineEdit) SyncLimits();
     }
 
     /// <summary>One line for the warehouse's info panel.</summary>
     private string LimitSummary(Building b)
     {
-        int refused = 0, limited = 0, total = 0;
-        foreach (var r in _limitSpins.Keys)
-        {
-            total++;
-            if (!b.Accepts[(int)r]) refused++;
-            else if (b.Limit[(int)r] >= 0) limited++;
-        }
-        return refused == 0 && limited == 0 ? "Takes every item, no limits."
-            : $"Takes {total - refused} of {total} items" + (limited > 0 ? $", {limited} with a limit." : ".");
+        if (b.Def.TakeOnly) return "Landing supplies: take only. Earth's payouts land here.";
+        int items = 0;
+        foreach (var r in StorableItems()) if (b.Limit[(int)r] > 0) items++;
+        return items == 0 ? "Takes nothing yet: open Storage to add items."
+            : $"Holds {items} item{(items == 1 ? "" : "s")} · {Sim.AllocatedSpace(b)}/{b.Capacity} space allocated";
     }
 
     /// <summary>Dev flag: open one of these windows for a screenshot.</summary>
@@ -948,7 +1012,7 @@ public partial class Hud
             case "power": ToggleDetail(Detail.Power, _powerStat); break;
             case "pollution": ToggleDetail(Detail.Pollution, _pollutionStat); break;
             case "limits":
-                foreach (var b in Sim.Buildings) if (b != null && b.Def.IsWarehouse) { OpenLimits(b); break; }
+                foreach (var b in Sim.Buildings) if (b != null && b.Def.IsWarehouse && !b.Def.TakeOnly) { OpenLimits(b); break; }
                 break;
             default:
                 if (which.StartsWith("res:") && Enum.TryParse<Res>(which[4..], true, out var r)) ToggleResWindow(r);

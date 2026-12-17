@@ -19,7 +19,7 @@ namespace Biosphere.Sim;
 public sealed partial class Simulation
 {
     /// <summary>Format version of the simulation body. Bump when the layout changes.</summary>
-    public const int SaveVersion = 8;
+    public const int SaveVersion = 10;
 
     public void WriteState(BinaryWriter w)
     {
@@ -183,6 +183,8 @@ public sealed partial class Simulation
         WritePrototypeState(w);
         WriteFineTuneState(w);
         WriteNeedsState(w);
+        // ---- version 9: research queue, quota payouts
+        WriteQueueAndPayouts(w);
     }
 
     private void WriteMechState(BinaryWriter w)
@@ -495,6 +497,9 @@ public sealed partial class Simulation
         else UpgradeVersion6Save();
         if (version >= 8) ReadNeedsState(r);
         else UpgradeVersion7Needs();
+        if (version >= 9) ReadQueueAndPayouts(r);
+        else UpgradeVersion8Earth();
+        if (version < 10) { UpgradeVersion9Lander(); MigrateWarehouseAllocations(); }
         UpdateStock();
         ResetHoldings();
         BuildingsVersion++;
@@ -915,5 +920,66 @@ public sealed partial class Simulation
     {
         int n = r.ReadInt32();
         for (int i = 0; i < n; i++) into.Add(new ShipLine { Res = (Res)r.ReadInt32(), Amount = r.ReadInt32(), Shipped = r.ReadInt32() });
+    }
+
+    // ------------------------------------------------------------------ version 9
+
+    private void WriteQueueAndPayouts(BinaryWriter w)
+    {
+        w.Write(_researchQueue.Count);
+        foreach (var id in _researchQueue) w.Write(id);
+        w.Write(CurrentQuota != null);
+        if (CurrentQuota == null) return;
+        w.Write((int)CurrentQuota.Reward);
+        w.Write(CurrentQuota.RewardColonists);
+        WriteInventory(w, CurrentQuota.RewardSupplies);
+    }
+
+    private void ReadQueueAndPayouts(BinaryReader r)
+    {
+        int n = r.ReadInt32();
+        for (int i = 0; i < n; i++) _researchQueue.Add(r.ReadString());
+        if (!r.ReadBoolean()) return;
+        var reward = (QuotaReward)r.ReadInt32();
+        int col = r.ReadInt32();
+        var inv = new Inventory();
+        ReadInventory(r, inv);
+        if (CurrentQuota == null) return;
+        CurrentQuota.Reward = reward;
+        CurrentQuota.RewardColonists = col;
+        CurrentQuota.RewardSupplies.AddAll(inv);
+    }
+
+    /// <summary>Saves from before version 9: the open quota gets its two payouts (nothing picked yet).</summary>
+    private void UpgradeVersion8Earth()
+    {
+        if (CurrentQuota != null) SetQuotaRewards(CurrentQuota);
+    }
+
+    /// <summary>
+    /// Saves from before version 10: the lander stops being the launch pad. Rocket cargo and an
+    /// unopened drop pod go back into its landing supplies, and its launch crew is let go.
+    /// </summary>
+    private void UpgradeVersion9Lander()
+    {
+        var l = Lander;
+        if (l == null) return;
+        l.Store.AddAll(l.Input);
+        l.Store.AddAll(l.Unload);
+        l.Input.Clear();
+        l.Unload.Clear();
+        l.InputIncoming.Clear();
+        l.UnloadCarry = 0;
+        l.MaxWorkers = 0;
+        l.DesiredWorkers = 0;
+        foreach (var c in Colonists)
+        {
+            if (c.Workplace == l.Id) c.Workplace = -1;
+            if (c.Job != null && c.Job.Target == l.Id && c.Job.Slot == Slot.Input) AbortJob(c);
+        }
+        foreach (var m in Mechs)
+        {
+            if (m.Alive && m.Job != null && m.Job.Target == l.Id && m.Job.Slot == Slot.Input) AbortJob(m);
+        }
     }
 }

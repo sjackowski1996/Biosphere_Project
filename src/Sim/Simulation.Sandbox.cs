@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace Biosphere.Sim;
 
@@ -92,7 +93,14 @@ public sealed partial class Simulation
                 if (room > 0) { b.Store.Add(Res.Water, room); added += (long)room; }
                 continue;
             }
-            if (!b.Def.IsWarehouse) continue;
+            if (!b.Def.IsWarehouse || b.Def.TakeOnly) continue;
+            // A warehouse with nothing allocated gets every item, evenly.
+            if (AllocatedSpace(b) == 0)
+            {
+                var all = new List<Res>();
+                for (int r = 0; r < (int)Res.Count; r++) if (r != (int)Res.Water) all.Add((Res)r);
+                AllocateEvenly(b, all);
+            }
             // Share the space out evenly so one item doesn't take the whole warehouse.
             int kinds = 0;
             for (int r = 0; r < (int)Res.Count; r++)

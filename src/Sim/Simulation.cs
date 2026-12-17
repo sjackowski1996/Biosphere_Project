@@ -111,7 +111,7 @@ public sealed partial class Simulation
         HistoryDay = Day.Day;
         ResetHoldings();
         AddEvent(EventLevel.Info, $"Landfall. Day 1 of the contract. Night falls in {Math.Round(Day.SecondsUntilNight / 60f)} min.");
-        AddEvent(EventLevel.Info, "Supplies are in the lander. The lander has no bunks: build a Habitat, and a well by the pond. Harvest stone, ore and bio-resin by hand (M) until you research Drills.");
+        AddEvent(EventLevel.Info, "Supplies are in the lander, but nothing new can be stored there: build a Warehouse first. Then a Habitat (the lander has no bunks) and a well by the pond. Harvest stone, ore and bio-resin by hand (M) until you research Drills. Build a Launch Pad before tomorrow's quota.");
         SetupEarth();
     }
 

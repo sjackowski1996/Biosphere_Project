@@ -621,9 +621,8 @@ public sealed partial class Simulation
     public void SetAccepts(Building b, Res r, bool accepts)
     {
         if (b == null || !b.Def.IsWarehouse || r == Res.Water) return;
-        b.Accepts[(int)r] = accepts;
-        if (accepts && b.Limit[(int)r] == 0) b.Limit[(int)r] = -1;
-        _boardTimer = 0;
+        // Accepting an item gives it whatever space is still unallocated; refusing frees its space.
+        SetLimit(b, r, accepts ? (b.Limit[(int)r] > 0 ? b.Limit[(int)r] : -1) : 0);
     }
 
     // ------------------------------------------------------------------ priorities & gather marks

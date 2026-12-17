@@ -55,14 +55,132 @@ public sealed partial class Simulation
         return true;
     }
 
-    /// <summary>Picks what the A.R.C. works on. Null stops research. Items already delivered stay in the A.R.C.</summary>
+    /// <summary>Techs waiting after <see cref="CurrentResearch"/>, in order.</summary>
+    private readonly List<string> _researchQueue = new();
+    /// <summary>The current tech followed by the queued ones.</summary>
+    public IEnumerable<string> ResearchQueue
+    {
+        get
+        {
+            if (CurrentResearch != null) yield return CurrentResearch;
+            foreach (var id in _researchQueue) yield return id;
+        }
+    }
+    public int ResearchQueueCount => (CurrentResearch != null ? 1 : 0) + _researchQueue.Count;
+    /// <summary>Place in the queue (1 = being researched now), or 0 when not queued.</summary>
+    public int QueuePosition(string id)
+    {
+        if (id == null) return 0;
+        if (CurrentResearch == id) return 1;
+        int i = _researchQueue.IndexOf(id);
+        return i < 0 ? 0 : i + (CurrentResearch != null ? 2 : 1);
+    }
+
+    /// <summary>Done, being researched or queued.</summary>
+    private bool WillBeResearched(string id) => _researched.Contains(id) || QueuePosition(id) > 0;
+
+    /// <summary>Whether a tech can go on the end of the queue: everything it needs is done or queued ahead of it.</summary>
+    public bool CanQueue(TechDef t, out string reason)
+    {
+        reason = null;
+        if (t == null) { reason = "Unknown"; return false; }
+        if (_researched.Contains(t.Id)) { reason = "Done"; return false; }
+        if (QueuePosition(t.Id) > 0) { reason = "Queued"; return false; }
+        if (!t.Implemented) { reason = "Not in the prototype yet"; return false; }
+        for (int tier = 1; tier < t.Tier; tier++)
+            foreach (var p in Techs.InTier(tier))
+                if (!WillBeResearched(p.Id)) { reason = $"Max out tier {t.Tier - 1} first"; return false; }
+        foreach (var r in t.Requires)
+            if (!WillBeResearched(r)) { reason = $"after {Techs.Get(r)?.Name}"; return false; }
+        if (ResearchQueueCount >= Techs.QueueLength) { reason = $"Queue full ({Techs.QueueLength})"; return false; }
+        return true;
+    }
+
+    /// <summary>Adds a tech to the end of the research queue. With nothing being researched it starts right away.</summary>
+    public bool QueueResearch(string id)
+    {
+        var t = Techs.Get(id);
+        if (!CanQueue(t, out _)) return false;
+        if (CurrentResearch == null) SetResearch(id);
+        else _researchQueue.Add(id);
+        _boardTimer = 0;
+        return true;
+    }
+
+    /// <summary>Takes a tech out of the queue (and anything queued that needed it). Progress already made is kept.</summary>
+    public void UnqueueResearch(string id)
+    {
+        if (id == null) return;
+        if (CurrentResearch == id) StopCurrent();
+        else _researchQueue.Remove(id);
+        PruneQueue();
+        if (CurrentResearch == null) StartNextQueued();
+    }
+
+    /// <summary>Moves a queued (or new) tech to the front so the A.R.C. switches to it now. The one it was on keeps its progress and moves to second.</summary>
+    public bool ResearchNow(string id)
+    {
+        var t = Techs.Get(id);
+        if (!CanResearch(t, out _) || CurrentResearch == id) return false;
+        bool queued = _researchQueue.Remove(id);
+        if (!queued && ResearchQueueCount >= Techs.QueueLength && _researchQueue.Count > 0) _researchQueue.RemoveAt(_researchQueue.Count - 1);
+        if (CurrentResearch != null)
+        {
+            string old = CurrentResearch;
+            StopCurrent();
+            _researchQueue.Insert(0, old);
+        }
+        CurrentResearch = id;
+        PruneQueue();
+        _boardTimer = 0;
+        return true;
+    }
+
+    /// <summary>
+    /// Picks what the A.R.C. works on now; the rest of the queue stays behind it.
+    /// Null stops research and clears the queue. Items already delivered stay in the A.R.C.
+    /// </summary>
     public void SetResearch(string id)
     {
-        if (id != null && !CanResearch(Techs.Get(id), out _)) return;
+        if (id == null) { StopCurrent(); _researchQueue.Clear(); return; }
+        if (!CanResearch(Techs.Get(id), out _)) return;
         if (CurrentResearch == id) return;
-        // The item being studied goes back on the A.R.C.'s shelf.
-        if (_arcTimer > 0 && Arc is { } arc && Techs.Get(CurrentResearch) is { } old) arc.Input.Add(old.Item, 1);
+        StopCurrent();
+        _researchQueue.Remove(id);
         CurrentResearch = id;
+        _boardTimer = 0;
+    }
+
+    private void StopCurrent()
+    {
+        // The item being studied goes back on the A.R.C.'s shelf; studied items stay counted.
+        if (_arcTimer > 0 && Arc is { } arc && Techs.Get(CurrentResearch) is { } old) arc.Input.Add(old.Item, 1);
+        CurrentResearch = null;
+        _arcTimer = 0;
+        _boardTimer = 0;
+    }
+
+    /// <summary>Drops queued techs that can no longer follow (something they needed was taken out).</summary>
+    private void PruneQueue()
+    {
+        var keep = new List<string>(_researchQueue);
+        _researchQueue.Clear();
+        string cur = CurrentResearch;
+        CurrentResearch = null;
+        if (cur != null && Techs.Get(cur) is { } ct && CanResearch(ct, out _)) CurrentResearch = cur;
+        foreach (var id in keep)
+            if (CanQueue(Techs.Get(id), out _)) _researchQueue.Add(id);
+    }
+
+    /// <summary>Starts the first queued tech that can be researched now.</summary>
+    private void StartNextQueued()
+    {
+        while (CurrentResearch == null && _researchQueue.Count > 0)
+        {
+            string id = _researchQueue[0];
+            _researchQueue.RemoveAt(0);
+            if (CanResearch(Techs.Get(id), out _)) CurrentResearch = id;
+        }
         _arcTimer = 0;
         _boardTimer = 0;
     }
@@ -95,6 +213,7 @@ public sealed partial class Simulation
         CurrentResearch = null;
         AddEvent(EventLevel.Good, $"Research complete: {t.Name}. {t.Description}");
         OnTechResearched(t);
+        StartNextQueued();
         int tier = t.Tier + 1;
         if (tier <= Techs.TierCount && TierUnlocked(tier) && t.Tier == HighestOpenTier - 1)
         {
@@ -102,6 +221,7 @@ public sealed partial class Simulation
             AddEvent(EventLevel.Good, $"{Techs.TierName(t.Tier)} is maxed out. {Techs.TierName(tier)} is open: it runs on {ResInfo.Name(info.Item).ToLowerInvariant()} from the {info.Building}" +
                 (info.Built ? "." : " (coming in a later build)."));
         }
+        if (CurrentResearch != null) AddEvent(EventLevel.Info, $"The A.R.C. moves on to the next tech in the queue: {Techs.Get(CurrentResearch)?.Name}.");
         else AddEvent(EventLevel.Info, "The A.R.C. is idle. Pick the next research (T).");
     }
 
@@ -142,9 +262,18 @@ public sealed partial class Simulation
         var t = Techs.Get(CurrentResearch);
         if (t == null) yield break;
         int left = t.Cost - TechProgress(t.Id) - (_arcTimer > 0 ? 1 : 0);
-        int want = Math.Min(10, Math.Max(0, left));
+        // Queued techs that use the same item get stocked ahead too, so the A.R.C. never waits between them.
+        foreach (var id in _researchQueue)
+            if (Techs.Get(id) is { } q && q.Item == t.Item) left += q.Cost - TechProgress(q.Id);
+        int want = Math.Min(ArcShelf(b), Math.Max(0, left));
         if (want > 0) yield return new Cost(t.Item, want);
     }
+
+    /// <summary>How many research items the A.R.C. keeps on its shelf (more after upgrades).</summary>
+    public static int ArcShelf(Building b) => (int)(Techs.ArcShelf * (b?.SpeedMultiplier ?? 1f));
+
+    /// <summary>Seconds per research item at 1x for this A.R.C. (upgrades study faster).</summary>
+    public static float ArcSecondsPerItem(Building b) => Techs.ArcSecondsPerItem / (b?.SpeedMultiplier ?? 1f);
 
     /// <summary>A.R.C.: studies one research item every few seconds while powered.</summary>
     private void ArcTick(Building b)
@@ -162,7 +291,7 @@ public sealed partial class Simulation
             b.Input[t.Item] -= 1;
             _arcTimer = 0.0001f;
         }
-        _arcTimer += Dt * power / Techs.ArcSecondsPerItem;
+        _arcTimer += Dt * power / ArcSecondsPerItem(b);
         b.Progress = Math.Min(1f, _arcTimer);
         if (_arcTimer < 1f) return;
         _arcTimer = 0;

@@ -12,6 +12,7 @@ public partial class Hud
     private PanelContainer _research;
     private Label _researchStatus;
     private ProgressBar _researchBar;
+    private Label _researchQueueLabel;
     private readonly List<(TechDef tech, Button button)> _techButtons = new();
     private readonly List<(int tier, Label label)> _tierLabels = new();
 
@@ -21,7 +22,8 @@ public partial class Hud
         v.AddThemeConstantOverride("separation", 6);
         v.AddChild(Ui.Label("Research", Ui.TitleFont, Palette.Accent));
         var help = Ui.Label(
-            "Pick a tech. Haulers carry its research items from warehouses to the A.R.C., which studies one every few seconds while powered. " +
+            "Click techs to queue up to 5 (click again to take one out, Shift+click to research it now). Research isn't bought: haulers, or belts through a Loader, feed the tech's research items into the A.R.C., " +
+            "which uses one up every few seconds while powered; the tech unlocks when its bar fills. Switching keeps the progress. Upgrading the A.R.C. makes it study faster. " +
             "A tier opens once every tech in the tier before it is done. The Research Facility makes Blueprints (tier 1) and the Prototype Facility turns them into Schematics (tier 2); only colonists can do research. " +
             "Research carries over to every Biosphere of the run.",
             Ui.SmallFont, Palette.TextDim);
@@ -33,6 +35,10 @@ public partial class Hud
         v.AddChild(_researchStatus);
         _researchBar = Ui.Bar(Palette.Accent, 840);
         v.AddChild(_researchBar);
+        _researchQueueLabel = Ui.Label("", Ui.SmallFont, Palette.TextDim);
+        _researchQueueLabel.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        _researchQueueLabel.CustomMinimumSize = new Vector2(840, 0);
+        v.AddChild(_researchQueueLabel);
 
         var scroll = new ScrollContainer { CustomMinimumSize = new Vector2(850, 470), HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled };
         var list = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
@@ -56,9 +62,10 @@ public partial class Hud
                     CustomMinimumSize = new Vector2(204, 58),
                     FocusMode = Control.FocusModeEnum.None,
                     ToggleMode = true,
+                    ActionMode = BaseButton.ActionModeEnum.Press,
                 };
                 b.AddThemeFontSizeOverride("font_size", Ui.SmallFont);
-                b.Pressed += () => Sim.SetResearch(Sim.CurrentResearch == tech.Id ? null : tech.Id);
+                b.Pressed += () => ClickTech(tech);
                 grid.AddChild(b);
                 _techButtons.Add((tech, b));
             }
@@ -85,6 +92,16 @@ public partial class Hud
         _research = CenterPanel(v);
     }
 
+    /// <summary>Click: add to / take out of the queue. Shift+click: research it now.</summary>
+    private void ClickTech(TechDef tech)
+    {
+        if (Input.IsKeyPressed(Key.Shift)) { Sim.ResearchNow(tech.Id); RefreshResearch(); return; }
+        if (Sim.QueuePosition(tech.Id) > 0) Sim.UnqueueResearch(tech.Id);
+        else if (!Sim.CanQueue(tech, out string why)) Toast(why == null ? "Can't queue that" : $"{tech.Name}: {why}");
+        else Sim.QueueResearch(tech.Id);
+        RefreshResearch();
+    }
+
     public void ToggleResearch()
     {
         _research.Visible = !_research.Visible;
@@ -102,13 +119,25 @@ public partial class Hud
         else
         {
             int have = arc.Input.Whole(cur.Item);
-            status = $"Researching {cur.Name}: {Sim.TechProgress(cur.Id)}/{cur.Cost} {ResInfo.Name(cur.Item).ToLowerInvariant()} · {have} waiting at the A.R.C. · {Sim.Stock.Whole(cur.Item)} in warehouses";
+            status = $"Researching {cur.Name}: {ResInfo.Name(cur.Item)} {Sim.TechProgress(cur.Id)}/{cur.Cost} · {have} waiting at the A.R.C. · {Sim.Stock.Whole(cur.Item)} in warehouses · " +
+                $"A.R.C. level {arc.Level}: {Simulation.ArcSecondsPerItem(arc):0.#} s per item";
             if (arc.Status == BuildingStatus.NoPower) status += " · NO POWER";
             else if (arc.Status == BuildingStatus.MissingInput) status += $" · waiting for {ResInfo.Name(cur.Item).ToLowerInvariant()}";
         }
         Ui.Set(_researchStatus, status);
         Ui.SetColor(_researchStatus, arc == null || arc.Status is BuildingStatus.NoPower or BuildingStatus.MissingInput ? Palette.Warn : Ui.Text);
         _researchBar.Value = cur == null ? 0 : Sim.TechProgress(cur.Id) / (float)cur.Cost;
+        var q = new StringBuilder($"Queue ({Sim.ResearchQueueCount}/{Techs.QueueLength}): ");
+        int pos = 0;
+        foreach (var id in Sim.ResearchQueue)
+        {
+            var t = Techs.Get(id);
+            if (t == null) continue;
+            if (pos > 0) q.Append("  ·  ");
+            q.Append($"{++pos}. {t.Name} ({Sim.TechProgress(t.Id)}/{t.Cost})");
+        }
+        if (pos == 0) q.Append("empty. Click techs below to line them up.");
+        Ui.Set(_researchQueueLabel, q.ToString());
 
         foreach (var (tier, label) in _tierLabels)
         {
@@ -123,14 +152,17 @@ public partial class Hud
         foreach (var (t, b) in _techButtons)
         {
             bool done = Sim.IsResearched(t.Id);
-            bool can = Sim.CanResearch(t, out string why);
+            int place = Sim.QueuePosition(t.Id);
+            bool can = Sim.CanQueue(t, out string why);
             bool active = Sim.CurrentResearch == t.Id;
-            string line2 = done ? "DONE" : active ? $"Researching {Sim.TechProgress(t.Id)}/{t.Cost}" : can ? $"{t.Cost} {ResInfo.Short[(int)t.Item]}" + (Sim.TechProgress(t.Id) > 0 ? $" ({Sim.TechProgress(t.Id)} in)" : "") : why;
+            string line2 = done ? "DONE" : active ? $"Researching {Sim.TechProgress(t.Id)}/{t.Cost}"
+                : place > 0 ? $"#{place} in queue · {Sim.TechProgress(t.Id)}/{t.Cost}"
+                : can ? $"{t.Cost} {ResInfo.Short[(int)t.Item]}" + (Sim.TechProgress(t.Id) > 0 ? $" ({Sim.TechProgress(t.Id)} in)" : "") : why;
             string text = $"{t.Name}\n{t.Branch} · {line2}";
             if (b.Text != text) b.Text = text;
-            b.SetPressedNoSignal(active);
-            b.Disabled = !can && !active;
-            b.Modulate = done ? new Color(0.6f, 1f, 0.6f) : can || active ? Colors.White : new Color(1, 1, 1, t.Implemented ? 0.55f : 0.35f);
+            b.SetPressedNoSignal(place > 0);
+            b.Disabled = !can && place == 0 && !(why != null && why.StartsWith("Queue full") && Sim.CanResearch(t, out _));
+            b.Modulate = done ? new Color(0.6f, 1f, 0.6f) : can || place > 0 ? Colors.White : new Color(1, 1, 1, t.Implemented ? 0.55f : 0.35f);
             var tip = new StringBuilder();
             tip.AppendLine(t.Name).AppendLine(t.Description);
             tip.Append($"Cost: {t.Cost} {ResInfo.Name(t.Item).ToLowerInvariant()}");
