@@ -117,6 +117,8 @@ public sealed class Building
     public readonly List<BeltItem> BeltItems = new();
     /// <summary>Splitters and output ports take turns between outputs (or items) with this.</summary>
     public int RoundRobin;
+    /// <summary>Belts only, worked out from the neighbours (not saved): the side items come in from when this belt is a corner, else -1.</summary>
+    public int CurveFrom = -1;
 
     private static int[] NewLimits()
     {

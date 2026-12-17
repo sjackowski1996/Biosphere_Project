@@ -207,6 +207,8 @@ public sealed partial class Simulation
             return d;
         }
         foreach (var b in _beltOrder) Depth(b);
+        foreach (var b in Buildings)
+            if (b != null && b.Alive && b.Type == BType.Belt) b.CurveFrom = FindCurve(b);
         _beltOrder.Sort((a, b) =>
         {
             int c = depth[a.Id].CompareTo(depth[b.Id]);
@@ -328,7 +330,8 @@ public sealed partial class Simulation
                 // Never onto a belt that points straight back.
                 if (SideOf(to, from) == to.Dir) return false;
                 bool behind = to.X - DirX[to.Dir] == from.X && to.Y - DirY[to.Dir] == from.Y;
-                return TryInsert(to, res, behind ? 0f : 0.5f);
+                bool corner = to.CurveFrom >= 0 && SideOf(to, from) == to.CurveFrom;
+                return TryInsert(to, res, behind || corner ? 0f : 0.5f);
             }
             case BType.Splitter:
             case BType.SmartSplitter:
@@ -391,6 +394,51 @@ public sealed partial class Simulation
     /// Pairs underground belts: walking each line in the direction it faces, an unpaired piece takes the
     /// next piece facing the same way within reach as its exit.
     /// </summary>
+    /// <summary>
+    /// Corners work like Factorio's: a belt fed from exactly one side and not from behind turns into a curve,
+    /// so items coming in from that side ride round it from the start instead of merging halfway along.
+    /// </summary>
+    private int FindCurve(Building belt)
+    {
+        int back = RotateDir(belt.Dir, 2);
+        if (OutputsInto(Neighbour(belt, back), belt)) return -1;
+        int found = -1;
+        foreach (int turn in new[] { -1, 1 })
+        {
+            int side = RotateDir(belt.Dir, turn);
+            if (!OutputsInto(Neighbour(belt, side), belt)) continue;
+            if (found >= 0) return -1;
+            found = side;
+        }
+        return found;
+    }
+
+    /// <summary>Whether a conveyor part sends items into the tile of `to` (tunnel entrances send theirs underground).</summary>
+    private bool OutputsInto(Building n, Building to)
+    {
+        if (n == null || !n.Alive || n == to) return false;
+        bool Points(int d) => n.X + DirX[d] == to.X && n.Y + DirY[d] == to.Y;
+        switch (n.Type)
+        {
+            case BType.Belt:
+            case BType.Merger:
+            case BType.Loader:
+                return Points(n.Dir);
+            case BType.Tunnel:
+                return !_tunnelExit.ContainsKey(n.Id) && Points(n.Dir);
+            case BType.Splitter:
+            case BType.SmartSplitter:
+                foreach (int t in SideTurns)
+                    if (Points(RotateDir(n.Dir, t))) return n.Type == BType.Splitter || n.Rules[t + 1] != SplitRules.None;
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>The side a corner belt takes items from (a direction from the belt), or -1 when it runs straight.</summary>
+    public int CurveOf(Building b) { EnsureBeltOrder(); return b != null && b.Type == BType.Belt ? b.CurveFrom : -1; }
+
     private void PairTunnels()
     {
         var tunnels = new List<Building>();

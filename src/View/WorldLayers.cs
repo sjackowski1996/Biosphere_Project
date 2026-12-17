@@ -739,6 +739,8 @@ public partial class BeltLayer : Node2D
     private void DrawBelt(Building b, Rect2 rect, float a, float showTo)
     {
         const float T = Palette.TileSize;
+        int curve = b.Type == BType.Belt ? _game.Sim.CurveOf(b) : -1;
+        if (curve >= 0) { DrawCurvedBelt(b, rect, a, curve); return; }
         bool horizontal = b.Dir is 0 or 2;
         // A slightly narrower strip along the direction of travel.
         var strip = horizontal ? new Rect2(rect.Position.X, rect.Position.Y + 2, T, T - 4) : new Rect2(rect.Position.X + 2, rect.Position.Y, T - 4, T);
@@ -768,6 +770,48 @@ public partial class BeltLayer : Node2D
             var c = rect.GetCenter() + new Vector2(dx, dy) * (t * T);
             DrawItem(c, it.Res);
         }
+    }
+
+    /// <summary>
+    /// A corner belt: a quarter ring round the tile corner between the side it's fed from and the side it leaves by.
+    /// Items and chevrons follow the arc (Pos 0 at the entry edge, 1 at the exit edge).
+    /// </summary>
+    private void DrawCurvedBelt(Building b, Rect2 rect, float a, int from)
+    {
+        const float T = Palette.TileSize;
+        var vs = new Vector2(Simulation.DirX[from], Simulation.DirY[from]);
+        var vd = new Vector2(Simulation.DirX[b.Dir], Simulation.DirY[b.Dir]);
+        var corner = rect.GetCenter() + (vs + vd) * (T / 2f);
+        float a0 = (-vd).Angle(), a1 = (-vs).Angle();
+        float sweep = Mathf.Wrap(a1 - a0, -Mathf.Pi, Mathf.Pi);
+        var col = b.Level switch { 2 => new Color(0.30f, 0.26f, 0.20f), 3 => new Color(0.20f, 0.24f, 0.34f), _ => BeltColor };
+        const int Seg = 10;
+        DrawArc(corner, T / 2f, a0, a0 + sweep, Seg, new Color(col, a), T - 4f);
+        DrawArc(corner, 2f, a0, a0 + sweep, Seg, new Color(BeltEdge, a), 1f);
+        DrawArc(corner, T - 2f, a0, a0 + sweep, Seg, new Color(BeltEdge, a), 1f);
+        // Point and travel direction at t (0..1) along the arc.
+        Vector2 At(float t) => corner + Vector2.FromAngle(a0 + sweep * t) * (T / 2f);
+        Vector2 Along(float t) => (At(Mathf.Min(1f, t + 0.02f)) - At(Mathf.Max(0f, t - 0.02f))).Normalized();
+        if (b.UnderConstruction)
+        {
+            DrawArrow(rect, b.Dir, 4f, new Color(Chevron, 0.5f), 0f);
+            return;
+        }
+        float speed = Simulation.BeltRate(b.Level) * Simulation.BeltSpacing;
+        float phase = (_time * speed) % 0.5f;
+        bool moving = b.BeltItems.Count == 0 || b.BeltItems[0].Pos < 0.99f || b.BeltItems.Count < Simulation.BeltSlots;
+        if (!moving) phase = 0.25f;
+        for (int k = 0; k < 2; k++)
+        {
+            float t = phase + k * 0.5f;
+            if (t > 1f) continue;
+            var f = Along(t);
+            var side = new Vector2(-f.Y, f.X);
+            var tip = At(t) + f * 2f;
+            DrawPolyline(new[] { tip - f * 3f + side * 3f, tip, tip - f * 3f - side * 3f }, new Color(Chevron, 0.55f), 1.5f);
+        }
+        foreach (var it in b.BeltItems)
+            DrawItem(At(Mathf.Clamp(it.Pos, 0f, 1f)), it.Res);
     }
 
     private void DrawItem(Vector2 c, Res r)

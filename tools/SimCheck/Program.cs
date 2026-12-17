@@ -869,6 +869,45 @@ Simulation beltSim;
         for (int t = 0; t < 120 * Simulation.TickRate; t++) ug.Tick();
         Check(!ug.Buildings.Any(b => b != null && b.Alive && b.Def.IsPile && b.Store.Total() > 0.5), "haulers put the cleared items away");
     }
+    // Corners: a belt fed only from one side (nothing behind) turns into a curve, like Factorio's.
+    {
+        var cs = new Simulation(new MapSettings { Seed = "suits", StartingCrew = 16 });
+        cs.GrantTech(Techs.Conveyors);
+        int ox = -1, oy = -1;
+        for (float rad = 8; rad < 50 && ox < 0; rad += 1f)
+        for (float ang = 0; ang < MathF.Tau && ox < 0; ang += 0.2f)
+        {
+            int x0 = (int)(cs.Map.CenterX + MathF.Cos(ang) * rad), y0 = (int)(cs.Map.CenterY + MathF.Sin(ang) * rad);
+            bool clear = true;
+            for (int y = y0 - 1; y < y0 + 8 && clear; y++)
+            for (int x = x0 - 1; x < x0 + 9 && clear; x++)
+                clear = cs.CanPlace(BType.Belt, x, y, out _);
+            if (clear) { ox = x0; oy = y0; }
+        }
+        Building P(BType t, int x, int y, int dir = 0)
+        {
+            var b = cs.Place(t, ox + x, oy + y, false, dir);
+            b.UnderConstruction = false; b.Hp = b.Def.MaxHp; b.Status = BuildingStatus.Ok;
+            cs.BuildingsVersion++;
+            return b;
+        }
+        var src = P(BType.Warehouse, 0, 0); src.Store.Add(Res.Iron, 200);
+        cs.SetFilter(P(BType.Loader, 3, 1, 0), Res.Iron);
+        P(BType.Belt, 4, 1, 0);
+        var corner = P(BType.Belt, 5, 1, 1);
+        var after = P(BType.Belt, 5, 2, 1);
+        P(BType.Loader, 5, 3, 1);
+        var dst = P(BType.Warehouse, 4, 4);
+        Check(cs.CurveOf(corner) == 2 && cs.CurveOf(after) == -1, "a belt fed only from its side becomes a corner; one fed from behind stays straight");
+        var other = P(BType.Belt, 6, 1, 2);
+        Check(cs.CurveOf(corner) == -1, "a belt fed from both sides stays straight (both side-load)");
+        cs.Deconstruct(other);
+        cs.Tick();
+        Check(cs.CurveOf(corner) == 2, "removing the second side input turns it back into a corner");
+        for (int t = 0; t < 30 * Simulation.TickRate; t++) cs.Tick();
+        Console.WriteLine($"  corner: {dst.Store[Res.Iron]} iron round the corner in 30 s");
+        Check(dst.Store[Res.Iron] >= 45, "items ride round a corner at full belt speed");
+    }
     beltSim = cv1;
 }
 
